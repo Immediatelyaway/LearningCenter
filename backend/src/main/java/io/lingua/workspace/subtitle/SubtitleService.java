@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,10 @@ public class SubtitleService {
             """;
     private static final String SEGMENTS = SEGMENT_COLUMNS + " FROM subtitle_segment ";
     private static final String STAGED_SEGMENTS = SEGMENT_COLUMNS + " FROM subtitle_recognition_segment ";
+    private static final String INSERT_SEGMENT = """
+            INSERT INTO subtitle_segment(track_id,external_segment_key,start_ms,end_ms,learning_text,native_text,
+                                         status,revision,sources_json,metadata_json) VALUES
+            """;
     private static final String TRACKS = """
             SELECT t.*, v.duration_ms
             FROM subtitle_track t JOIN video v ON v.id=t.video_id AND v.user_id=t.user_id
@@ -325,9 +331,7 @@ public class SubtitleService {
         } else {
             id = insertTrack(user, videoId, track, "READY", null);
         }
-        for (SubtitleDocument.Segment raw : parsed.segments()) {
-            insertSegment(id, validateSegment(raw, track.durationMs(), "IMPORT"));
-        }
+        insertImportedSegments(id, track.durationMs(), parsed.segments());
         setFirstIndexTrack(videoId, id);
         return track(user, id);
     }
@@ -506,12 +510,25 @@ public class SubtitleService {
 
     private SubtitleDocument.Segment insertSegment(long trackId, SubtitleDocument.Segment segment) {
         var keys = new GeneratedKeyHolder();
-        segmentValues(jdbc.sql("""
-                INSERT INTO subtitle_segment(track_id,external_segment_key,start_ms,end_ms,learning_text,native_text,
-                                             status,revision,sources_json,metadata_json)
-                VALUES(:track,:key,:start,:end,:learning,:native,:status,:revision,:sources,:metadata)
-                """).param("track", trackId).param("key", segment.id()), segment).update(keys);
+        segmentValues(jdbc.sql(INSERT_SEGMENT + "(:track,:key,:start,:end,:learning,:native,:status,:revision,:sources,:metadata)")
+                .param("track", trackId).param("key", segment.id()), segment).update(keys);
         return withResourceId(segment, Objects.requireNonNull(keys.getKey()).toString());
+    }
+
+    // Imported cues don't need generated keys. Bounded multi-row statements avoid one round trip per cue.
+    private void insertImportedSegments(long track, Long duration, List<SubtitleDocument.Segment> segments) {
+        int batchSize = 100;
+        for (int start = 0; start < segments.size(); start += batchSize) {
+            int count = Math.min(batchSize, segments.size() - start);
+            var bindings = new ArrayList<Object>(count * 10);
+            for (int i = start; i < start + count; i++) {
+                var cue = validateSegment(segments.get(i), duration, "IMPORT");
+                Collections.addAll(bindings, track, cue.id(), cue.startMs(), cue.endMs(), cue.learningText(),
+                        cue.nativeText(), cue.status(), cue.revision(), json(cue.sources()), metadata(cue));
+            }
+            var values = String.join(",", Collections.nCopies(count, "(?,?,?,?,?,?,?,?,?,?)"));
+            jdbc.sql(INSERT_SEGMENT + values).params(bindings).update();
+        }
     }
 
     private void updateSegment(long id, SubtitleDocument.Segment segment) {
@@ -525,8 +542,12 @@ public class SubtitleService {
         return stmt.param("start", segment.startMs()).param("end", segment.endMs())
                 .param("learning", segment.learningText()).param("native", segment.nativeText())
                 .param("status", segment.status()).param("revision", segment.revision())
-                .param("sources", json(segment.sources())).param("metadata", json(new SegmentMetadata(segment.speaker(),
-                        segment.confidence(), segment.wordTimings(), segment.evidenceRefs(), segment.metadata())));
+                .param("sources", json(segment.sources())).param("metadata", metadata(segment));
+    }
+
+    private String metadata(SubtitleDocument.Segment segment) {
+        return json(new SegmentMetadata(segment.speaker(), segment.confidence(), segment.wordTimings(),
+                segment.evidenceRefs(), segment.metadata()));
     }
 
     private void deleteSegmentRow(long id) {

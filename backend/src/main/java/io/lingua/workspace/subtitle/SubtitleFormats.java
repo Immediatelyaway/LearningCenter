@@ -28,7 +28,10 @@ public class SubtitleFormats {
     private static final Pattern STAMP = Pattern.compile("(?:(\\d{2,7}):)?([0-5]\\d):([0-5]\\d)([.,])(\\d{3})");
     private static final Pattern INLINE_VTT_MARKUP = Pattern.compile("</?(?:c(?:\\.[^>]+)?|[ibu]|ruby|rt|v [^>]+|lang [^>]+|v|lang)>");
 
-    public enum ImportMode { LEARNING, NATIVE, BILINGUAL_LEARNING_FIRST, BILINGUAL_NATIVE_FIRST }
+    private static final Pattern HAN = Pattern.compile("\\p{IsHan}");
+    private static final Pattern LATIN = Pattern.compile("\\p{IsLatin}");
+
+    public enum ImportMode { LEARNING, NATIVE, BILINGUAL_LEARNING_FIRST, BILINGUAL_NATIVE_FIRST, AUTO }
     public enum ExportMode { BILINGUAL, LEARNING, NATIVE }
     public enum Format {
         JSON("json", "application/json"), SRT("srt", "application/x-subrip"),
@@ -68,30 +71,44 @@ public class SubtitleFormats {
         if ("json".equals(extension)) {
             try {
                 JsonNode root = mapper.readTree(text);
-                if (root == null || !root.isObject() || !"1.0".equals(root.path("schemaVersion").asText())
-                        || !root.path("track").isObject() || !root.path("segments").isArray()) {
-                    throw invalid("JSON 必须包含 schemaVersion 1.0、track 和 segments");
+                if (root == null) throw invalid("缺少 JSON 字幕内容");
+                boolean exchange = root.has("schemaVersion");
+                JsonNode entries;
+                SubtitleDocument.Track embedded;
+                if (exchange) {
+                    if (!"1.0".equals(root.path("schemaVersion").asText()) || !root.path("track").isObject()
+                            || !root.path("segments").isArray()) {
+                        throw invalid("映语 JSON 必须包含 schemaVersion 1.0、track 和 segments");
+                    }
+                    entries = root.path("segments");
+                    embedded = mapper.treeToValue(root.path("track"), SubtitleDocument.Track.class);
+                } else {
+                    entries = root.isArray() ? root : root.has("segments") ? root.path("segments") : root.path("cues");
+                    if (!entries.isArray() || root.has("segments") && root.has("cues")) {
+                        throw invalid("请选择映语 JSON 或包含时间码的字幕数组（segments 或 cues）");
+                    }
+                    embedded = new SubtitleDocument.Track(defaultTitle, null, null, "IMPORT", durationMs);
                 }
-                var embedded = mapper.treeToValue(root.path("track"), SubtitleDocument.Track.class);
                 track = SubtitleDocument.validateTrack(new SubtitleDocument.Track(
                         title == null || title.isBlank() ? embedded.title() : title,
                         nativeLanguage == null || nativeLanguage.isBlank() ? embedded.nativeLanguage() : nativeLanguage,
                         learningLanguage == null || learningLanguage.isBlank() ? embedded.learningLanguage() : learningLanguage,
                         embedded.source(), embedded.durationMs()), durationMs, "IMPORT");
-                total = root.path("segments").size();
+                total = entries.size();
                 if (total > MAX_SEGMENTS) throw invalid("字幕条目最多 50000 条");
                 raw = new ArrayList<>(total);
                 int entry = 0;
-                for (JsonNode segment : root.path("segments")) {
+                for (JsonNode segment : entries) {
                     entry++;
                     if (errors.size() >= 100) break;
                     try {
-                        if (!segment.isObject() || !segment.path("startMs").isIntegralNumber()
-                                || !segment.path("startMs").canConvertToLong()
-                                || !segment.path("endMs").isIntegralNumber() || !segment.path("endMs").canConvertToLong()) {
-                            throw invalid("startMs 和 endMs 必须为整数");
+                        if (exchange) {
+                            milliseconds(segment.path("startMs"));
+                            milliseconds(segment.path("endMs"));
+                            raw.add(mapper.treeToValue(segment, SubtitleDocument.Segment.class));
+                        } else {
+                            raw.add(timedCue(segment));
                         }
-                        raw.add(mapper.treeToValue(segment, SubtitleDocument.Segment.class));
                     } catch (IOException | ApiException e) {
                         errors.add(new ImportError(entry, e instanceof ApiException ? e.getMessage() : "字幕 JSON 字段类型无效"));
                         raw.add(null);
@@ -124,7 +141,38 @@ public class SubtitleFormats {
             }
         }
         valid.sort(Comparator.comparing(SubtitleDocument.Segment::startMs));
+        errors.sort(Comparator.comparingInt(ImportError::entry));
         return new Parsed(track, valid, total, List.copyOf(errors));
+    }
+
+    // Unversioned timestamps must use a complete pair with an unambiguous unit. Never synthesize cue boundaries.
+    private static SubtitleDocument.Segment timedCue(JsonNode entry) {
+        boolean ms = entry.has("startMs") || entry.has("endMs");
+        boolean seconds = entry.has("start") || entry.has("end");
+        if (ms == seconds) throw invalid("请提供 startMs、endMs（毫秒）或 start、end（秒）中的一组时间码");
+        long start = ms ? milliseconds(entry.path("startMs")) : secondsToMillis(entry.path("start"));
+        long end = ms ? milliseconds(entry.path("endMs")) : secondsToMillis(entry.path("end"));
+        String text = cueText(entry, entry.has("learningText") ? "learningText" : "text");
+        String translation = cueText(entry, entry.has("nativeText") ? "nativeText" : "translation");
+        return new SubtitleDocument.Segment(null, start, end, text, translation, List.of("IMPORT"),
+                cueText(entry, "speaker"), null, "final", 1L, List.of(), List.of(), java.util.Map.of(), null);
+    }
+
+    private static String cueText(JsonNode entry, String key) {
+        if (!entry.hasNonNull(key)) return null;
+        if (!entry.get(key).isTextual()) throw invalid(key + " 必须为文本");
+        return entry.get(key).textValue();
+    }
+
+    private static long milliseconds(JsonNode value) {
+        if (!value.isIntegralNumber() || !value.canConvertToLong()) throw invalid("startMs 和 endMs 必须为整数");
+        return value.longValue();
+    }
+
+    private static long secondsToMillis(JsonNode value) {
+        if (!value.isNumber() || !Double.isFinite(value.doubleValue()) || value.doubleValue() < 0
+                || value.doubleValue() >= Long.MAX_VALUE / 1000d) throw invalid("start 和 end 必须是有效的非负秒数");
+        return Math.round(value.doubleValue() * 1000);
     }
 
     private Raw parseCues(String text, boolean vtt, ImportMode mode, String delimiter, List<ImportError> errors) {
@@ -175,6 +223,22 @@ public class SubtitleFormats {
                 .replace("&lrm;", "\u200E").replace("&rlm;", "\u200F").replace("&amp;", "&");
         String learning = "";
         String nativeText = "";
+        // In a batch, files and even individual cues can have different text layouts. Keep uncertain
+        // multi-line cues together instead of rejecting a whole file or guessing a translation.
+        if (mode == ImportMode.AUTO) {
+            mode = ImportMode.LEARNING;
+            int split = payload.indexOf('\n');
+            if (split > 0 && split == payload.lastIndexOf('\n')) {
+                String first = payload.substring(0, split);
+                String second = payload.substring(split + 1);
+                boolean firstHan = HAN.matcher(first).find();
+                boolean secondHan = HAN.matcher(second).find();
+                if (firstHan != secondHan && LATIN.matcher(firstHan ? second : first).find()) {
+                    mode = firstHan ? ImportMode.BILINGUAL_NATIVE_FIRST : ImportMode.BILINGUAL_LEARNING_FIRST;
+                    delimiter = "\n";
+                }
+            }
+        }
         switch (mode) {
             case LEARNING -> learning = payload;
             case NATIVE -> nativeText = payload;

@@ -98,6 +98,40 @@ class SubtitleFormatsTest {
     }
 
     @Test
+    void acceptsTimedJsonArraysSecondsAndRecognitionCuesWithoutInventingTimings() {
+        var samples = java.util.List.of(
+                """
+                [{"startMs":200,"endMs":785,"text":"Hello","translation":"你好"}]
+                """,
+                """
+                {"segments":[{"start":0.2,"end":0.785,"text":"Hello","translation":"你好"}]}
+                """,
+                """
+                {"cues":[{"startMs":200,"endMs":785,"learningText":"Hello","nativeText":"你好"}]}
+                """);
+        for (var input : samples) {
+            var parsed = parse("test.json", input, AUTO);
+            assertThat(parsed.errors()).isEmpty();
+            assertThat(parsed.segments()).singleElement().satisfies(cue -> {
+                assertThat(cue.startMs()).isEqualTo(200);
+                assertThat(cue.endMs()).isEqualTo(785);
+                assertThat(cue.learningText()).isEqualTo("Hello");
+                assertThat(cue.nativeText()).isEqualTo("你好");
+            });
+        }
+        var bad = parse("test.json", """
+                [{"text":"No timing"},{"start":0.1,"endMs":200,"text":"Mixed units"},
+                 {"startMs":0.5,"endMs":2,"text":"Fractional milliseconds"},{"start":0,"end":80,"text":"Too long"},
+                 {"start":0,"end":1,"text":{}},{"startMs":0,"endMs":500,"start":0,"end":10,"text":"Conflicting times"}]
+                """, AUTO);
+        assertThat(bad.segments()).isEmpty();
+        assertThat(bad.errors()).extracting(SubtitleFormats.ImportError::entry).containsExactly(1, 2, 3, 4, 5, 6);
+        assertThatThrownBy(() -> parse("test.json", """
+                {"schemaVersion":"2.0","segments":[{"start":0,"end":1,"text":"Future format"}]}
+                """, AUTO)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
     void rejectsInvalidUnicodeOffsetsAndFractionalTimestamps() {
         var fractional = parse("clip.json", """
                 {"schemaVersion":"1.0","track":{"title":"测试"},"segments":[
