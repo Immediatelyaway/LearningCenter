@@ -52,7 +52,7 @@ class WorkspaceBatchRecognition {
     private enum Eligibility {
         ELIGIBLE("可以提交"), ACTIVE("已有识别任务在排队或运行"),
         HAS_SUBTITLES("已有字幕、部分结果或草稿"), MEDIA_NOT_READY("视频尚未处理完成"),
-        LOCAL_LINK("本地链接仅支持导入字幕"), OUT_OF_SCOPE("视频不可用，或已移出已确认的目录");
+        LOCAL_LINK("本地链接请在桌面版的资源详情页识别"), OUT_OF_SCOPE("视频不可用，或已移出已确认的目录");
 
         final String label;
         Eligibility(String label) { this.label = label; }

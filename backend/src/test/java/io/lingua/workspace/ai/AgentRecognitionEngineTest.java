@@ -17,7 +17,7 @@ class AgentRecognitionEngineTest {
 
     @Test
     void rejectsOutsideAndUnsupportedCuesAndKeepsAnUntouchedSpeechCandidateForReview() {
-        var engine = new AgentRecognitionEngine(json, null, noOcr, null, null);
+        var engine = new AgentRecognitionEngine(json, null, noOcr, null, null, null);
         var speech = new AgentRecognitionEngine.Evidence("a1", "ASR", 1500, 3000, "Stay here.");
         var other = new AgentRecognitionEngine.Evidence("a2", "ASR", 3500, 4400, "Wait for me.");
         var read = engine.parse("""
@@ -93,7 +93,7 @@ class AgentRecognitionEngineTest {
                 return "{\"translations\":[\"（枪声）好险。\"]}";
             }
         };
-        var engine = new AgentRecognitionEngine(json, null, noOcr, frames, provider);
+        var engine = new AgentRecognitionEngine(json, null, noOcr, frames, provider, null);
         var connection = new ProviderService.Connection("https://example.com/v1", null, 5000, 0);
         var snapshot = json.createObjectNode();
         snapshot.putObject("AGENT").put("providerId", 42).put("providerName", "Fixture");
@@ -121,12 +121,35 @@ class AgentRecognitionEngineTest {
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_TRANSLATION"));
     }
     @Test
+    void localAudioKeepsOriginalOffsetAcrossSpeechWindowsAndSkipsSilentWindows() throws Exception {
+        var snapshot = json.createObjectNode().put("whisperModel","fixture");
+        snapshot.putObject("agent").put("audioOnly",true).put("excerptOffsetMs",87000);
+        var whisper = new WhisperAsrAdapter(json,null,"","fixture","ffmpeg",10) {
+            @Override boolean configured() { return true; }
+            @Override List<RecognitionEngine.RawSegment> transcribe(Path file,long from,long to,String language,Runnable cancel,Long offset) {
+                assertThat(offset).isEqualTo(87000L);
+                assertThat(from).isEqualTo(132000L);
+                return List.of();
+            }
+        };
+        var engine = new AgentRecognitionEngine(json,whisper,null,null,null,null);
+        var context = new RecognitionEngine.Context("10",Path.of("excerpt.m4a"),87000,177000,()->{},snapshot);
+        var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR,null,null,null,87000,177000L,null,Map.of());
+        var profile = AgentRecognitionEngine.Profile.BALANCED;
+        var stages = new ArrayList<String>();
+        assertThat(engine.recognizeWindow(request,context,87000+profile.windowMs(true),177000,profile,
+                null,"text-only",false,1,10,stages::add)).isEmpty();
+        assertThat(stages).containsExactly("AGENT_EVIDENCE");
+    }
+
+    @Test
     void audioUsesSpeechWithoutOcrOrFrameExtractionEvenInPreciseMode() throws Exception {
         var whisper = new WhisperAsrAdapter(json, null, "", "fixture-whisper", "ffmpeg", 10) {
             @Override boolean configured() { return true; }
 
             @Override
-            List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String language, Runnable cancel) {
+            List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String language, Runnable cancel, Long offset) {
+                assertThat(offset).isNull();
                 return List.of(new RecognitionEngine.RawSegment("1", 1000, 2500, "Listen carefully.", "ASR", null));
             }
         };
@@ -147,7 +170,7 @@ class AgentRecognitionEngineTest {
         snapshot.putObject("agent").put("audioOnly", true);
         snapshot.putObject("AGENT").put("providerId", 42).put("providerName", "Fixture");
         // Both visual adapters are absent, so this also detects any accidental visual work.
-        var engine = new AgentRecognitionEngine(json, whisper, null, null, provider);
+        var engine = new AgentRecognitionEngine(json, whisper, null, null, provider, null);
         var connection = new ProviderService.Connection("https://example.com/v1", null, 5000, 0);
         var context = new RecognitionEngine.Context("9", Path.of("fixture.mp3"), 0, 5000, () -> {}, snapshot);
         var request = new RecognitionEngine.Request("zh-CN", "en", RecognitionEngine.Mode.ASR,

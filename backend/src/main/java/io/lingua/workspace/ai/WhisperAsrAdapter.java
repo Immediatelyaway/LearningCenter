@@ -128,10 +128,10 @@ class WhisperAsrAdapter {
             long deadline = System.nanoTime() + timeout.toNanos();
             while (!process.waitFor(350, TimeUnit.MILLISECONDS)) {
                 checkCancelled.run();
-                if (System.nanoTime() >= deadline) throw failure("ASR_AUDIO_TIMEOUT", "提取视频音轨超时");
+                if (System.nanoTime() >= deadline) throw failure("ASR_AUDIO_TIMEOUT", "提取音轨超时");
             }
             if (process.exitValue() != 0) {
-                throw ApiException.badRequest("ASR_AUDIO_UNAVAILABLE", "无法提取音轨，请检查视频是否有可解码的声音");
+                throw ApiException.badRequest("ASR_AUDIO_UNAVAILABLE", "无法提取音轨，请检查资源是否有可解码的声音");
             }
         } finally {
             if (process.isAlive()) process.destroyForcibly();

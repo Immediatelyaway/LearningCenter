@@ -97,6 +97,8 @@ class WorkspaceAgentRoutingTest {
         assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：「怎样翻译短语」，不用翻译","en","en","ja","zh-CN"))
                 .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja",""));
         assertThat(WorkspaceAgent.simple("识别字幕：山顶，源语言为韩语，翻译成法语").query()).isEqualTo("山顶");
+        assertThat(WorkspaceAgent.simple("帮我转写音频：英语播客").query()).isEqualTo("英语播客");
+        assertThat(WorkspaceAgent.simple("识别音频字幕：访谈").tool()).isEqualTo(WorkspaceAgent.Tool.RECOGNIZE_VIDEO);
     }
 
     @Test

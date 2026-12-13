@@ -82,13 +82,14 @@ class RecognitionTaskHandler implements TaskHandler {
         var model = context.modelSnapshot().path("AGENT");
         var config = context.modelSnapshot().path("agent");
         var profile = AgentRecognitionEngine.profile(config.path("strength").asText("BALANCED"));
+        boolean audioOnly = config.path("audioOnly").asBoolean();
         var checkpoint = execution.checkpoint();
         long position = checkpoint.path("nextAgentMs").asLong(context.startMs());
         int count = checkpoint.path("segmentCount").asInt();
         while (position < context.endMs()) {
             execution.checkCancelled();
-            long next = Math.min(position + profile.windowMs(), context.endMs());
-            var connection = providers.subtitleConnection(task.userId(), model, "AGENT");
+            long next = Math.min(position + profile.windowMs(audioOnly), context.endMs());
+            var connection = providers.subtitleConnection(task.userId(), model, audioOnly ? "ASSISTANT" : "AGENT");
             long complete = position - context.startMs();
             int prior = count;
             var rows = agent.recognizeWindow(request, context, position, next, profile, connection,

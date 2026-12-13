@@ -46,7 +46,7 @@ class WorkspaceAgent implements TaskHandler {
     private static final Pattern LIBRARY_BROWSE = Pattern.compile(
             "^(?:打开|浏览|查看|列出)(?:我的)?资料库$|^(?:(?:我的?)?资料库(?:里|中|内)?|我)?(?:有)?(?:哪些|什么)视频$|^我的视频有哪些$");
     private static final Pattern SIMPLE_REQUEST = Pattern.compile(
-            "^(查找视频|搜索视频|查找字幕|搜索字幕|在台词中搜索|在个人语料中查找|查看字幕|总结视频|总结字幕|识别字幕|智能识别字幕|"
+            "^(查找视频|搜索视频|查找字幕|搜索字幕|在台词中搜索|在个人语料中查找|查看字幕|总结视频|总结字幕|识别字幕|智能识别字幕|识别音频字幕|转写音频|识别音频|"
             + "查看视频词汇|视频词汇统计|上传(?:附件中的|这个)?视频|总结附件|查看文件夹|列出文件夹|列出目录|浏览目录|视频详情|查看视频详情|查看笔记|学习笔记)\\s*[：:]?\\s*(.*)$",
             Pattern.DOTALL);
     private static final Set<String> LANGUAGES = Set.of("en","zh-CN","zh-TW","ja","ko","es","fr","de","pt","it","ru","ar","hi","vi","th","id");
@@ -94,7 +94,7 @@ class WorkspaceAgent implements TaskHandler {
         Plan withStrength(String value) { return new Plan(tool, query, language, targetLanguage, value, startMs, endMs, source, request, recognitionModelId); }
         Plan withRequest(String value) { return new Plan(tool, query, language, targetLanguage, strength, startMs, endMs, source, value, recognitionModelId); }
     }
-    private record SubtitlePreferences(String source, String target, String modelId) {}
+    private record SubtitlePreferences(String source, String target, String modelId, String audioModelId) {}
     record RecognitionLanguages(String source, String target) {}
     private record Commit(Tool tool, String callId, Supplier<Result> action) {}
     private record Result(List<AgentChatStore.Output> messages, AgentChatStore.PendingInput pending, Commit commit) {
@@ -278,6 +278,8 @@ class WorkspaceAgent implements TaskHandler {
         var fallback = simple(text).withStrength(ctx.run().chat().strength());
         if (text.isBlank() && hasVideo(ctx)) return start(ctx, defaultPlan(Tool.UPLOAD_VIDEO, ""));
         if (direct(fallback) && !compound(text)) return start(ctx, fallback);
+        if (fallback.tool()==Tool.RECOGNIZE_VIDEO && recognitionCommand(text)
+                && text.matches("(?s).*(?:转写音频|识别音频).*") && !compound(text)) return start(ctx,fallback);
         var selectedModel = model(ctx);
         if (selectedModel == null) {
             if (explicitWrite(Tool.CREATE_PLAN,text)) {
@@ -304,7 +306,9 @@ class WorkspaceAgent implements TaskHandler {
                 VIDEO_DETAILS for a video's metadata; STUDY_NOTES for a video's notes; FIND_SUBTITLES for a phrase within all subtitles;
                 READ_SUBTITLES previews the first 8 cues of one video;
                 VIDEO_VOCABULARY reports the number of eligible English lemmas and actual dictionary level memberships
-                across the entire indexed subtitle track of one video; SUMMARIZE_VIDEO; SUMMARIZE_ATTACHMENT; RECOGNIZE_VIDEO; UPLOAD_VIDEO;
+                across the entire indexed subtitle track of one video; SUMMARIZE_VIDEO; SUMMARIZE_ATTACHMENT; UPLOAD_VIDEO;
+                RECOGNIZE_VIDEO for an explicit request to transcribe one audio recording, podcast, or video into timed
+                subtitles. query is only the resource title. Do not generate the transcript yourself.
                 CREATE_PRACTICE creates a saved, answerable test. Use it as the first action when a practice round is requested.
                 CREATE_PLAN when the user explicitly asks to create or save a plan in this application.
                 WRITE_DOCUMENT for a Word or Markdown file; ANSWER for practical language learning, sample plans, translation,
@@ -434,9 +438,10 @@ class WorkspaceAgent implements TaskHandler {
 
     private static boolean recognitionCommand(String text) {
         // Remove status descriptions such as “未识别字幕” before deciding whether the user asked to write.
-        String action = "识别|生成|补字幕|加字幕";
+        String action = "识别|生成|补字幕|加字幕|转写";
         String instruction = text.replaceAll("(?:尚未|还没有|还没|没有|不曾|未|没|已|(?<!不)需要|待)(?:经|智能|自动)*(?:识别|生成|补|加)(?:过|了)?(?:任何|的)?字幕", "字幕");
-        return instruction.contains("字幕") && instruction.matches("(?s).*(?:" + action + ").*") && !negates(instruction,action);
+        boolean audio = instruction.matches("(?s).*(?:音频|录音|播客|语音).*") && instruction.matches("(?s).*(?:转写|识别).*");
+        return (instruction.contains("字幕") || audio) && instruction.matches("(?s).*(?:" + action + ").*") && !negates(instruction,action);
     }
 
     static int readBudget(String strength) {
@@ -784,7 +789,7 @@ class WorkspaceAgent implements TaskHandler {
             case SUMMARIZE_VIDEO -> "我会找到对应的视频，读取字幕并整理要点。";
             case SUMMARIZE_ATTACHMENT -> "我会读取这次附上的材料，再整理要点。";
             case UPLOAD_VIDEO -> "我会确认保存目录，然后把选中的视频交给上传队列。";
-            case RECOGNIZE_VIDEO -> "我会确认对应的视频和识别设置，再提交字幕任务。";
+            case RECOGNIZE_VIDEO -> "我会确认对应的资源和识别设置，再提交字幕任务。";
             case BATCH_RECOGNIZE -> "我会定位目录，检查它和子目录里的视频与字幕状态，再按符合条件的视频提交任务。";
             case CREATE_PRACTICE -> "我会从指定题源抽题，并把练习保存到自测记录。";
             case CREATE_PLAN -> "我会用学习计划服务保存日期、视频和子计划。";
@@ -796,7 +801,7 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result select(Context ctx, Plan plan) {
         if (plan.tool() == Tool.HELP) return reply(HELP);
-        if (Set.of(Tool.BATCH_RECOGNIZE,Tool.RECOGNIZE_VIDEO).contains(plan.tool()) && visionModel(ctx,plan) == null) {
+        if (plan.tool() == Tool.BATCH_RECOGNIZE && visionModel(ctx,plan) == null) {
             return reply("智能识别需要视觉模型。请在输入区选择支持图像的模型，或在学习偏好设置字幕识别基座模型，再发送原请求。");
         }
         if (plan.tool() == Tool.BATCH_RECOGNIZE && plan.query().isBlank()) {
@@ -866,9 +871,19 @@ class WorkspaceAgent implements TaskHandler {
     private Result authorize(Context ctx, Plan plan, String id, String title) {
         String policy = ctx.run().chat().approval();
         if (plan.tool() == Tool.BATCH_RECOGNIZE) return previewBatch(ctx,plan,longId(id));
+        boolean audio = false;
+        if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
+            var resource = library.requireVideo(ctx.user(),longId(id));
+            audio = "AUDIO".equals(resource.get("mediaKind"));
+            if (audio && resource.get("localFileKey") != null) return localAudioLink(resource);
+            if (audio) {
+                plan = audioPlan(ctx,plan);
+                if (plan.recognitionModelId()==null) return reply("请先在对话或学习偏好中选择音频识别用的文本模型。");
+            } else if (visionModel(ctx,plan)==null) return reply("视频字幕识别需要支持图像输入的模型，请在对话或学习偏好中选择。");
+        }
         if ("ASK".equals(policy) || !"AUTO".equals(policy) && plan.tool().writes) {
             return pending("APPROVAL",plan.tool(),"批准" + plan.tool().label + "？",
-                    approvalDescription(plan, title), approval(), action("TOOL",plan,id));
+                    approvalDescription(plan, title, audio), approval(), action("TOOL",plan,id));
         }
         return execute(ctx,plan,id);
     }
@@ -1037,8 +1052,9 @@ class WorkspaceAgent implements TaskHandler {
         if (plan.source() != null) input.put("source", plan.source().name());
         if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
             input.put("language", plan.language()).put("strength", plan.strength());
-            String modelId = visionModel(ctx,plan);
-            if (modelId != null) input.put("model",providers.snapshot(ctx.user(),longId(modelId),"AGENT").modelIdentifier());
+            boolean audio = "AUDIO".equals(library.requireVideo(ctx.user(),longId(id)).get("mediaKind"));
+            String modelId = audio ? audioModel(ctx,plan) : visionModel(ctx,plan);
+            if (modelId != null) input.put("model",providers.snapshot(ctx.user(),longId(modelId),audio ? "ASSISTANT" : "AGENT").modelIdentifier());
             if (!plan.targetLanguage().isBlank()) input.put("targetLanguage", plan.targetLanguage());
             if (plan.startMs() != null) input.put("startMs", plan.startMs());
             if (plan.endMs() != null) input.put("endMs", plan.endMs());
@@ -1244,7 +1260,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private ObjectNode videoLink(JsonNode source) {
-        return json.createObjectNode().put("id",source.path("id").asText()).put("title",source.path("title").asText())
+        return json.createObjectNode().put("mediaKind",source.path("mediaKind").asText("VIDEO")).put("id",source.path("id").asText()).put("title",source.path("title").asText())
                 .put("coverUrl",source.path("coverUrl").asText(null))
                 .put("subtitleStatus",source.path("subtitleStatus").asText(null))
                 .set("durationMs",source.path("durationMs").isNumber() ? source.path("durationMs") : json.nullNode());
@@ -1336,6 +1352,11 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result offerRecognition(Context ctx,Plan plan,long id,String prompt) {
         var next = configureRecognition(ctx,new Plan(Tool.RECOGNIZE_VIDEO,plan.query(),"","",plan.strength(),null,null),"");
+        var resource = library.requireVideo(ctx.user(),id);
+        if ("AUDIO".equals(resource.get("mediaKind"))) {
+            if (resource.get("localFileKey") != null) return localAudioLink(resource);
+            next = audioPlan(ctx,next);
+        }
         return pending("APPROVAL",Tool.RECOGNIZE_VIDEO,"先生成字幕？",prompt + " 可以先启动字幕识别，完成后再请求总结。",
                 approval(),action("TOOL",next,id+""));
     }
@@ -1479,19 +1500,22 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result recognize(Context ctx, Plan plan, long id, String trackId, String revision) {
         var video = library.requireVideo(ctx.user(),id);
-        String vision = visionModel(ctx,plan);
-        if (vision == null) return reply("字幕识别基座模型未设置、已停用或已变更，请重新选择可用的视觉模型后再发送请求。");
+        boolean audio = "AUDIO".equals(video.get("mediaKind"));
+        if (audio && video.get("localFileKey") != null) return localAudioLink(video);
+        String selected = audio ? audioModel(ctx,plan) : visionModel(ctx,plan);
+        if (selected == null) return reply(audio ? "音频识别模型不可用或已变更，请重新选择文本模型。"
+                : "字幕识别基座模型未设置、已停用或已变更，请重新选择可用的视觉模型后再发送请求。");
         var options = new LinkedHashMap<String,String>();
         options.put("engine","AGENT");
         options.put("agentStrength",plan.strength());
-        options.put("agentModelId",vision);
+        options.put("agentModelId",selected);
         if (!plan.targetLanguage().isBlank() && !plan.targetLanguage().equals(plan.language())) options.put("agentTranslate","true");
         if (trackId != null) {
             options.put("replaceTrackId",trackId);
             options.put("replaceRevision",revision);
         }
         String nativeLanguage = options.containsKey("agentTranslate") ? plan.targetLanguage() : plan.language();
-        var request = new RecognitionEngine.Request(nativeLanguage,plan.language(),RecognitionEngine.Mode.ASR_OCR,
+        var request = new RecognitionEngine.Request(nativeLanguage,plan.language(),audio ? RecognitionEngine.Mode.ASR : RecognitionEngine.Mode.ASR_OCR,
                 null,null,null,plan.startMs() == null ? 0 : plan.startMs(),plan.endMs(),"NEW_TRACK",options);
         try {
             var accepted = new java.util.concurrent.atomic.AtomicReference<RecognitionService.Accepted>();
@@ -1528,14 +1552,15 @@ class WorkspaceAgent implements TaskHandler {
                 }).orElse(json.createObjectNode());
         String source = language(settings.path("recognitionSourceLanguage").asText(),language(settings.path("learningLanguage").asText(),"en"));
         String target = language(settings.path("translationTargetLanguage").asText(),language(settings.path("nativeLanguage").asText(),"zh-CN"));
-        return new SubtitlePreferences(source,target,settings.path("recognitionModelId").asText());
+        return new SubtitlePreferences(source,target,settings.path("recognitionModelId").asText(),
+                settings.path("audioRecognitionModelId").asText(settings.path("recognitionModelId").asText()));
     }
 
     private Plan configureRecognition(Context ctx, Plan plan, String text) {
         var preferences = subtitlePreferences(ctx.user());
         var configured = recognitionLanguages(text,plan.language(),plan.targetLanguage(),preferences.source(),preferences.target());
         return new Plan(plan.tool(),plan.query(),configured.source(),configured.target(),plan.strength(),plan.startMs(),plan.endMs(),
-                plan.source(),plan.request(),selectedVisionModel(ctx,preferences.modelId()));
+                plan.source(),plan.request(),selectedRecognitionModel(ctx,preferences.modelId(),false));
     }
 
     static RecognitionLanguages recognitionLanguages(String text, String plannedSource, String plannedTarget, String preferredSource, String preferredTarget) {
@@ -1564,13 +1589,30 @@ class WorkspaceAgent implements TaskHandler {
         return "";
     }
 
+    private Result localAudioLink(Map<String,Object> resource) {
+        var data = json.createObjectNode();
+        data.putArray("videos").add(videoLink(json.valueToTree(resource)).put("recognizeAudio",true));
+        return result("ASSISTANT","这是本地链接。请在桌面版打开下方音频，确认识别范围和模型后再开始转写。",data);
+    }
+
+    private Plan audioPlan(Context ctx, Plan plan) {
+        var selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).audioModelId(),true);
+        return new Plan(plan.tool(),plan.query(),plan.language(),plan.targetLanguage(),plan.strength(),plan.startMs(),
+                plan.endMs(),plan.source(),plan.request(),selected);
+    }
+
+    private String audioModel(Context ctx, Plan plan) {
+        String selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).audioModelId(),true);
+        return selected != null && selected.equals(plan.recognitionModelId()) ? selected : null;
+    }
+
     private String visionModel(Context ctx, Plan plan) {
-        String selected = selectedVisionModel(ctx,subtitlePreferences(ctx.user()).modelId());
+        String selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).modelId(),false);
         return plan.recognitionModelId() == null || plan.recognitionModelId().equals(selected) ? selected : null;
     }
 
-    private String selectedVisionModel(Context ctx, String preferred) {
-        var available = models(ctx.user()).items().stream().filter(Model::vision).map(Model::id).toList();
+    private String selectedRecognitionModel(Context ctx, String preferred, boolean audio) {
+        var available = models(ctx.user()).items().stream().filter(model -> audio || model.vision()).map(Model::id).toList();
         String selected = ctx.run().chat().modelId();
         if (selected != null && available.contains(selected)) return selected;
         return available.contains(preferred) ? preferred : null;
@@ -1728,11 +1770,12 @@ class WorkspaceAgent implements TaskHandler {
                 new AgentChatStore.Output("ASSISTANT",answer,details)),null);
     }
 
-    private static String approvalDescription(Plan plan,String title) {
+    private static String approvalDescription(Plan plan,String title,boolean audio) {
         return switch (plan.tool()) {
             case UPLOAD_VIDEO -> "把本次选择的视频上传到「" + title + "」。";
             case LEARNING_ANALYSIS -> "读取账户内的学习进度、收藏、笔记和自测记录，生成本地学习分析。";
-            case RECOGNIZE_VIDEO -> "对「" + title + "」运行字幕识别，抽帧及候选文本会交给配置的基座。源语言 "
+            case RECOGNIZE_VIDEO -> "对「" + title + "」运行字幕识别。" + (audio
+                    ? "本地 Whisper 转写后，将带时间戳的文字交给基座模型校对。" : "抽帧及候选文本会交给配置的基座。") + "源语言 "
                     + plan.language() + (plan.targetLanguage().isBlank() ? "。" : "，翻译为 " + plan.targetLanguage() + "。");
             case SUMMARIZE_VIDEO -> "把「" + title + "」的字幕节选提交给配置的文本模型。";
             case SUMMARIZE_ATTACHMENT -> "把附上的字幕或学习文本提交给配置的文本模型。";
@@ -1773,7 +1816,7 @@ class WorkspaceAgent implements TaskHandler {
             case "视频详情","查看视频详情" -> Tool.VIDEO_DETAILS;
             case "查看笔记","学习笔记" -> Tool.STUDY_NOTES;
             case "总结视频","总结字幕" -> Tool.SUMMARIZE_VIDEO;
-            case "识别字幕","智能识别字幕" -> Tool.RECOGNIZE_VIDEO;
+            case "识别字幕","智能识别字幕","识别音频字幕","转写音频","识别音频" -> Tool.RECOGNIZE_VIDEO;
             case "总结附件" -> Tool.SUMMARIZE_ATTACHMENT;
             case "上传视频","上传附件中的视频","上传这个视频" -> Tool.UPLOAD_VIDEO;
             default -> Tool.HELP;

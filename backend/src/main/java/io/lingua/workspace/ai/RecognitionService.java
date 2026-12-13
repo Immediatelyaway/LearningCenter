@@ -105,11 +105,12 @@ public class RecognitionService {
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
         boolean localSpeech = WhisperAsrAdapter.ENGINE.equals(engine);
         boolean remoteSpeech = WhisperAsrAdapter.PROVIDER_ENGINE.equals(engine);
-        if (excerpt && (!(localSpeech || remoteSpeech) || request.mode() != RecognitionEngine.Mode.ASR)) {
+        boolean agent = AgentRecognitionEngine.ENGINE.equals(engine);
+        if (excerpt && (!(localSpeech || remoteSpeech || agent && audioOnly) || request.mode() != RecognitionEngine.Mode.ASR)) {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE","音频片段适用于语音识别。");
         }
         boolean picture = TesseractSubtitleAdapter.ENGINE.equals(engine);
-        boolean agent = AgentRecognitionEngine.ENGINE.equals(engine);
+        boolean agentRemoteSpeech = agent && audioOnly && request.asrModelId() != null && !request.asrModelId().isBlank();
         boolean conventional = localSpeech || remoteSpeech || picture;
         boolean real = conventional || agent;
         String agentModel = request.options().get("agentModelId");
@@ -129,18 +130,18 @@ public class RecognitionService {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "所选引擎不支持此识别方式");
         }
         if (agent) {
-            if (audioOnly && !whisper.configured()) {
-                throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "音频智能体识别需要本地 Whisper");
+            if (audioOnly && !whisper.configured() && !agentRemoteSpeech) {
+                throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "请启用本地 Whisper 或选择带时间戳的语音模型");
             }
             boolean supportedMode = request.mode() == RecognitionEngine.Mode.ASR_OCR
                     || audioOnly && request.mode() == RecognitionEngine.Mode.ASR;
-            if (!supportedMode || request.asrModelId() != null
+            if (!supportedMode || request.asrModelId() != null && !agentRemoteSpeech
                     || request.ocrModelId() != null || request.translationModelId() != null
                     || request.options().containsKey("translationSource")) {
-                throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "智能体由基座模型负责画面识别和翻译");
+                throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", audioOnly ? "音频智能体仅使用语音转写和文本模型" : "智能体由基座模型负责画面识别和翻译");
             }
             if (agentModel == null || agentModel.isBlank()) {
-                throw ApiException.badRequest("AGENT_MODEL_REQUIRED", "请选择支持文本和图片输入的基座模型");
+                throw ApiException.badRequest("AGENT_MODEL_REQUIRED", audioOnly ? "请选择支持文本生成的基座模型" : "请选择支持文本和图片输入的基座模型");
             }
             if (agentTranslate && (raw.nativeLanguage() == null || request.nativeLanguage().equalsIgnoreCase(request.learningLanguage()))) {
                 throw ApiException.badRequest("INVALID_TRANSLATION_TARGET", "请选择与识别语言不同的翻译目标语言");
@@ -176,11 +177,12 @@ public class RecognitionService {
             }
             modelConfig.putObject("TRANSLATION").put("apiProtocol", MyMemoryTranslationClient.PROTOCOL);
         }
-        if (localSpeech || agent && whisper.configured()) modelConfig.put("whisperModel", whisper.model());
+        if (localSpeech || agent && !agentRemoteSpeech && whisper.configured()) modelConfig.put("whisperModel", whisper.model());
         if (agent) {
             var strength = AgentRecognitionEngine.profile(request.options().getOrDefault("agentStrength", "BALANCED"));
-            modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
+            var settings = modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
                     .put("audioOnly", audioOnly);
+            if (excerpt) settings.put("excerptOffsetMs", request.startMs());
         }
         if (picture) {
             var scan = TesseractSubtitleAdapter.Scan.parse(request.options().getOrDefault("ocrRegion", "BOTTOM"),
@@ -198,7 +200,8 @@ public class RecognitionService {
                 default -> request.translationModelId();
             };
             if (explicit == null || explicit.isBlank()) continue;
-            var model = providers.snapshot(user, ProviderService.numericId(explicit), purpose);
+            String capability = audioOnly && "AGENT".equals(purpose) ? "ASSISTANT" : purpose;
+            var model = providers.snapshot(user, ProviderService.numericId(explicit), capability);
             if (real && !ProviderService.supportsSubtitleProtocol(model.protocol(), purpose)) {
                 throw ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "所选供应商协议不支持此字幕任务");
             }

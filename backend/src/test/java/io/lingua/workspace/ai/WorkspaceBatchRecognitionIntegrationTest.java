@@ -122,6 +122,33 @@ class WorkspaceBatchRecognitionIntegrationTest {
         assertThat(tasks.page(user,null,null,1,20).get("total")).isEqualTo(0L);
     }
 
+    @Test
+    void audioAgentAcceptsTextOnlyWithDedicatedAsrButVideoStillRequiresVision() {
+        long owner = 932;
+        user(owner);
+        model(owner,932);
+        model(owner,933);
+        db.sql("UPDATE ai_model SET capabilities_json=JSON_ARRAY('TEXT') WHERE id=932").update();
+        db.sql("UPDATE ai_model SET capabilities_json=JSON_ARRAY('ASR') WHERE id=933").update();
+        long root = library.rootId(owner);
+        long audio = video(owner,root,"播客",true);
+        long film = video(owner,root,"影片",true);
+        db.sql("UPDATE video SET media_kind='AUDIO' WHERE id=?").param(audio).update();
+        var options = java.util.Map.of("engine","AGENT","agentModelId","932");
+        var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR,
+                "933",null,null,1000,3000L,null,options);
+        var accepted = recognition.start(owner,audio,"audio-text-only",request);
+        var config = recognition.config(owner,Long.parseLong(accepted.taskId()));
+        assertThat(config.path("agent").path("audioOnly").asBoolean()).isTrue();
+        assertThat(config.path("ASR").path("id").asText()).isEqualTo("933");
+        assertThat(config.path("AGENT").path("id").asText()).isEqualTo("932");
+        assertThat(config.has("whisperModel")).isFalse();
+        var videoRequest = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR_OCR,
+                null,null,null,0,null,null,options);
+        assertThatThrownBy(() -> recognition.start(owner,film,"need-vision",videoRequest))
+                .isInstanceOfSatisfying(ApiException.class,error -> assertThat(error.code()).isEqualTo("INVALID_BINDING"));
+    }
+
     private void user(long id) {
         db.sql("""
                 INSERT INTO sys_user(id,username,email,password_hash,nickname)
