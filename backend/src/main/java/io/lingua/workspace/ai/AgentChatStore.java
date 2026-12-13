@@ -253,14 +253,15 @@ public class AgentChatStore {
         }
         Long source = null;
         // Resolve references only inside this chat. A newer batch always supersedes the previous one.
-        if (attached.isEmpty() && WorkspaceSubtitleImports.mayReferToFiles(message)) {
+        boolean reuseFiles=message.matches("(?is).*(附件|刚才的文件|上次的文件|刚才发的文件|上一批文件|attached files?|attachments?).*");
+        if (attached.isEmpty() && (reuseFiles || WorkspaceSubtitleImports.mayReferToFiles(message))) {
             source = jdbc.sql("""
                     SELECT id FROM (
                         SELECT id, role, JSON_LENGTH(attachments) AS file_count FROM agent_chat_message
                         WHERE chat_id=? ORDER BY id DESC LIMIT 18
                     ) recent WHERE role='USER' AND file_count>0 ORDER BY id DESC LIMIT 1
                     """).param(id).query(Long.class).optional().orElse(null);
-            if (source != null && !WorkspaceSubtitleImports.requested(message, filesForRun(id, source))) source = null;
+            if (!reuseFiles && source != null && !WorkspaceSubtitleImports.requested(message, filesForRun(id, source))) source = null;
         }
         long written = insertMessage(id, "USER", message, references, attached);
         if (!attached.isEmpty()) source = written;
@@ -441,6 +442,9 @@ public class AgentChatStore {
                         for (var item : payload.path("videoNames")) {
                             if (item.isTextual()) names.add(item.asText());
                         }
+                    }
+                    if ("CHANGES".equals(payload.path("step").asText())) {
+                        data=json.createObjectNode().put("preview",payload.path("batch").path("preview").asText());
                     }
                     if ("RELINK_RESULT".equals(payload.path("step").asText())) {
                         data=json.createObjectNode().put("directory",payload.path("directory").asText(""));

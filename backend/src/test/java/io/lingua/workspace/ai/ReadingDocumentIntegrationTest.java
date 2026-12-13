@@ -283,7 +283,11 @@ class ReadingDocumentIntegrationTest {
             var response = json.createObjectNode();
             var result = json.createObjectNode();
             if (prompt.isArray()) {
-                result.put("markdown",prompt.at("/1/text").asText().equals("PDF page 2") ? "" : "# A scanned page\n\nAn image with text.");
+                var blocks=result.putArray("blocks");
+                if (!prompt.at("/1/text").asText().equals("PDF page 2")) {
+                    blocks.addObject().put("markdown","# A scanned page");
+                    blocks.addObject().putArray("paragraph").add("An image").add("with text.");
+                }
             } else {
                 var edit = result.putArray("changes").addObject().put("index",0).put("action","heading")
                         .put("level",1).put("reason","章节编号明确");

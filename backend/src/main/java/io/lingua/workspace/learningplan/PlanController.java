@@ -22,9 +22,17 @@ public class PlanController {
     }
 
     public record Create(@NotBlank @Size(max = 160) String title, @Size(max = 4000) String notes,
-                  LocalDate startDate, @NotNull LocalDate dueDate, String parentId, @Size(max = 300) List<String> videoIds) {}
+                  LocalDate startDate, @NotNull LocalDate dueDate, String parentId, @Size(max = 300) List<String> videoIds, @Size(max=2000) List<PlanService.Edge> dependencies) {
+        public Create(String title,String notes,LocalDate startDate,LocalDate dueDate,String parentId,List<String> videoIds){
+            this(title,notes,startDate,dueDate,parentId,videoIds,null);
+        }
+    }
     record Update(@Size(max = 160) String title, @Size(max = 4000) String notes, LocalDate startDate, LocalDate dueDate,
-                  @Size(max = 300) List<String> videoIds, PlanService.Status status) {}
+                  @Size(max = 300) List<String> videoIds, PlanService.Status status, @Size(max=2000) List<PlanService.Edge> dependencies) {
+        Update(String title,String notes,LocalDate startDate,LocalDate dueDate,List<String> videoIds,PlanService.Status status){
+            this(title,notes,startDate,dueDate,videoIds,status,null);
+        }
+    }
 
     @GetMapping
     List<PlanService.Plan> calendar(Principal principal,

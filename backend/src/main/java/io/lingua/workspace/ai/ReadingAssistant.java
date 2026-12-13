@@ -73,10 +73,11 @@ public class ReadingAssistant {
         // interrupt backoff. ModelCalls still repairs malformed JSON within one request.
         var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),configured.timeoutMs(),0);
         var page = new OpenAiClient.VisionImage("PDF page " + request.path("page").intValue(),request.path("image").textValue());
-        return ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
+        var result = ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
                 ModelCalls.object(json,ai.documentPage(connection,model.modelIdentifier(),attempt.prompt(ReadingImport.TRANSCRIBE),
                         page,usage(user,model,"DOCUMENT_VISION"),ACTIVE,attempt.jsonMode()),ReadingImport::validPage,
                         "视觉模型返回了无法核对的页面内容，请重试或更换模型。"));
+        return json.createObjectNode().put("markdown",ReadingImport.pageMarkdown(result));
     }
 
     public Answer assist(long user, Request request) {

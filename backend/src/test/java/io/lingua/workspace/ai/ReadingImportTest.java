@@ -38,6 +38,16 @@ class ReadingImportTest {
     }
 
     @Test
+    void scannedParagraphsJoinWithinTheirBoundariesAndPreserveStructuralMarkdown() throws Exception {
+        var page=json.readTree("""
+                {"blocks":[{"paragraph":["原文。","下一句"]},{"paragraph":["Follow-","up. More","evidence."]},{"markdown":"- A\\n- B"}]}
+                """);
+        assertThat(ReadingImport.pageMarkdown(page)).isEqualTo("原文。下一句\n\nFollow-up. More evidence.\n\n- A\n- B");
+        assertThat(ReadingImport.validPage(json.readTree("{\"blocks\":[{\"paragraph\":[7]}]}"))).isFalse();
+        assertThat(ReadingImport.pageMarkdown(json.readTree("{\"markdown\":\"Legacy\"}"))).isEqualTo("Legacy");
+    }
+
+    @Test
     void rejectsAssetPayloadsAndUnexpectedMetadataBeforeTheModelCall() throws Exception {
         for (String block : new String[]{
                 "{\"index\":0,\"type\":\"locked\",\"text\":\"data:image/png;base64,AAA\"}",

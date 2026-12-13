@@ -266,6 +266,72 @@ class AgentChatStoreIntegrationTest {
         assertThatThrownBy(() -> tasks.require(812, task.id())).isInstanceOf(ApiException.class);
     }
 
+    @Autowired WorkspaceChanges changes;
+    @Autowired WorkspaceResources resources;
+
+    @Test
+    void readsOnlyRequestedAttachmentAndRetainsFollowUpPageInSameConversation() throws Exception {
+        long owner=811;
+        long chat=Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        var file=new AgentChatStore.AttachmentInput("extract.txt","first"+"物".repeat(4494)+"🎧second","TEXT",9000L);
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("列出附件",List.of(file)));
+        assertThat(awaitTurn(owner,chat).messages().getLast().text()).contains("extract.txt").doesNotContain("second");
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("读取附件：1 第2页",List.of()));
+        assertThat(awaitTurn(owner,chat).messages().getLast().text()).contains("🎧second").doesNotContain("first");
+        long other=Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        workspace.turn(owner,other,new WorkspaceAgentController.Turn("读取附件：1",List.of()));
+        assertThat(awaitTurn(owner,other).messages().getLast().text()).contains("添加文件").doesNotContain("extract.txt");
+    }
+
+    @Test
+    void changesNeedApprovalAndOnlyCommitOnce() throws Exception {
+        long owner=811;
+        long chat=Long.parseLong(store.create(owner,json.createObjectNode().put("approval","CHANGES")).id());
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("新建文件夹：Approved study",List.of()));
+        var preview=awaitTurn(owner,chat).pending();
+        assertThat(preview.data().path("preview").asText()).contains("Approved study");
+        String count="SELECT count(*) FROM library_folder WHERE user_id=811 AND name='Approved study'";
+        assertThat(jdbc.sql(count).query(Integer.class).single()).isZero();
+        var decision=new WorkspaceAgentController.Decision(preview.id(),"approve");
+        workspace.resolve(owner,chat,decision);
+        assertThat(awaitTurn(owner,chat).messages().getLast().text()).contains("已保存 1 项");
+        assertThatThrownBy(()->workspace.resolve(owner,chat,decision)).isInstanceOf(ApiException.class);
+        assertThat(jdbc.sql(count).query(Integer.class).single()).isOne();
+    }
+
+    @Test
+    void scopedResourceToolsAndAtomicBatch() throws Exception {
+        long owner=811;
+        var draft=json.readTree("""
+                {"actions":[{"op":"CREATE_FOLDER","name":"Notes folder"},{"op":"CREATE_DOCUMENT","folderId":"$new","name":"Unique study document","text":"Topic\\nFirst paragraph"},
+                {"op":"SAVE_WORD","name":"experiment"}]}
+                """);
+        String request="新建文件夹并保存文档，然后收藏单词";
+        var actions=WorkspaceChanges.parse(draft,request,json.createArrayNode());
+        assertThatThrownBy(()->WorkspaceChanges.parse(draft,"只预览，"+request,json.createArrayNode())).isInstanceOf(ApiException.class);
+        var output=changes.apply(owner,changes.preview(owner,actions));
+        var doc=output.path("documents").get(0).path("id").asText();
+        assertThat(resources.read(owner,WorkspaceAgent.Tool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).contains("Topic\nFirst paragraph");
+        assertThat(resources.read(812,WorkspaceAgent.Tool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).doesNotContain("First paragraph");
+        assertThat(resources.read(owner,WorkspaceAgent.Tool.LIST_WORDS,"experiment",1,List.of()).text()).contains("experiment");
+        for (var tool:WorkspaceResources.READS) resources.read(owner,tool,"",1,List.of());
+        var refs=json.createArrayNode();
+        refs.addObject().set("data",output);
+        var rename=json.readTree("{\"actions\":[{\"op\":\"RENAME_DOCUMENT\",\"documentId\":\""+doc+"\",\"name\":\"Updated\"}]}");
+        assertThatThrownBy(()->WorkspaceChanges.parse(rename,"重命名",json.createArrayNode())).isInstanceOf(ApiException.class);
+        var change=WorkspaceChanges.parse(rename,"重命名",refs);
+        assertThatThrownBy(()->changes.preview(812,change)).isInstanceOf(ApiException.class);
+        var batch=changes.preview(owner,change);
+        changes.apply(owner,batch);
+        assertThatThrownBy(()->changes.apply(owner,batch)).isInstanceOf(ApiException.class);
+        var duplicate=json.readTree("""
+            {"actions":[{"op":"CREATE_FOLDER","name":"Must roll back"},{"op":"CREATE_FOLDER","name":"Notes folder"}]}
+            """);
+        var collision=changes.preview(owner,WorkspaceChanges.parse(duplicate,request,refs));
+        assertThatThrownBy(()->changes.apply(owner,collision)).isInstanceOf(ApiException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM library_folder WHERE user_id=811 AND name='Must roll back'").query(Integer.class).single()).isZero();
+    }
+
     @BeforeEach
     void users() {
         jdbc.sql("""

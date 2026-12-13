@@ -22,8 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class PlanService {
     public enum Status { PLANNED, COMPLETED, CANCELLED }
 
+    public record Edge(String from,String to) {}
     public record Plan(String id, String parentId, String title, String notes, LocalDate startDate, LocalDate dueDate,
-                       Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {
+                       Status status, List<Video> videos, List<Edge> dependencies, Instant createdAt, Instant updatedAt) {
         // Compute from unique resources after applying the parent scope, including for calendar reads.
         public Status status() {
             if (status == Status.CANCELLED || videos.isEmpty()) return status;
@@ -155,6 +156,7 @@ public class PlanService {
                 .update(key, "id");
         long plan = Objects.requireNonNull(key.getKey()).longValue();
         storeVideos(plan, videos);
+        storeEdges(plan,videos,input.dependencies());
         return find(user, plan);
     }
 
@@ -191,6 +193,7 @@ public class PlanService {
             delete.update();
             storeVideos(id, videos);
         }
+        storeEdges(id,videos==null?existing.videos():videos,input.dependencies());
         if (input.status() == Status.CANCELLED) cancelDescendants(user, id);
         return find(user, id);
     }
@@ -319,7 +322,7 @@ public class PlanService {
     }
 
     private List<Plan> views(String sql, Map<String, ?> parameters) {
-        return jdbc.sql(sql).params(parameters).query(rs -> {
+        var result = jdbc.sql(sql).params(parameters).query(rs -> {
             var hydrated = new LinkedHashMap<String, Plan>();
             while (rs.next()) {
                 var planId = rs.getString("id");
@@ -327,7 +330,7 @@ public class PlanService {
                 if (plan == null) {
                     plan = new Plan(planId, rs.getString("parent_id"), rs.getString("title"), rs.getString("notes"),
                             rs.getObject("start_date", LocalDate.class), rs.getObject("due_date", LocalDate.class), Status.valueOf(rs.getString("status")),
-                            new ArrayList<>(), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
+                            new ArrayList<>(), new ArrayList<>(), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
                     hydrated.put(planId, plan);
                 }
                 var videoId = rs.getString("video_id");
@@ -341,8 +344,35 @@ public class PlanService {
                             rs.getBoolean("video_available"), rs.getString("media_kind"), position, watched, checked));
                 }
             }
-            return List.copyOf(hydrated.values());
+            return hydrated;
         });
+        if(!result.isEmpty())jdbc.sql("SELECT * FROM learning_plan_dependency WHERE plan_id IN (:ids) ORDER BY prerequisite,successor")
+                .param("ids",result.keySet()).query(rs->{
+                    while(rs.next())result.get(rs.getString("plan_id")).dependencies().add(new Edge(rs.getString("prerequisite"),rs.getString("successor")));
+                    return true;
+                });
+        return List.copyOf(result.values());
+    }
+
+    private void storeEdges(long plan,List<Video> videos,List<Edge> edges){
+        if(edges==null)return;
+        var remaining=videoIds(videos);
+        var unique=new LinkedHashSet<Edge>();
+        for(var edge:edges){
+            if(edge==null || !remaining.contains(edge.from()) || !remaining.contains(edge.to()))throw invalid("关系两端必须是计划中的视频。");
+            unique.add(edge);
+        }
+        var pending=new HashSet<>(unique);
+        while(!remaining.isEmpty()){
+            var roots=new HashSet<>(remaining);
+            pending.forEach(edge->roots.remove(edge.to()));
+            if(roots.isEmpty())throw invalid("视频之间不能循环依赖。");
+            remaining.removeAll(roots);
+            pending.removeIf(edge->roots.contains(edge.from()));
+        }
+        jdbc.sql("DELETE FROM learning_plan_dependency WHERE plan_id=:p").param("p",plan).update();
+        for(var edge:unique)jdbc.sql("INSERT INTO learning_plan_dependency VALUES (:p,:a,:b)").param("p",plan)
+                .param("a",id(edge.from())).param("b",id(edge.to())).update();
     }
 
     private static long id(String value) {

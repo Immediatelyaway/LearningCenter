@@ -127,12 +127,18 @@ class PlanIntegrationTest {
         assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, null, List.of("793"), null)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
 
+        var edge=new PlanService.Edge("791","792");
+        var linked=plans.update(783,id,new PlanController.Update(null,null,null,null,null,null,List.of(edge)));
+        assertThat(linked.dependencies()).containsExactly(edge);
+        assertThatThrownBy(()->plans.update(783,id,new PlanController.Update(null,null,null,null,null,null,
+                List.of(edge,new PlanService.Edge("792","791"))))).isInstanceOf(ApiException.class);
         jdbc.sql("DELETE FROM video WHERE id=791").update();
         jdbc.sql("UPDATE video SET title='第二课新标题',duration_ms=12000 WHERE id=792").update();
         var changed = plans.update(783, id, new PlanController.Update("复习", "", JANUARY, JANUARY, List.of("791", "792"), null));
         assertThat(changed.dueDate()).isEqualTo(JANUARY);
         assertThat(changed.title()).isEqualTo("复习");
         assertThat(changed.notes()).isEmpty();
+        assertThat(changed.dependencies()).containsExactly(edge);
         assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false, null, 0, false, false),
                 new PlanService.Video("792", "第二课新标题", 12000L, true, "AUDIO", 0, false, false));
         assertThat(plans.calendar(783, DECEMBER, DECEMBER.plusDays(7))).isEmpty();

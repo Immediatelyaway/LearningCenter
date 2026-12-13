@@ -18,12 +18,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class ReadingDocumentStore {
-    record Summary(String id, String title, String format, long revision, Instant updatedAt, String folderId) {}
+public class ReadingDocumentStore {
+    public record Summary(String id, String title, String format, long revision, Instant updatedAt, String folderId) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Document(String id, String title, String format, long revision, Instant updatedAt, String folderId, JsonNode content) {}
-    record Create(Long folderId, String title, String format, JsonNode content) {}
-    record Update(String title, long revision, JsonNode content) {}
+    public record Document(String id, String title, String format, long revision, Instant updatedAt, String folderId, JsonNode content) {}
+    public record Create(Long folderId, String title, String format, JsonNode content) {}
+    public record Update(String title, long revision, JsonNode content) {}
 
     private static final Set<String> FORMATS = Set.of("DOCX", "PDF", "MD", "TXT", "BLANK");
     private static final int MAX_CONTENT_BYTES = 16 * 1024 * 1024;
@@ -47,7 +47,7 @@ class ReadingDocumentStore {
                     rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6))).list();
     }
 
-    Document read(long user, long id) {
+    public Document read(long user, long id) {
         return jdbc.sql("""
                 SELECT id,title,source_format,revision,updated_at,folder_id,content_json FROM reading_document
                 WHERE user_id=? AND id=? AND deleted_at IS NULL

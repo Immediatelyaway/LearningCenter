@@ -16,6 +16,21 @@ import org.junit.jupiter.api.Test;
 
 class WorkspaceAgentRoutingTest {
     @Test
+    void distinguishesPagesFromSearchTermsAndTitles() {
+        for (String request:List.of("列出文档 第2页","请列出文档第 2 页","列出文档 第 2 页。")) {
+            var page=WorkspaceAgent.shortcut(request);
+            assertThat(page.tool()).isEqualTo(WorkspaceAgent.Tool.LIST_DOCUMENTS);
+            assertThat(page.query()).isEmpty();
+            assertThat(page.page()).isEqualTo(2);
+        }
+        var filtered=WorkspaceAgent.shortcut("搜索笔记：make progress 第 3 页");
+        assertThat(filtered.query()).isEqualTo("make progress");
+        assertThat(filtered.page()).isEqualTo(3);
+        assertThat(WorkspaceAgent.shortcut("阅读文档：第2页").query()).isEqualTo("第2页");
+        assertThat(WorkspaceAgent.shortcut("第2页")).isNull();
+    }
+
+    @Test
     void routesLocalFolderAndFavoriteOperationsWithoutAModel() {
         var plan=WorkspaceAgent.simple("请重新链接赛博朋克文件夹中的视频为'/Volumes/Study Drive/赛博朋克双语视频'");
         assertThat(plan.tool()).isEqualTo(WorkspaceAgent.Tool.RELINK_FOLDER);
