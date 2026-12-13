@@ -34,8 +34,8 @@ public class WordbookController {
 
     @GetMapping
     WordbookService.Page list(@ModelAttribute WordbookService.Filters filters, @RequestParam(defaultValue = "1") int page,
-                              @RequestParam(defaultValue = "24") int size, Principal principal) {
-        return words.list(Auth.userId(principal), filters, page, size);
+                              @RequestParam(defaultValue = "24") int size, @RequestParam(required = false) String sort, Principal principal) {
+        return words.list(Auth.userId(principal), filters, page, size, sort);
     }
 
     @GetMapping("/favorites")

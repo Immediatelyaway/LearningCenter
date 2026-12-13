@@ -81,8 +81,8 @@ public class LibraryController {
     }
     @GetMapping("/trash")
     public Map<String,Object> trash(Principal p,@RequestParam(defaultValue="1") int page,
-            @RequestParam(defaultValue="50") int size) {
-        return library.trashPage(Auth.userId(p),page,size);
+            @RequestParam(defaultValue="50") int size, @RequestParam(required=false) String sort) {
+        return library.trashPage(Auth.userId(p),page,size,sort);
     }
     @PostMapping("/trash/restore")
     @ResponseStatus(HttpStatus.NO_CONTENT)

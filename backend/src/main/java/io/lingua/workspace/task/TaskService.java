@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.common.TableOrder;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -95,6 +96,10 @@ public class TaskService {
     }
 
     public Map<String, Object> page(long user, String status, String type, int page, int size) {
+        return page(user, status, type, page, size, null);
+    }
+
+    public Map<String, Object> page(long user, String status, String type, int page, int size, String sort) {
         int currentPage = Math.max(1, page);
         int pageSize = Math.clamp(size, 1, 100);
         String condition = " WHERE user_id=:user";
@@ -109,7 +114,12 @@ public class TaskService {
             params.put("types", "MEDIA_PROCESS".equals(type) ? List.of("MEDIA_PROCESS", "UPLOAD_FINALIZE") : List.of(type));
         }
         long total = db.sql("SELECT COUNT(*) FROM async_task" + condition).params(params).query(Long.class).single();
-        var items = db.sql("SELECT * FROM async_task" + condition + " ORDER BY id DESC LIMIT :size OFFSET :offset")
+        var order = TableOrder.by(sort, Map.of("name", """
+                COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(input_json,'$.title')), 'null'),
+                    CASE type WHEN 'AI_RECOGNITION' THEN 'AI 字幕识别' WHEN 'WORKSPACE_AGENT' THEN '智能体对话'
+                      WHEN 'MEDIA_PROCESS' THEN '视频处理' WHEN 'UPLOAD_FINALIZE' THEN '视频处理' ELSE type END)
+                """.strip(), "status", "status", "progress", "progress", "created", "created_at"), "id DESC", "id DESC");
+        var items = db.sql("SELECT * FROM async_task" + condition + " ORDER BY " + order + " LIMIT :size OFFSET :offset")
             .params(params).param("size", pageSize).param("offset", (long) (currentPage - 1) * pageSize)
             .query(this::map).list().stream().map(this::view).toList();
         return Map.of("items", items, "total", total, "page", currentPage, "size", pageSize);

@@ -2,6 +2,7 @@ package io.lingua.workspace.vocabulary;
 
 import io.lingua.workspace.media.MediaAccessService;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.common.TableOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -62,10 +63,17 @@ public class WordbookService {
 
     @Transactional(readOnly = true)
     public Page list(long user, Filters filters, int page, int size) {
+        return list(user, filters, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page list(long user, Filters filters, int page, int size, String sort) {
         Criteria criteria = criteria(user, filters);
         int limit = DictionaryService.listLimit(size);
         long total = jdbc.sql("SELECT COUNT(*)" + OWNED + criteria.sql()).params(criteria.params()).query(Long.class).single();
-        List<Word> words = jdbc.sql("SELECT w.*" + OWNED + criteria.sql() + CHRONOLOGY + " LIMIT :size OFFSET :offset")
+        var order = TableOrder.by(sort, Map.of("lemma", "w.normalized_lemma", "mastery", "FIELD(w.mastery_status, 'UNLEARNED', 'LEARNING', 'MASTERED')",
+                "created", "w.created_at"), "w.created_at DESC,w.id DESC", "w.id DESC");
+        List<Word> words = jdbc.sql("SELECT w.*" + OWNED + criteria.sql() + " ORDER BY " + order + " LIMIT :size OFFSET :offset")
                 .params(criteria.params()).param("size", limit).param("offset", DictionaryService.offset(page, limit))
                 .query(this::word).list();
         return new Page(withDetails(user, words), total);

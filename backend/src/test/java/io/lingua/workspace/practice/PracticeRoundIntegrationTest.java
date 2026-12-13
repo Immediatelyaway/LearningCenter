@@ -45,8 +45,8 @@ class PracticeRoundIntegrationTest {
         var id = Long.parseLong(created.summary().id());
         assertThat(created.state().get("finished").isBoolean()).isTrue();
         assertThat(created.questions()).isEqualTo(questions);
-        assertThat(rounds.list(owner, 1).items()).containsExactly(created.summary());
-        assertThat(rounds.list(other, 1).items()).isEmpty();
+        assertThat(rounds.list(owner, 1, null).items()).containsExactly(created.summary());
+        assertThat(rounds.list(other, 1, null).items()).isEmpty();
         assertThatThrownBy(() -> rounds.get(other, id)).isInstanceOf(ApiException.class);
 
         var inProgress = json.readTree("""

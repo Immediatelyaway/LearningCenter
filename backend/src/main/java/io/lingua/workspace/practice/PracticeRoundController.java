@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.common.Auth;
+import io.lingua.workspace.common.TableOrder;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -17,6 +18,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -50,9 +52,11 @@ public class PracticeRoundController {
     record Save(@Min(1) int revision, @NotNull JsonNode state) {}
 
     @GetMapping
-    Page list(Principal principal, @RequestParam(defaultValue = "1") int page) {
+    Page list(Principal principal, @RequestParam(defaultValue = "1") int page, @RequestParam(required = false) String sort) {
         var user = Auth.userId(principal);
-        var items = db.sql("SELECT " + SUMMARY + " FROM practice_round WHERE user_id=:user ORDER BY updated_at DESC,id DESC LIMIT 20 OFFSET :offset")
+        var order = TableOrder.by(sort, Map.of("title", "title", "count", "question_count", "judge", "judge_mode",
+                "created", "created_at", "status", "submitted"), "updated_at DESC,id DESC", "id DESC");
+        var items = db.sql("SELECT " + SUMMARY + " FROM practice_round WHERE user_id=:user ORDER BY " + order + " LIMIT 20 OFFSET :offset")
                 .param("user", user).param("offset", (Math.max(1L, page) - 1) * 20)
                 .query((rs, row) -> summary(rs)).list();
         var total = db.sql("SELECT COUNT(*) FROM practice_round WHERE user_id=:user")

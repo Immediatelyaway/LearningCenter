@@ -369,17 +369,22 @@ public class LibraryService {
     }
 
     public Map<String,Object> trashPage(long user, int page, int size) {
+        return trashPage(user, page, size, null);
+    }
+
+    public Map<String,Object> trashPage(long user, int page, int size, String sort) {
         Page window = new Page(page,size);
         String entries = """
-            SELECT f.id,'folder' AS entry_type,f.deleted_at FROM library_folder f
+            SELECT f.id,'folder' AS entry_type,f.deleted_at,f.name,f.updated_at,0 AS duration_ms,0 AS size_bytes FROM library_folder f
                  LEFT JOIN library_folder p ON p.id=f.parent_id
               WHERE f.user_id=:user AND f.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>f.trash_batch_id)
             UNION ALL
-            SELECT v.id,'video',v.deleted_at FROM video v JOIN library_folder p ON p.id=v.folder_id
+            SELECT v.id,'video',v.deleted_at,v.title,v.updated_at,v.duration_ms,v.size_bytes FROM video v JOIN library_folder p ON p.id=v.folder_id
               WHERE v.user_id=:user AND v.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>v.trash_batch_id)
             """;
         long total = db.sql("SELECT COUNT(*) FROM (" + entries + ") e").param("user",user).query(Long.class).single();
-        List<Item> keys = db.sql("SELECT id,entry_type FROM (" + entries + ") e ORDER BY deleted_at DESC,id DESC LIMIT :size OFFSET :offset")
+        String order = sort == null || sort.isBlank() ? "deleted_at DESC,id DESC" : ordering(sort, true);
+        List<Item> keys = db.sql("SELECT id,entry_type FROM (" + entries + ") e ORDER BY " + order + " LIMIT :size OFFSET :offset")
             .param("user",user).param("size",window.size()).param("offset",window.offset())
             .query((rs,i) -> new Item(rs.getString("entry_type"),rs.getLong("id"))).list();
         return Map.of("items",details(user,keys),"total",total,"page",window.number(),"size",window.size());
