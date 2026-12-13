@@ -1,0 +1,368 @@
+package io.lingua.workspace.task;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.lingua.workspace.common.ApiException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class TaskService {
+    static final Set<String> TERMINAL = Set.of("SUCCEEDED", "FAILED", "CANCELLED");
+    private final JdbcClient db;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+
+    public record Task(long id, long userId, long resourceId, String type, String status, String stage,
+                       Integer progress, Long processedDurationMs, Long totalDurationMs, Integer segmentCount,
+                       JsonNode input, JsonNode result, String errorCode, String errorMessage, int attempt,
+                       String owner, String createdAt, String updatedAt) {}
+
+    public TaskService(JdbcClient db, ObjectMapper json, TransactionTemplate tx) {
+        this.db = db;
+        this.json = json;
+        this.tx = tx;
+    }
+
+    public Task enqueue(long userId, long resourceId, String type, JsonNode input, String key) {
+        if (key != null && (key.isBlank() || key.length() > 150)) {
+            throw ApiException.badRequest("INVALID_IDEMPOTENCY_KEY", "幂等键长度须为 1 至 150 字符");
+        }
+        return tx.execute(status -> {
+            var existing = findByKey(userId, type, key);
+            if (existing.isPresent()) return sameRequest(existing.get(), resourceId, input);
+            var generated = new GeneratedKeyHolder();
+            try {
+                db.sql("""
+                    INSERT INTO async_task(user_id,resource_id,type,status,input_json,idempotency_key)
+                    VALUES (:user,:resource,:type,'QUEUED',:input,:key)
+                    """).param("user", userId).param("resource", resourceId).param("type", type)
+                    .param("input", input.toString()).param("key", key).update(generated);
+            } catch (DuplicateKeyException ex) {
+                var concurrent = db.sql("""
+                    SELECT * FROM async_task WHERE user_id=:user AND type=:type AND idempotency_key=:key FOR UPDATE
+                    """).param("user", userId).param("type", type).param("key", key).query(this::map).optional();
+                if (concurrent.isPresent()) return sameRequest(concurrent.get(), resourceId, input);
+                throw ex;
+            }
+            Task task = find(generated.getKey().longValue(), false).orElseThrow();
+            event(task, "TASK_STATE", json.createObjectNode().put("status", "QUEUED"));
+            return task;
+        });
+    }
+
+    private Task sameRequest(Task task, long resource, JsonNode input) {
+        if (task.resourceId() != resource || !task.input().equals(input)) {
+            throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "该幂等键已经用于不同的请求");
+        }
+        return task;
+    }
+
+    public Optional<Task> findByKey(long user, String type, String key) {
+        if (key == null) return Optional.empty();
+        return db.sql("SELECT * FROM async_task WHERE user_id=:user AND type=:type AND idempotency_key=:key")
+            .param("user", user).param("type", type).param("key", key).query(this::map).optional();
+    }
+
+    public Task require(long user, long id) {
+        return db.sql("SELECT * FROM async_task WHERE user_id=:user AND id=:id")
+            .param("user", user).param("id", id).query(this::map).optional().orElseThrow(ApiException::notFound);
+    }
+
+    public Optional<Task> active(long user, long video, String type) {
+        return db.sql("""
+            SELECT * FROM async_task WHERE user_id=:user AND resource_id=:video AND type=:type
+                AND status IN ('QUEUED','RUNNING','CANCEL_REQUESTED') ORDER BY id DESC LIMIT 1
+            """).param("user", user).param("video", video).param("type", type).query(this::map).optional();
+    }
+
+    public Map<String, Object> page(long user, String status, int page, int size) {
+        int currentPage = Math.max(1, page);
+        int pageSize = Math.clamp(size, 1, 100);
+        String condition = " WHERE user_id=:user" + (status == null || status.isBlank() ? "" : " AND status=:status");
+        Map<String,Object> params = new LinkedHashMap<>();
+        params.put("user", user);
+        if (condition.endsWith("=:status")) params.put("status", status);
+        long total = db.sql("SELECT COUNT(*) FROM async_task" + condition).params(params).query(Long.class).single();
+        var items = db.sql("SELECT * FROM async_task" + condition + " ORDER BY id DESC LIMIT :size OFFSET :offset")
+            .params(params).param("size", pageSize).param("offset", (long) (currentPage - 1) * pageSize)
+            .query(this::map).list().stream().map(this::view).toList();
+        return Map.of("items", items, "total", total, "page", currentPage, "size", pageSize);
+    }
+
+    public Map<String, Object> view(Task task) {
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("id", Long.toString(task.id()));
+        result.put("taskId", Long.toString(task.id()));
+        result.put("resourceId", Long.toString(task.resourceId()));
+        result.put("videoId", Long.toString(task.resourceId()));
+        result.put("name", task.input().path("title").asText(switch (task.type()) {
+            case "AI_RECOGNITION" -> "AI 字幕识别";
+            case "MEDIA_PROCESS", "UPLOAD_FINALIZE" -> "视频处理";
+            default -> task.type();
+        }));
+        result.put("type", task.type());
+        result.put("status", task.status());
+        result.put("stage", task.stage());
+        result.put("progress", task.progress());
+        result.put("processedDurationMs", task.processedDurationMs());
+        result.put("totalDurationMs", task.totalDurationMs());
+        result.put("segmentCount", task.segmentCount());
+        result.put("input", task.input());
+        result.put("result", task.result());
+        result.put("errorCode", task.errorCode());
+        result.put("errorMessage", task.errorMessage());
+        result.put("attempt", task.attempt());
+        result.put("createdAt", task.createdAt());
+        result.put("updatedAt", task.updatedAt());
+        return result;
+    }
+
+    public Task cancel(long user, long id) {
+        return tx.execute(status -> {
+            Task task = ownLocked(user, id);
+            if (TERMINAL.contains(task.status()) || task.status().equals("CANCEL_REQUESTED")) return task;
+            updateState(id, "CANCEL_REQUESTED");
+            Task changed = find(id, false).orElseThrow();
+            event(changed, "TASK_STATE", json.createObjectNode().put("status", changed.status()));
+            return changed;
+        });
+    }
+
+    public Task retry(long user, long id) {
+        return tx.execute(status -> {
+            db.sql("SELECT id FROM sys_user WHERE id=:user FOR UPDATE").param("user", user).query(Long.class).single();
+            Task task = ownLocked(user, id);
+            if (!Set.of("FAILED", "CANCELLED").contains(task.status())) {
+                throw ApiException.conflict("TASK_NOT_RETRYABLE", "当前任务状态不支持重试");
+            }
+            if (task.type().equals("AI_RECOGNITION") && active(user, task.resourceId(), task.type()).isPresent()) {
+                throw ApiException.conflict("RECOGNITION_ACTIVE", "当前视频已有进行中的识别任务");
+            }
+            db.sql("""
+                UPDATE async_task SET status='QUEUED',stage=NULL,progress=NULL,processed_duration_ms=NULL,
+                  total_duration_ms=NULL,segment_count=NULL,result_json=NULL,error_code=NULL,error_message=NULL,
+                  lease_owner=NULL,lease_until=NULL,heartbeat_at=NULL WHERE id=:id
+                """).param("id", id).update();
+            Task changed = find(id, false).orElseThrow();
+            event(changed, "TASK_STATE", json.createObjectNode().put("status", "QUEUED"));
+            return changed;
+        });
+    }
+
+    private Task ownLocked(long user, long id) {
+        Task task = find(id, true).orElseThrow(ApiException::notFound);
+        if (task.userId() != user) throw ApiException.notFound();
+        return task;
+    }
+
+    Optional<Task> claim(Set<String> types) {
+        if (types.isEmpty()) return Optional.empty();
+        return tx.execute(status -> {
+            var candidate = db.sql("""
+                SELECT * FROM async_task WHERE type IN (:types) AND
+                   (status='QUEUED' OR (status IN ('RUNNING','CANCEL_REQUESTED')
+                     AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP(3))))
+                ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+                """).param("types", types).query(this::map).optional();
+            if (candidate.isEmpty()) return Optional.empty();
+            Task previous = candidate.get();
+            if (previous.attempt() > 0 && !previous.status().equals("QUEUED")) {
+                finishAttempt(previous, "ABANDONED", "Worker 租约超时");
+            }
+            String state = previous.status().equals("CANCEL_REQUESTED") ? "CANCEL_REQUESTED" : "RUNNING";
+            db.sql("""
+                UPDATE async_task SET status=:state,attempt=attempt+1,lease_owner=:owner,
+                    lease_until=TIMESTAMPADD(SECOND,45,CURRENT_TIMESTAMP(3)),heartbeat_at=CURRENT_TIMESTAMP(3)
+                WHERE id=:id
+                """).param("state", state).param("owner", UUID.randomUUID().toString()).param("id", previous.id()).update();
+            Task claimed = find(previous.id(), false).orElseThrow();
+            db.sql("INSERT INTO task_attempt(task_id,attempt_no,status) VALUES (:id,:attempt,'RUNNING')")
+                .param("id", claimed.id()).param("attempt", claimed.attempt()).update();
+            event(claimed, "TASK_STATE", json.createObjectNode().put("status", state).put("attempt", claimed.attempt()));
+            return Optional.of(claimed);
+        });
+    }
+
+    void heartbeat(Task task) {
+        db.sql("""
+            UPDATE async_task SET heartbeat_at=CURRENT_TIMESTAMP(3),lease_until=TIMESTAMPADD(SECOND,45,CURRENT_TIMESTAMP(3))
+            WHERE id=:id AND lease_owner=:owner AND status='RUNNING'
+            """).param("id", task.id()).param("owner", task.owner()).update();
+    }
+
+    boolean isOwned(Task task) {
+        return find(task.id(), false).filter(row -> row.status().equals("RUNNING") && Objects.equals(row.owner(), task.owner()))
+            .isPresent();
+    }
+
+    void atomic(Task task, Runnable write) {
+        tx.executeWithoutResult(status -> {
+            requireLease(task);
+            write.run();
+        });
+    }
+
+    private void requireLease(Task task) {
+        Task current = find(task.id(), true).orElseThrow(TaskExecution.TaskCancelled::new);
+        if (!current.status().equals("RUNNING") || !Objects.equals(current.owner(), task.owner())) {
+            throw new TaskExecution.TaskCancelled();
+        }
+    }
+
+    void emit(Task task, String type, String stage, Integer progress, Long processed, Long total,
+              Integer count, JsonNode payload) {
+        atomic(task, () -> {
+            db.sql("""
+                UPDATE async_task SET stage=COALESCE(:stage,stage),progress=COALESCE(:progress,progress),
+                   processed_duration_ms=COALESCE(:processed,processed_duration_ms),
+                   total_duration_ms=COALESCE(:total,total_duration_ms),segment_count=COALESCE(:count,segment_count)
+                WHERE id=:id
+                """).param("stage", stage).param("progress", progress).param("processed", processed).param("total", total)
+                .param("count", count).param("id", task.id()).update();
+            event(find(task.id(), false).orElseThrow(), type, payload);
+        });
+    }
+
+    void checkpoint(Task task, JsonNode payload) {
+        atomic(task, () -> db.sql("UPDATE task_attempt SET checkpoint_json=:payload WHERE task_id=:id AND attempt_no=:attempt")
+            .param("payload", payload.toString()).param("id", task.id()).param("attempt", task.attempt()).update());
+    }
+
+    JsonNode checkpoint(Task task) {
+        return db.sql("""
+            SELECT checkpoint_json FROM task_attempt WHERE task_id=:id AND checkpoint_json IS NOT NULL
+            ORDER BY attempt_no DESC LIMIT 1
+            """).param("id", task.id()).query(String.class).optional().map(this::parse).orElse(NullNode.instance);
+    }
+
+    void finish(Task task, JsonNode result, Exception error, TaskHandler handler) {
+        tx.executeWithoutResult(transaction -> {
+            var currentOptional = find(task.id(), true);
+            if (currentOptional.isEmpty()) return;
+            Task current = currentOptional.get();
+            if (!Objects.equals(current.owner(), task.owner()) || TERMINAL.contains(current.status())) return;
+            String state = current.status().equals("CANCEL_REQUESTED") ? "CANCELLED" : error == null ? "SUCCEEDED" : "FAILED";
+            String message = error instanceof ApiException ? safeMessage(error)
+                : "FAILED".equals(state) ? "后台处理失败，可查看任务后重试" : null;
+            if (state.equals("SUCCEEDED")) handler.onSuccess(task, result);
+            else handler.onFailure(task, state);
+            db.sql("""
+                UPDATE async_task SET status=:state,progress=IF(:state='SUCCEEDED',100,progress),result_json=:result,
+                    error_code=:code,error_message=:message,lease_owner=NULL,lease_until=NULL WHERE id=:id
+                """).param("state", state).param("result", result == null ? null : result.toString())
+                .param("code", state.equals("FAILED") ? "TASK_FAILED" : null).param("message", message)
+                .param("id", task.id()).update();
+            finishAttempt(current, state, message);
+            ObjectNode payload = json.createObjectNode().put("status", state);
+            if (result != null) payload.set("result", result);
+            if (message != null) payload.put("errorMessage", message);
+            event(find(task.id(), false).orElseThrow(), "TASK_" + state, payload);
+        });
+    }
+
+    private String safeMessage(Exception error) {
+        String message = error.getMessage();
+        return message == null ? "后台处理失败" : message.substring(0, Math.min(1000, message.length()));
+    }
+
+    private void finishAttempt(Task task, String state, String reason) {
+        db.sql("""
+            UPDATE task_attempt SET status=:status,error_summary=:reason,finished_at=CURRENT_TIMESTAMP(3)
+            WHERE task_id=:id AND attempt_no=:attempt AND finished_at IS NULL
+            """).param("status", state).param("reason", reason).param("id", task.id()).param("attempt", task.attempt()).update();
+    }
+
+    private void updateState(long id, String state) {
+        db.sql("UPDATE async_task SET status=:state WHERE id=:id").param("state", state).param("id", id).update();
+    }
+
+    private Optional<Task> find(long id, boolean lock) {
+        return db.sql("SELECT * FROM async_task WHERE id=:id" + (lock ? " FOR UPDATE" : ""))
+            .param("id", id).query(this::map).optional();
+    }
+
+    private Task map(ResultSet row, int index) throws SQLException {
+        return new Task(row.getLong("id"), row.getLong("user_id"), row.getLong("resource_id"),
+            row.getString("type"), row.getString("status"), row.getString("stage"),
+            row.getObject("progress", Integer.class), row.getObject("processed_duration_ms", Long.class),
+            row.getObject("total_duration_ms", Long.class), row.getObject("segment_count", Integer.class),
+            parse(row.getString("input_json")), parse(row.getString("result_json")), row.getString("error_code"),
+            row.getString("error_message"), row.getInt("attempt"), row.getString("lease_owner"),
+            iso(row.getTimestamp("created_at")), iso(row.getTimestamp("updated_at")));
+    }
+
+    private String iso(Timestamp timestamp) { return timestamp.toInstant().toString(); }
+
+    private JsonNode parse(String text) {
+        if (text == null) return NullNode.instance;
+        try { return json.readTree(text); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException("Invalid stored JSON", ex); }
+    }
+
+    private void event(Task task, String type, JsonNode payload) {
+        long sequence = db.sql("SELECT COALESCE(MAX(sequence),0)+1 FROM task_event WHERE task_id=:id")
+            .param("id", task.id()).query(Long.class).single();
+        ObjectNode envelope = json.createObjectNode()
+            .put("taskId", Long.toString(task.id())).put("type", type).put("status", task.status())
+            .put("sequence", sequence).put("stage", task.stage()).put("progress", task.progress())
+            .put("segmentCount", task.segmentCount()).put("processedDurationMs", task.processedDurationMs())
+            .put("totalDurationMs", task.totalDurationMs());
+        envelope.set("trackId", task.input().path("trackId").isMissingNode() ? NullNode.instance : task.input().path("trackId"));
+        envelope.set("payload", payload == null ? NullNode.instance : payload);
+        db.sql("INSERT INTO task_event(task_id,sequence,event_type,payload_json) VALUES (:id,:seq,:type,:payload)")
+            .param("id", task.id()).param("seq", sequence).param("type", type).param("payload", envelope.toString()).update();
+    }
+
+    List<ObjectNode> events(long user, Long task, long cursor) {
+        String filter = task == null ? "" : " AND t.id=:task";
+        var query = db.sql("""
+            SELECT e.id,e.payload_json FROM task_event e JOIN async_task t ON t.id=e.task_id
+            WHERE t.user_id=:user AND e.id>:cursor
+            """ + filter + " ORDER BY e.id LIMIT 100").param("user", user).param("cursor", cursor);
+        if (task != null) query.param("task", task);
+        return query.query((row, index) -> {
+            ObjectNode event = (ObjectNode) parse(row.getString("payload_json"));
+            return event.put("eventId", Long.toString(row.getLong("id")));
+        }).list();
+    }
+
+    public List<Map<String,Object>> attempts(long user, long taskId) {
+        require(user, taskId);
+        return db.sql("""
+            SELECT attempt_no,started_at,finished_at,status,error_summary FROM task_attempt
+            WHERE task_id=:id ORDER BY attempt_no DESC
+            """).param("id", taskId).query((row, index) -> {
+                Map<String,Object> attempt = new LinkedHashMap<>();
+                attempt.put("attempt", row.getInt("attempt_no"));
+                attempt.put("startedAt", iso(row.getTimestamp("started_at")));
+                Timestamp finished = row.getTimestamp("finished_at");
+                attempt.put("finishedAt", finished == null ? null : iso(finished));
+                attempt.put("status", row.getString("status"));
+                attempt.put("errorMessage", row.getString("error_summary"));
+                return attempt;
+            }).list();
+    }
+
+    long eventCursor(long user) {
+        return db.sql("""
+            SELECT COALESCE(MAX(e.id),0) FROM task_event e JOIN async_task t ON t.id=e.task_id WHERE t.user_id=:user
+            """).param("user", user).query(Long.class).single();
+    }
+}

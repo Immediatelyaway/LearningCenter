@@ -1,0 +1,59 @@
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      timeout: 14d
+      cookie:
+        name: LINGUA_SESSION
+        http-only: true
+        secure: ${COOKIE_SECURE:false}
+        same-site: lax
+spring:
+  application:
+    name: lingua-workspace
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/lingua?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USER:lingua}
+    password: ${DB_PASSWORD:}
+  jackson:
+    time-zone: UTC
+    deserialization:
+      accept-float-as-int: false
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3s
+  session:
+    redis:
+      namespace: lingua:session
+  servlet:
+    multipart:
+      max-file-size: 16MB
+      max-request-size: 18MB
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:true}
+workspace:
+  ai:
+    encryption-key: ${AI_ENCRYPTION_KEY:}
+    allowed-private-hosts: ${AI_ALLOWED_PRIVATE_HOSTS:}
+    test-engine: ${AI_TEST_ENGINE:false}
+    whisper-url: ${ASR_WHISPER_URL:}
+    whisper-model: ${ASR_WHISPER_MODEL:Whisper tiny}
+    whisper-timeout-seconds: ${ASR_WHISPER_TIMEOUT_SECONDS:240}
+  storage:
+    root: ${WORKSPACE_STORAGE_ROOT:./data/media}

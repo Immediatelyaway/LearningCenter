@@ -1,0 +1,112 @@
+package io.lingua.workspace.learning;
+
+import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.subtitle.SubtitleDocument;
+import io.lingua.workspace.subtitle.SubtitleService;
+import io.lingua.workspace.vocabulary.WordbookService;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.LEARNING;
+import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.MASTERED;
+import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.UNASSESSED;
+import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.UNLEARNED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest
+class VideoVocabularyIntegrationTest {
+    @Container static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", mysql::getJdbcUrl);
+        registry.add("spring.datasource.username", mysql::getUsername);
+        registry.add("spring.datasource.password", mysql::getPassword);
+    }
+
+    @Autowired JdbcClient jdbc;
+    @Autowired SubtitleService subtitles;
+    @Autowired WordbookService wordbook;
+    @Autowired VideoVocabularyService vocabulary;
+
+    @Test
+    void reportsPrivateTokenCoverageFromTheSelectedTrackAndLiveWordbook() {
+        user(701);
+        user(702);
+        video(701);
+        assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
+
+        long selected = track("Original", "en-US");
+        long alternative = track("French", "fr");
+        cue(selected, "first", 1000, "Challenges, challenge, unknown unknown 12.");
+        cue(selected, "second", 3000, "Free tested.");
+        cue(alternative, "alternate", 1500, "Autrement.");
+
+        changeMastery(701, "challenge", "MASTERED");
+        changeMastery(701, "free", "LEARNING");
+        changeMastery(701, "tested", "UNLEARNED");
+        changeMastery(702, "unknown", "MASTERED");
+
+        var result = vocabulary.analyze(701, 701);
+        assertThat(result.trackId()).isEqualTo(Long.toString(selected));
+        assertThat(result.totalTokens()).isEqualTo(6);
+        assertThat(result.uniqueWords()).isEqualTo(4);
+        assertThat(result.tokenCounts())
+                .containsEntry(MASTERED, 2L).containsEntry(UNASSESSED, 2L)
+                .containsEntry(LEARNING, 1L).containsEntry(UNLEARNED, 1L);
+        assertThat(result.preview()).containsExactly(
+                new VideoVocabularyService.Word("unknown", 2, 1000, UNASSESSED),
+                new VideoVocabularyService.Word("free", 1, 3000, LEARNING),
+                new VideoVocabularyService.Word("tested", 1, 3000, UNLEARNED));
+
+        assertThatThrownBy(() -> vocabulary.analyze(702, 701)).isInstanceOf(ApiException.class);
+        changeMastery(701, "unknown", "MASTERED");
+        assertThat(vocabulary.analyze(701, 701).tokenCounts()).containsEntry(MASTERED, 4L).containsEntry(UNASSESSED, 0L);
+        subtitles.setCorpusTrack(701, 701, alternative);
+        assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
+        jdbc.sql("UPDATE video SET deleted_at=CURRENT_TIMESTAMP WHERE id=701").update();
+        assertThatThrownBy(() -> vocabulary.analyze(701, 701)).isInstanceOf(ApiException.class);
+    }
+
+    private long track(String title, String language) {
+        return Long.parseLong(subtitles.createManual(701, 701,
+                new SubtitleDocument.Track(title, "zh-CN", language, "MANUAL", 5000L)).id());
+    }
+
+    private void cue(long track, String id, long startMs, String text) {
+        subtitles.createSegment(701, track, SubtitleDocument.Segment.recognized(
+                id, startMs, startMs + 1000, text, "", List.of("MANUAL"), "final", 1));
+    }
+
+    private void changeMastery(long user, String lemma, String status) {
+        var word = wordbook.add(user, new WordbookService.Save(null, lemma, "en", null, null));
+        wordbook.edit(user, Long.parseLong(word.id()), new WordbookService.Edit(null, null, status, null, null));
+    }
+
+    private void user(long id) {
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES(:id,:username,:email,'test-fixture-hash',:username)
+                """).param("id", id).param("username", "vocabulary" + id)
+                .param("email", "vocabulary" + id + "@example.invalid").update();
+    }
+
+    private void video(long owner) {
+        jdbc.sql("INSERT INTO library_folder(id,user_id,name,root_flag) VALUES(701,:user,'资料库',TRUE)")
+                .param("user", owner).update();
+        jdbc.sql("""
+                INSERT INTO video(id,user_id,folder_id,title,original_filename,duration_ms,size_bytes,media_status)
+                VALUES(701,:user,701,'Vocabulary','sample.mp4',5000,12345,'READY')
+                """).param("user", owner).update();
+    }
+}

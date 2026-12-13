@@ -1,0 +1,324 @@
+package io.lingua.workspace.ai;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.common.ApiResponse;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ProviderService {
+    record Provider(String id, String name, String providerType, String apiProtocol, String baseUrl,
+                    String keyMask, boolean hasApiKey, boolean enabled, int timeoutMs, int maxRetries,
+                    JsonNode extraConfig, long revision) {}
+    record Model(String id, String modelIdentifier, String displayName, JsonNode capabilities, boolean enabled) {}
+    record Connection(String baseUrl, String key, int timeoutMs, int maxRetries) {}
+    record ProviderRow(Provider view, byte[] secret, int keyVersion) {}
+    record ModelSnapshot(String id, String modelIdentifier, String providerId, String protocol, String baseUrl,
+                         long configVersion, int keyVersion) {}
+
+    private static final Set<String> PROTOCOLS = Set.of("OPENAI_COMPATIBLE", "ANTHROPIC_MESSAGES");
+    private static final Set<String> CAPABILITIES = Set.of("TEXT", "TRANSLATION", "ASR", "OCR", "VISION", "TTS");
+    private static final Map<String, Set<String>> PURPOSES = Map.of(
+            "TRANSLATION", Set.of("TEXT", "TRANSLATION"), "ASR", Set.of("ASR"), "OCR", Set.of("OCR", "VISION"),
+            "TTS", Set.of("TTS"), "ASSISTANT", Set.of("TEXT"));
+
+    private final JdbcClient jdbc;
+    private final ObjectMapper json;
+    private final CredentialCipher keys;
+    private final ProviderAddress addresses;
+    private final OpenAiClient remote;
+
+    ProviderService(JdbcClient jdbc, ObjectMapper json, CredentialCipher keys, ProviderAddress addresses, OpenAiClient remote) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.keys = keys;
+        this.addresses = addresses;
+        this.remote = remote;
+    }
+
+    List<Provider> list(long user) {
+        return jdbc.sql("SELECT * FROM ai_provider WHERE user_id=? ORDER BY name,id").param(user)
+                .query((rs, n) -> providerRow(rs).view()).list();
+    }
+
+    Provider get(long user, long provider) { return row(user, provider, false).view(); }
+
+    @Transactional
+    public Provider save(long user, Long provider, JsonNode payload) {
+        ProviderRow previous = provider == null ? null : row(user, provider, true);
+        Provider values = previous == null ? null : previous.view();
+        String name = str(payload, "name", values == null ? "" : values.name(), 120);
+        String preset = str(payload, "providerType", values == null ? "CUSTOM" : values.providerType(), 40);
+        String protocol = str(payload, "apiProtocol", values == null ? "OPENAI_COMPATIBLE" : values.apiProtocol(), 40);
+        String base = str(payload, "baseUrl", values == null ? "" : values.baseUrl(), 600);
+        String secret = str(payload, "apiKey", "", 2000);
+        byte[] encrypted = previous == null ? null : previous.secret();
+        int keyVersion = previous == null ? 0 : previous.keyVersion();
+        boolean enabled = payload.path("enabled").asBoolean(values == null || values.enabled());
+        int timeout = payload.path("timeoutMs").asInt(values == null ? 10000 : values.timeoutMs());
+        int retries = payload.path("maxRetries").asInt(values == null ? 0 : values.maxRetries());
+        JsonNode extra = payload.has("extraConfig") ? payload.get("extraConfig") :
+                values == null ? json.createObjectNode() : values.extraConfig();
+        boolean clear = payload.path("clearApiKey").asBoolean();
+        if (name.isBlank() || preset.isBlank() || !PROTOCOLS.contains(protocol) || timeout < 1000
+                || timeout > 60000 || retries < 0 || retries > 2 || !extra.isObject() || !extra.isEmpty()
+                || (clear && !secret.isEmpty()) || secret.chars().anyMatch(ch -> ch < 33 || ch > 126)) {
+            throw ApiException.badRequest("INVALID_PROVIDER", "请检查供应商名称、协议、超时及密钥设置");
+        }
+        String baseUrl = addresses.parse(base).toString();
+        if (clear) {
+            encrypted = null;
+            keyVersion++;
+        } else if (!secret.isEmpty()) {
+            encrypted = keys.encrypt(user, secret);
+            keyVersion++;
+        }
+        try {
+            if (provider == null) {
+                var key = new GeneratedKeyHolder();
+                jdbc.sql("""
+                        INSERT INTO ai_provider(user_id,name,provider_type,api_protocol,base_url,encrypted_key,
+                          key_version,enabled,timeout_ms,max_retries,extra_config_json)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                        """).param(user).param(name).param(preset).param(protocol).param(baseUrl).param(encrypted)
+                        .param(keyVersion).param(enabled).param(timeout).param(retries).param(extra.toString()).update(key, "id");
+                provider = key.getKey().longValue();
+            } else {
+                jdbc.sql("""
+                        UPDATE ai_provider SET name=?,provider_type=?,api_protocol=?,base_url=?,encrypted_key=?,
+                          key_version=?,enabled=?,timeout_ms=?,max_retries=?,extra_config_json=?,revision=revision+1
+                        WHERE user_id=? AND id=?
+                        """).param(name).param(preset).param(protocol).param(baseUrl).param(encrypted)
+                        .param(keyVersion).param(enabled).param(timeout).param(retries).param(extra.toString())
+                        .param(user).param(provider).update();
+                if (!enabled) {
+                    jdbc.sql("""
+                            DELETE b FROM ai_model_binding b JOIN ai_model m ON m.id=b.model_id
+                            WHERE b.user_id=? AND m.provider_id=?
+                            """).params(user, provider).update();
+                }
+            }
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("PROVIDER_EXISTS", "已存在同名供应商");
+        }
+        return get(user, provider);
+    }
+
+    void delete(long user, long provider) {
+        if (jdbc.sql("DELETE FROM ai_provider WHERE user_id=? AND id=?").params(user, provider).update() != 1) {
+            throw ApiException.notFound();
+        }
+    }
+
+    List<Model> models(long user, long provider) {
+        get(user, provider);
+        return jdbc.sql("SELECT * FROM ai_model WHERE provider_id=? ORDER BY model_identifier")
+                .param(provider).query((rs, n) -> modelRow(rs)).list();
+    }
+
+    @Transactional
+    public Model saveModel(long user, Long provider, Long model, JsonNode payload) {
+        Model previous = model == null ? null : model(user, model);
+        if (provider != null) get(user, provider);
+        String identifier = str(payload, "modelIdentifier", previous == null ? "" : previous.modelIdentifier(), 200);
+        String name = str(payload, "displayName", previous == null ? identifier : previous.displayName(), 200);
+        JsonNode capabilities = payload.has("capabilities") ? payload.get("capabilities") :
+                previous == null ? json.createArrayNode().add("TEXT") : previous.capabilities();
+        boolean enabled = payload.path("enabled").asBoolean(previous == null || previous.enabled());
+        if (identifier.isBlank() || name.isBlank() || !capabilities.isArray() || capabilities.isEmpty()
+                || capabilities.size() > CAPABILITIES.size()) {
+            throw ApiException.badRequest("INVALID_MODEL", "请填写模型 ID 并选择能力");
+        }
+        for (JsonNode capability : capabilities) {
+            if (!CAPABILITIES.contains(capability.asText())) throw ApiException.badRequest("INVALID_MODEL", "模型能力无效");
+        }
+        try {
+            if (model == null) {
+                var key = new GeneratedKeyHolder();
+                jdbc.sql("""
+                        INSERT INTO ai_model(provider_id,model_identifier,display_name,capabilities_json,enabled)
+                        VALUES (?,?,?,?,?)
+                        """).params(provider, identifier, name, capabilities.toString(), enabled).update(key, "id");
+                model = key.getKey().longValue();
+            } else {
+                jdbc.sql("""
+                        UPDATE ai_model SET model_identifier=?,display_name=?,capabilities_json=?,enabled=? WHERE id=?
+                        """).params(identifier, name, capabilities.toString(), enabled, model).update();
+                for (var purpose : PURPOSES.entrySet()) {
+                    boolean valid = false;
+                    for (JsonNode capability : capabilities) valid |= purpose.getValue().contains(capability.asText());
+                    if (!enabled || !valid) {
+                        jdbc.sql("DELETE FROM ai_model_binding WHERE user_id=? AND model_id=? AND purpose=?")
+                                .params(user, model, purpose.getKey()).update();
+                    }
+                }
+            }
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("MODEL_EXISTS", "该供应商已配置这个模型 ID");
+        }
+        return model(user, model);
+    }
+
+    void deleteModel(long user, long model) {
+        int count = jdbc.sql("""
+                DELETE m FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id WHERE p.user_id=? AND m.id=?
+                """).params(user, model).update();
+        if (count != 1) throw ApiException.notFound();
+    }
+
+    Map<String, String> bindings(long user) {
+        var bindings = new LinkedHashMap<String, String>();
+        jdbc.sql("SELECT purpose,model_id FROM ai_model_binding WHERE user_id=? ORDER BY purpose")
+                .param(user).query((rs, n) -> Map.entry(rs.getString(1), rs.getString(2))).list()
+                .forEach(entry -> bindings.put(entry.getKey(), entry.getValue()));
+        return bindings;
+    }
+
+    @Transactional
+    public Map<String, String> bind(long user, Map<String, String> requested) {
+        jdbc.sql("SELECT id FROM sys_user WHERE id=? FOR UPDATE").param(user).query(Long.class).single();
+        jdbc.sql("DELETE FROM ai_model_binding WHERE user_id=?").param(user).update();
+        requested.forEach((purpose, id) -> {
+            if (!PURPOSES.containsKey(purpose)) throw ApiException.badRequest("INVALID_BINDING", "未知用途");
+            if (id == null || id.isBlank()) return;
+            long modelId = numericId(id);
+            snapshot(user, modelId, purpose);
+            jdbc.sql("INSERT INTO ai_model_binding(user_id,purpose,model_id) VALUES (?,?,?)")
+                    .params(user, purpose, modelId).update();
+        });
+        return bindings(user);
+    }
+
+    ModelSnapshot snapshot(long user, long model, String purpose) {
+        return jdbc.sql("""
+                SELECT m.id,m.model_identifier,m.capabilities_json,m.enabled,p.id,p.api_protocol,p.base_url,p.revision,
+                       p.key_version,p.enabled FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
+                WHERE p.user_id=? AND m.id=? FOR UPDATE
+                """).params(user, model).query((rs, n) -> {
+                    boolean compatible = false;
+                    for (var cap : decode(rs.getString(3))) compatible |= PURPOSES.get(purpose).contains(cap.asText());
+                    if (!compatible || !rs.getBoolean(4) || !rs.getBoolean(10)) {
+                        throw ApiException.badRequest("INVALID_BINDING", "模型未启用或缺少此用途所需的能力");
+                    }
+                    return new ModelSnapshot(rs.getString(1), rs.getString(2), rs.getString(5), rs.getString(6),
+                            rs.getString(7), rs.getLong(8), rs.getInt(9));
+                }).optional().orElseThrow(ApiException::notFound);
+    }
+
+    ApiResponse.Page<Map<String, String>> discover(long user, long provider) {
+        JsonNode discovered = remote.models(connection(user, provider));
+        if (!discovered.isArray()) throw ApiException.badRequest("AI_RESPONSE_INVALID", "供应商没有返回模型列表");
+        var items = new java.util.ArrayList<Map<String, String>>();
+        for (JsonNode item : discovered) {
+            String id = item.path("id").asText();
+            if (!id.isBlank() && id.length() <= 200) items.add(Map.of("modelIdentifier", id, "displayName", id));
+        }
+        return new ApiResponse.Page<>(items, items.size());
+    }
+
+    Map<String, String> test(long user, long provider, String modelId) {
+        var config = connection(user, provider);
+        if (modelId == null || modelId.isBlank()) {
+            if (!remote.models(config).isArray()) {
+                throw ApiException.badRequest("AI_RESPONSE_INVALID", "供应商没有返回模型列表");
+            }
+            return Map.of("status", "OK", "message", "连接和模型列表读取成功");
+        }
+        String identifier = jdbc.sql("""
+                SELECT model_identifier FROM ai_model WHERE provider_id=? AND id=? AND enabled=TRUE
+                """).params(provider, numericId(modelId)).query(String.class).optional().orElseThrow(ApiException::notFound);
+        remote.text(config, identifier, "Reply with only OK.");
+        return Map.of("status", "OK", "message", "模型文本调用成功", "modelIdentifier", identifier);
+    }
+
+    Connection translationConnection(long user, JsonNode snapshot) {
+        long modelId = numericId(snapshot.path("id").asText());
+        var model = model(user, modelId);
+        long providerId = numericId(snapshot.path("providerId").asText());
+        var credentials = row(user, providerId, false);
+        var provider = credentials.view();
+        boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE id=? AND provider_id=?")
+                .params(modelId, providerId).query(Long.class).single() == 1;
+        boolean translationCapable = false;
+        for (JsonNode capability : model.capabilities()) {
+            translationCapable |= PURPOSES.get("TRANSLATION").contains(capability.asText());
+        }
+        if (!linked || !translationCapable || !model.enabled() || !provider.enabled()
+                || !provider.apiProtocol().equals("OPENAI_COMPATIBLE")
+                || !model.modelIdentifier().equals(snapshot.path("modelIdentifier").asText())
+                || provider.revision() != snapshot.path("providerRevision").asLong()
+                || credentials.keyVersion() != snapshot.path("keyVersion").asInt()) {
+            throw ApiException.conflict("AI_CONFIG_CHANGED", "翻译模型或凭据已变更，请重新发起识别");
+        }
+        return new Connection(provider.baseUrl(), keys.decrypt(user, credentials.secret()), provider.timeoutMs(), provider.maxRetries());
+    }
+
+    private Connection connection(long user, long provider) {
+        var row = row(user, provider, false);
+        if (!row.view().enabled()) throw ApiException.badRequest("AI_PROVIDER_DISABLED", "请先启用供应商");
+        if (!row.view().apiProtocol().equals("OPENAI_COMPATIBLE")) {
+            throw ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "此协议可保存配置，连接适配器尚未接入");
+        }
+        return new Connection(row.view().baseUrl(), keys.decrypt(user, row.secret()),
+                row.view().timeoutMs(), row.view().maxRetries());
+    }
+
+    private Model model(long user, long model) {
+        return jdbc.sql("""
+                SELECT m.* FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id WHERE p.user_id=? AND m.id=?
+                """).params(user, model).query((rs, n) -> modelRow(rs)).optional().orElseThrow(ApiException::notFound);
+    }
+
+    private Model modelRow(ResultSet rs) throws SQLException {
+        return new Model(rs.getString("id"), rs.getString("model_identifier"), rs.getString("display_name"),
+                decode(rs.getString("capabilities_json")), rs.getBoolean("enabled"));
+    }
+
+    private ProviderRow row(long user, long provider, boolean lock) {
+        return jdbc.sql("SELECT * FROM ai_provider WHERE user_id=? AND id=?" + (lock ? " FOR UPDATE" : ""))
+                .params(user, provider).query((rs, n) -> providerRow(rs)).optional().orElseThrow(ApiException::notFound);
+    }
+
+    private ProviderRow providerRow(ResultSet rs) throws SQLException {
+        byte[] secret = rs.getBytes("encrypted_key");
+        var view = new Provider(rs.getString("id"), rs.getString("name"), rs.getString("provider_type"),
+                rs.getString("api_protocol"), rs.getString("base_url"), secret == null ? "" : "••••••••", secret != null,
+                rs.getBoolean("enabled"), rs.getInt("timeout_ms"), rs.getInt("max_retries"),
+                decode(rs.getString("extra_config_json")), rs.getLong("revision"));
+        return new ProviderRow(view, secret, rs.getInt("key_version"));
+    }
+
+    private JsonNode decode(String content) {
+        try { return json.readTree(content); }
+        catch (JsonProcessingException e) { throw new IllegalStateException("Stored AI configuration is invalid"); }
+    }
+
+    static String str(JsonNode payload, String key, String defaultValue, int max) {
+        if (!payload.has(key) || payload.get(key).isNull()) return defaultValue;
+        JsonNode value = payload.get(key);
+        if (!value.isTextual() || value.asText().strip().length() > max) {
+            throw ApiException.badRequest("INVALID_" + key.toUpperCase(java.util.Locale.ROOT), "配置字段无效");
+        }
+        return value.asText().strip();
+    }
+
+    static long numericId(String value) {
+        try {
+            long id = Long.parseLong(value);
+            if (id > 0) return id;
+        } catch (NumberFormatException ignored) {}
+        throw ApiException.badRequest("INVALID_ID", "资源 ID 无效");
+    }
+}
