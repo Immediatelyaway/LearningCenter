@@ -42,7 +42,7 @@ class ReviewSources {
     }
 
     private Source word(long user, long wordId) {
-        var row = jdbc.sql("SELECT " + WORD_COLUMNS + " FROM user_word w WHERE w.user_id=? AND w.id=?")
+        var row = jdbc.sql("SELECT " + WORD_COLUMNS + " FROM user_word w WHERE w.user_id=? AND w.id=? AND w.unfavorited_at IS NULL")
                 .params(user, wordId).query(this::mapWord).optional().orElseThrow(ApiException::notFound);
         var snapshot = new Snapshot(Kind.WORD, row.lemma(), row.definition(), "", "", row.language(), null, null,
                 null, null, null, null, categories(row.entryId()));
@@ -58,7 +58,7 @@ class ReviewSources {
                 LEFT JOIN video v ON v.id=c.video_id AND v.user_id=w.user_id
                 LEFT JOIN subtitle_track t ON t.id=c.track_id AND t.user_id=w.user_id AND t.video_id=v.id
                 LEFT JOIN subtitle_segment s ON s.id=c.segment_id AND s.track_id=t.id
-                WHERE w.user_id=? AND c.id=?
+                WHERE w.user_id=? AND c.id=? AND w.unfavorited_at IS NULL
                 """).params(user, contextId).query((rs, n) -> new ContextRow(mapWord(rs, n),
                         rs.getObject("video_id", Long.class), rs.getString("video_title"), rs.getString("track_id"),
                         rs.getString("segment_key"), rs.getLong("start_ms"), rs.getObject("end_ms", Long.class),

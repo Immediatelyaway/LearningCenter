@@ -52,6 +52,11 @@ class FavoriteLineController {
         service.remove(Auth.userId(user), id);
     }
 
+    @PutMapping("/favorite-lines/{id}/restore")
+    FavoriteLineService.Line restore(Principal user, @PathVariable long id) {
+        return service.restore(Auth.userId(user), id);
+    }
+
     @DeleteMapping("/favorite-lines/segments/{segmentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void removeSegment(Principal user, @PathVariable long segmentId) {

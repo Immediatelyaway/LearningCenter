@@ -71,12 +71,16 @@ class DictionarySearchIntegrationTest {
     }
 
     @Test
-    void resolvesAndRemovesOnlyTheCurrentAccountsFavorite() {
+    void resolvesAndRestoresOnlyTheCurrentAccountsFavoriteWithoutLosingItsDetails() {
         jdbc.sql("""
                 INSERT INTO sys_user(id,username,email,password_hash,nickname)
                 VALUES(811,'favorite-fixture','favorite-fixture@example.test','test-fixture-hash','Favorite fixture')
                 """).update();
-        var saved = wordbook.add(811, new WordbookService.Save("1", null, null, null, null));
+        jdbc.sql("INSERT INTO user_tag(id,user_id,name,color) VALUES(811,811,'收藏撤销','#000000')").update();
+        var context = new WordbookService.ContextInput(null, null, null, 0L, "A new challenge", "一项新挑战");
+        var saved = wordbook.add(811, new WordbookService.Save("1", null, null, "自定义释义", context));
+        var before = wordbook.edit(811, Long.parseLong(saved.id()),
+                new WordbookService.Edit("复习备注", null, "LEARNING", null, java.util.List.of("811")));
         assertThat(wordbook.favoriteId(811, null, "ＣＨＡＬＬＥＮＧＥＳ", "en")).contains(saved.id());
         assertThat(wordbook.favoriteId(811, "1", null, null)).contains(saved.id());
         assertThat(wordbook.favoriteId(812, "1", null, null)).isEmpty();
@@ -85,6 +89,13 @@ class DictionarySearchIntegrationTest {
         assertThat(wordbook.favoriteId(811, "1", null, null)).isEmpty();
         assertThat(wordbook.favorites(811, java.util.List.of("1"))).isEmpty();
         assertThat(wordbook.highlights(811)).isEmpty();
+        var filters = new WordbookService.Filters(null, null, null, null, null, null, null);
+        assertThat(wordbook.list(811, filters, 1, 24).items()).isEmpty();
+        var restored = wordbook.add(811, new WordbookService.Save("1", null, null, null, null));
+        assertThat(restored).isEqualTo(before);
+        wordbook.batch(811, new WordbookService.Batch(java.util.List.of(saved.id()), "DELETE", null));
+        assertThat(wordbook.list(811, filters, 1, 24).items()).isEmpty();
+        assertThat(wordbook.add(811, new WordbookService.Save("1", null, null, null, null))).isEqualTo(before);
     }
 
     @Test

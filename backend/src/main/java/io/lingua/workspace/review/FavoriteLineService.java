@@ -35,7 +35,7 @@ class FavoriteLineService {
             LEFT JOIN media_asset cover ON cover.video_id=v.id AND cover.user_id=f.user_id
                 AND cover.asset_type='COVER' AND cover.status='READY'
             """;
-    private static final String OWNED = SOURCES + " WHERE f.user_id=:user ";
+    private static final String OWNED = SOURCES + " WHERE f.user_id=:user AND f.cancelled_at IS NULL ";
     private static final String TEXT_FILTER = """
               AND (LOWER(f.snapshot_json->>'$.learningText') LIKE :term ESCAPE '!'
                    OR LOWER(f.snapshot_json->>'$.nativeText') LIKE :term ESCAPE '!')
@@ -46,7 +46,7 @@ class FavoriteLineService {
                     LAG(s.start_ms) OVER track_order AS previous_start,
                     LAG(s.id) OVER track_order AS previous_cue
                 FROM favorite_line f LEFT JOIN subtitle_segment s ON s.id=f.segment_id
-                WHERE f.user_id=:user %s
+                WHERE f.user_id=:user AND f.cancelled_at IS NULL %s
                 WINDOW track_order AS (PARTITION BY s.track_id ORDER BY s.start_ms,s.id)
             ), runs AS (
                 SELECT o.*, SUM(CASE WHEN previous_cue IS NULL OR EXISTS (
@@ -94,7 +94,7 @@ class FavoriteLineService {
         jdbc.sql("""
                 INSERT INTO favorite_line(user_id,source_key,source_video_id,segment_id,context_id,snapshot_json)
                 VALUES(:user,:key,:video,:segment,:context,:snapshot)
-                ON DUPLICATE KEY UPDATE id=favorite_line.id
+                ON DUPLICATE KEY UPDATE cancelled_at=NULL
                 """).param("user", user).param("key", source.key()).param("video", source.videoId())
                 .param("segment", segmentId).param("context", contextId).param("snapshot", encode(source.snapshot()))
                 .update();
@@ -109,7 +109,7 @@ class FavoriteLineService {
         if (!exists) throw ApiException.notFound();
         return jdbc.sql("""
                 SELECT segment_id FROM favorite_line
-                WHERE user_id=? AND source_video_id=? AND segment_id IS NOT NULL
+                WHERE user_id=? AND source_video_id=? AND segment_id IS NOT NULL AND cancelled_at IS NULL
                 """).params(user, videoId).query((rs, n) -> rs.getString(1)).list();
     }
 
@@ -117,7 +117,7 @@ class FavoriteLineService {
         if (ids == null || ids.isEmpty() || ids.size() > 100) {
             throw ApiException.badRequest("INVALID_FAVORITE_CONTEXTS", "请选择 1 至 100 个视频语境");
         }
-        return jdbc.sql("SELECT context_id FROM favorite_line WHERE user_id=:user AND context_id IN (:ids)")
+        return jdbc.sql("SELECT context_id FROM favorite_line WHERE user_id=:user AND context_id IN (:ids) AND cancelled_at IS NULL")
                 .param("user", user).param("ids", ids).query((rs, n) -> rs.getString(1)).list();
     }
 
@@ -168,11 +168,21 @@ class FavoriteLineService {
     }
 
     public void remove(long user, long id) {
-        jdbc.sql("DELETE FROM favorite_line WHERE user_id=? AND id=?").params(user, id).update();
+        jdbc.sql("UPDATE favorite_line SET cancelled_at=CURRENT_TIMESTAMP(3) WHERE user_id=? AND id=? AND cancelled_at IS NULL")
+                .params(user, id).update();
     }
 
     public void removeSource(long user, String sourceKey) {
-        jdbc.sql("DELETE FROM favorite_line WHERE user_id=? AND source_key=?").params(user, sourceKey).update();
+        jdbc.sql("UPDATE favorite_line SET cancelled_at=CURRENT_TIMESTAMP(3) WHERE user_id=? AND source_key=? AND cancelled_at IS NULL")
+                .params(user, sourceKey).update();
+    }
+
+    @Transactional
+    public Line restore(long user, long id) {
+        jdbc.sql("UPDATE favorite_line SET cancelled_at=NULL WHERE user_id=? AND id=? AND cancelled_at IS NOT NULL")
+                .params(user, id).update();
+        return jdbc.sql(COLUMNS + OWNED + " AND f.id=:id").param("user", user).param("id", id)
+                .query(this::map).optional().orElseThrow(ApiException::notFound);
     }
 
     private Line map(ResultSet rs, int row) throws SQLException {

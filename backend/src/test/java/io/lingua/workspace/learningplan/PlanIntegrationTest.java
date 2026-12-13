@@ -73,31 +73,60 @@ class PlanIntegrationTest {
         video(783, 792, "第二课", null);
         video(784, 793, "其他账号的视频", null);
 
-        var item = plans.create(783, new PlanController.Create("精听", "跟读两次", DECEMBER, null, List.of("792", "791", "792")));
+        var item = plans.create(783, new PlanController.Create("精听", "跟读两次", null, DECEMBER, null, List.of("792", "791", "792")));
         long id = Long.parseLong(item.id());
+        assertThat(item.startDate()).isEqualTo(DECEMBER);
         assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true),
                 new PlanService.Video("791", "第一课", 34000L, true));
-        assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, List.of("793"), null)))
+        assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, null, List.of("793"), null)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
 
         jdbc.sql("DELETE FROM video WHERE id=791").update();
         jdbc.sql("UPDATE video SET title='第二课新标题',duration_ms=12000 WHERE id=792").update();
-        var changed = plans.update(783, id, new PlanController.Update("复习", "", JANUARY, List.of("791", "792"), null));
+        var changed = plans.update(783, id, new PlanController.Update("复习", "", JANUARY, JANUARY, List.of("791", "792"), null));
         assertThat(changed.dueDate()).isEqualTo(JANUARY);
         assertThat(changed.title()).isEqualTo("复习");
         assertThat(changed.notes()).isEmpty();
         assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false),
                 new PlanService.Video("792", "第二课新标题", 12000L, true));
         assertThat(plans.calendar(783, DECEMBER, DECEMBER.plusDays(7))).isEmpty();
-        assertThat(plans.update(783, id, new PlanController.Update(null, null, null, List.of(), null)).videos()).isEmpty();
+        assertThat(plans.update(783, id, new PlanController.Update(null, null, null, null, List.of(), null)).videos()).isEmpty();
+    }
+
+    @Test
+    void includesBothEndsAndDaysInsideAnIntervalAndValidatesIndependentChanges() {
+        user(785);
+        var start = DECEMBER.plusDays(27);
+        var due = JANUARY.plusDays(5);
+        var plan = plans.create(785, new PlanController.Create("假期精听", "", start, due, null, List.of()));
+        long id = Long.parseLong(plan.id());
+
+        assertThat(plans.calendar(785, start.minusDays(1), start.minusDays(1))).isEmpty();
+        assertThat(plans.calendar(785, start, start)).containsExactly(plan);
+        assertThat(plans.calendar(785, JANUARY, JANUARY)).containsExactly(plan);
+        assertThat(plans.calendar(785, due, due)).containsExactly(plan);
+        assertThat(plans.calendar(785, due.plusDays(1), due.plusDays(1))).isEmpty();
+        assertThatThrownBy(() -> plans.create(785, new PlanController.Create("反向区间", "", due, start, null, List.of())))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("INVALID_LEARNING_PLAN"));
+        assertThatThrownBy(() -> plans.update(785, id, new PlanController.Update(null, null, null, start.minusDays(1), null, null)))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("INVALID_LEARNING_PLAN"));
+        assertThat(plans.calendar(785, start, start)).containsExactly(plan);
+
+        var laterStart = plans.update(785, id, new PlanController.Update(null, null, JANUARY, null, null, null));
+        assertThat(laterStart.startDate()).isEqualTo(JANUARY);
+        assertThat(laterStart.dueDate()).isEqualTo(due);
+        assertThat(plans.calendar(785, start, start)).isEmpty();
+        var laterEnd = plans.update(785, id, new PlanController.Update(null, null, null, due.plusDays(1), null, null));
+        assertThat(laterEnd.startDate()).isEqualTo(JANUARY);
+        assertThat(laterEnd.dueDate()).isEqualTo(due.plusDays(1));
     }
 
     private PlanService.Plan create(long user, String title, LocalDate due, String parent) {
-        return plans.create(user, new PlanController.Create(title, "", due, parent, List.of()));
+        return plans.create(user, new PlanController.Create(title, "", null, due, parent, List.of()));
     }
 
     private PlanController.Update status(PlanService.Status status) {
-        return new PlanController.Update(null, null, null, null, status);
+        return new PlanController.Update(null, null, null, null, null, status);
     }
 
     private void user(long id) {

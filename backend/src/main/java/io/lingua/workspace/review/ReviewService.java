@@ -135,7 +135,7 @@ public class ReviewService {
         if (before.wordId() != null) {
             jdbc.sql("""
                     UPDATE user_word SET last_reviewed_at=?
-                    WHERE id=? AND user_id=? AND (last_reviewed_at IS NULL OR last_reviewed_at<?)
+                    WHERE id=? AND user_id=? AND unfavorited_at IS NULL AND (last_reviewed_at IS NULL OR last_reviewed_at<?)
                     """).params(Timestamp.from(reviewed), before.wordId(), user, Timestamp.from(reviewed)).update();
         }
         return Objects.requireNonNull(eventForKey(user, idempotencyKey));

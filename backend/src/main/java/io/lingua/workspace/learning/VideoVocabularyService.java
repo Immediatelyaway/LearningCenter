@@ -178,7 +178,7 @@ public class VideoVocabularyService {
             var batch = words.subList(start, Math.min(words.size(), start + MASTERY_BATCH_SIZE));
             jdbc.sql("""
                     SELECT normalized_lemma,mastery_status FROM user_word
-                    WHERE user_id=:user AND language IN (:base,:language) AND normalized_lemma IN (:batch)
+                    WHERE user_id=:user AND unfavorited_at IS NULL AND language IN (:base,:language) AND normalized_lemma IN (:batch)
                     ORDER BY (language=:language)
                     """).param("user", user).param("base", baseLanguage).param("language", trackLanguage).param("batch", batch)
                     .query((RowCallbackHandler) rs -> mastery.put(rs.getString(1), Mastery.valueOf(rs.getString(2))));

@@ -32,7 +32,7 @@ import static io.lingua.workspace.vocabulary.DictionaryService.invalid;
 @Service
 public class WordbookService {
     private static final Set<String> MASTERY = Set.of("UNLEARNED", "LEARNING", "MASTERED");
-    private static final String OWNED = " FROM user_word w WHERE w.user_id=:user ";
+    private static final String OWNED = " FROM user_word w WHERE w.user_id=:user AND w.unfavorited_at IS NULL ";
     private static final String CHRONOLOGY = " ORDER BY w.created_at DESC,w.id DESC";
 
     public record ContextInput(String videoId, String trackId, String segmentId, Long startMs, String learningText,
@@ -87,7 +87,7 @@ public class WordbookService {
         return jdbc.sql("""
                 SELECT e.id FROM dictionary_entry e JOIN user_word w
                   ON w.user_id=:user AND w.language=e.language AND w.normalized_lemma=e.normalized_lemma
-                WHERE e.id IN (:ids)
+                WHERE w.unfavorited_at IS NULL AND e.id IN (:ids)
                 """)
                 .param("user", user).param("ids", ids).query(Long.class).list().stream().map(String::valueOf).toList();
     }
@@ -104,10 +104,10 @@ public class WordbookService {
     public Map<String, List<String>> highlights(long user) {
         var terms = new LinkedHashMap<String, List<String>>();
         jdbc.sql("""
-                SELECT w.language, w.normalized_lemma AS term FROM user_word w WHERE w.user_id=:user
+                SELECT w.language, w.normalized_lemma AS term FROM user_word w WHERE w.user_id=:user AND w.unfavorited_at IS NULL
                 UNION DISTINCT
                 SELECT w.language, f.normalized_form FROM user_word w
-                JOIN dictionary_form f ON f.entry_id=w.entry_id WHERE w.user_id=:user
+                JOIN dictionary_form f ON f.entry_id=w.entry_id WHERE w.user_id=:user AND w.unfavorited_at IS NULL
                 """).param("user", user).query(rs -> {
                     while (rs.next()) terms.computeIfAbsent(rs.getString("language"), ignored -> new ArrayList<>())
                             .add(rs.getString("term"));
@@ -128,7 +128,7 @@ public class WordbookService {
         jdbc.sql("""
                 INSERT INTO user_word(user_id,entry_id,language,lemma,normalized_lemma,custom_definition)
                 VALUES(:user,:entry,:language,:lemma,:key,:definition) AS incoming
-                ON DUPLICATE KEY UPDATE entry_id=COALESCE(user_word.entry_id,incoming.entry_id)
+                ON DUPLICATE KEY UPDATE entry_id=COALESCE(user_word.entry_id,incoming.entry_id),unfavorited_at=NULL
                 """).param("user", user).param("entry", identity.id()).param("language", identity.language())
                 .param("lemma", identity.lemma()).param("key", identity.normalizedLemma()).param("definition", definition).update();
         long wordId = jdbc.sql("SELECT id" + OWNED + " AND w.language=:language AND w.normalized_lemma=:key")
@@ -164,18 +164,19 @@ public class WordbookService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(long user, long id) {
         owned(user, id, true);
-        jdbc.sql("DELETE FROM user_word WHERE id=:id AND user_id=:user").param("id", id).param("user", user).update();
+        jdbc.sql("UPDATE user_word SET unfavorited_at=CURRENT_TIMESTAMP(3) WHERE id=:id AND user_id=:user")
+                .param("id", id).param("user", user).update();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void batch(long user, Batch input) {
         if (input.ids() == null || input.ids().isEmpty() || input.ids().size() > 100) throw invalid("请选择 1–100 条收藏");
         List<Long> ids = input.ids().stream().map(WordbookService::id).distinct().sorted().toList();
-        long ownedCount = jdbc.sql("SELECT id FROM user_word WHERE user_id=:user AND id IN (:ids) ORDER BY id FOR UPDATE")
+        long ownedCount = jdbc.sql("SELECT id FROM user_word WHERE user_id=:user AND unfavorited_at IS NULL AND id IN (:ids) ORDER BY id FOR UPDATE")
                 .param("ids", ids).param("user", user).query(Long.class).list().size();
         if (ownedCount != ids.size()) throw ApiException.notFound();
         switch (input.operation() == null ? "" : input.operation()) {
-            case "DELETE" -> jdbc.sql("DELETE FROM user_word WHERE user_id=:user AND id IN (:ids)")
+            case "DELETE" -> jdbc.sql("UPDATE user_word SET unfavorited_at=CURRENT_TIMESTAMP(3) WHERE user_id=:user AND id IN (:ids)")
                     .param("user", user).param("ids", ids).update();
             case "MASTERY" -> jdbc.sql("UPDATE user_word SET mastery_status=:status WHERE user_id=:user AND id IN (:ids)")
                     .param("user", user).param("ids", ids).param("status", mastery(input.masteryStatus())).update();

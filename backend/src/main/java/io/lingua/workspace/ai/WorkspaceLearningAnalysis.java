@@ -133,9 +133,9 @@ class WorkspaceLearningAnalysis {
                 SELECT
                     (SELECT COUNT(*) FROM study_note n JOIN video v ON v.id=n.video_id AND v.user_id=n.user_id
                      WHERE n.user_id=:user AND v.deleted_at IS NULL AND n.created_at>=:since) AS note_count,
-                    (SELECT COUNT(*) FROM user_word w WHERE w.user_id=:user AND w.created_at>=:since) AS word_count,
-                    (SELECT COUNT(*) FROM favorite_line f WHERE f.user_id=:user AND f.created_at>=:since) AS line_count,
-                    (SELECT COUNT(*) FROM user_word w WHERE w.user_id=:user AND w.mastery_status='LEARNING') AS review_count
+                    (SELECT COUNT(*) FROM user_word w WHERE w.user_id=:user AND w.unfavorited_at IS NULL AND w.created_at>=:since) AS word_count,
+                    (SELECT COUNT(*) FROM favorite_line f WHERE f.user_id=:user AND f.created_at>=:since AND f.cancelled_at IS NULL) AS line_count,
+                    (SELECT COUNT(*) FROM user_word w WHERE w.user_id=:user AND w.unfavorited_at IS NULL AND w.mastery_status='LEARNING') AS review_count
                 """).param("user", user).param("since", since)
                 .query((rs, row) -> new Materials(rs.getLong("note_count"), rs.getLong("word_count"), rs.getLong("line_count"),
                         rs.getLong("review_count"))).single();

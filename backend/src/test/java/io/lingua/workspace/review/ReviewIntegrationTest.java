@@ -84,12 +84,21 @@ class ReviewIntegrationTest {
         assertThat(favorites.addSegment(861, secondId, second.revision()).id()).isEqualTo(added.id());
         assertThat(favorites.videoSegments(861, 871)).containsExactlyInAnyOrder(first.resourceId(), second.resourceId());
         assertThat(favorites.list(861, "新台词", 1, 10).items()).containsExactly(added);
+        long favoriteId = Long.parseLong(added.id());
+        favorites.remove(861, favoriteId);
+        assertThat(favorites.grouped(861, "新台词", 1, 10).items()).isEmpty();
+        assertThat(favorites.videoSegments(861, 871)).containsExactly(first.resourceId());
+        assertThat(favorites.addSegment(861, secondId, second.revision()).id()).isEqualTo(added.id());
+        assertThatThrownBy(() -> favorites.restore(862, favoriteId)).isInstanceOf(ApiException.class);
         favorites.remove(862, Long.parseLong(added.id()));
         assertThat(favorites.list(861, "", 1, 10).total()).isEqualTo(3);
 
         db.sql("DELETE FROM video WHERE id=871").update();
         assertThat(favorites.list(861, "台词", 1, 10).items())
                 .hasSize(3).allMatch(line -> !line.videoAvailable() && !line.playable());
+        favorites.remove(861, favoriteId);
+        assertThat(favorites.list(861, "新台词", 1, 10).items()).isEmpty();
+        assertThat(favorites.restore(861, favoriteId).snapshot()).isEqualTo(added.snapshot());
         favorites.removeSource(861, "sentence:" + firstId);
         assertThat(favorites.list(861, "", 1, 10).total()).isEqualTo(2);
         assertThat(review.cards(861, all, false, "Asia/Shanghai").total()).isEqualTo(3);

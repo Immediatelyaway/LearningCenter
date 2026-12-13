@@ -18,13 +18,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class PlanService {
     public enum Status { PLANNED, COMPLETED, CANCELLED }
 
-    public record Plan(String id, String parentId, String title, String notes, LocalDate dueDate,
+    public record Plan(String id, String parentId, String title, String notes, LocalDate startDate, LocalDate dueDate,
                        Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {}
     public record Video(String id, String title, Long durationMs, boolean available) {}
 
     private static final int MAX_PLAN_DEPTH = 8;
     private static final String PLAN_DETAILS = """
-            SELECT p.id, p.parent_id, p.title, p.notes, p.due_date, p.status, p.created_at, p.updated_at,
+            SELECT p.id, p.parent_id, p.title, p.notes, p.start_date, p.due_date, p.status, p.created_at, p.updated_at,
                    pv.video_id, COALESCE(v.title,pv.saved_title) AS video_title,
                    CASE WHEN v.id IS NULL THEN pv.saved_duration_ms ELSE v.duration_ms END AS video_duration_ms,
                    (v.id IS NOT NULL) AS video_available
@@ -49,10 +49,8 @@ public class PlanService {
     }
 
     public List<Plan> calendar(long user, LocalDate from, LocalDate to) {
-        validDate(from);
-        validDate(to);
-        if (from.isAfter(to)) throw invalid("开始日期须早于或等于结束日期。");
-        return views(ANCESTORS.formatted("due_date BETWEEN :from AND :to") + PLAN_DETAILS + """
+        validRange(from, to);
+        return views(ANCESTORS.formatted("start_date <= :to AND due_date >= :from") + PLAN_DETAILS + """
                 JOIN ancestors a ON a.id=p.id
                 WHERE p.user_id=:user
                 """ + PLAN_ORDER, Map.of("user", user, "from", from, "to", to));
@@ -60,8 +58,9 @@ public class PlanService {
 
     @Transactional
     public Plan create(long user, PlanController.Create input) {
+        var start = Objects.requireNonNullElse(input.startDate(), input.dueDate());
+        validRange(start, input.dueDate());
         lockOwner(user);
-        validDate(input.dueDate());
         Long parent = input.parentId() == null ? null : id(input.parentId());
         if (parent != null) {
             var parents = ancestorStatuses(user, parent);
@@ -71,10 +70,10 @@ public class PlanService {
         var videos = references(user, input.videoIds(), List.of());
         var key = new GeneratedKeyHolder();
         jdbc.sql("""
-                INSERT INTO learning_plan(user_id,parent_id,title,notes,due_date)
-                VALUES (:user,:parent,:title,:notes,:dueDate)
+                INSERT INTO learning_plan(user_id,parent_id,title,notes,start_date,due_date)
+                VALUES (:user,:parent,:title,:notes,:start,:due)
                 """).param("user", user).param("parent", parent).param("title", title(input.title()))
-                .param("notes", Objects.requireNonNullElse(input.notes(), "")).param("dueDate", input.dueDate())
+                .param("notes", Objects.requireNonNullElse(input.notes(), "")).param("start", start).param("due", input.dueDate())
                 .update(key, "id");
         long plan = Objects.requireNonNull(key.getKey()).longValue();
         storeVideos(plan, videos);
@@ -92,14 +91,15 @@ public class PlanService {
         if (status == Status.PLANNED && existing.status() != Status.PLANNED && existing.parentId() != null) {
             requireActiveBranch(ancestorStatuses(user, id(existing.parentId())));
         }
+        var start = Objects.requireNonNullElse(input.startDate(), existing.startDate());
         var due = Objects.requireNonNullElse(input.dueDate(), existing.dueDate());
-        validDate(due);
+        validRange(start, due);
         var videos = input.videoIds() == null ? null : references(user, input.videoIds(), existing.videos());
         jdbc.sql("""
-                UPDATE learning_plan SET title=:title,notes=:notes,due_date=:due,status=:status,updated_at=CURRENT_TIMESTAMP(3)
+                UPDATE learning_plan SET title=:title,notes=:notes,start_date=:start,due_date=:due,status=:status,updated_at=CURRENT_TIMESTAMP(3)
                 WHERE id=:id AND user_id=:user
                 """).param("title", input.title() == null ? existing.title() : title(input.title()))
-                .param("notes", Objects.requireNonNullElse(input.notes(), existing.notes())).param("due", due)
+                .param("notes", Objects.requireNonNullElse(input.notes(), existing.notes())).param("start", start).param("due", due)
                 .param("status", status.name()).param("id", id).param("user", user).update();
         if (videos != null) {
             jdbc.sql("DELETE FROM learning_plan_video WHERE plan_id=:plan").param("plan", id).update();
@@ -187,7 +187,7 @@ public class PlanService {
                 Plan plan = hydrated.get(planId);
                 if (plan == null) {
                     plan = new Plan(planId, rs.getString("parent_id"), rs.getString("title"), rs.getString("notes"),
-                            rs.getObject("due_date", LocalDate.class), Status.valueOf(rs.getString("status")),
+                            rs.getObject("start_date", LocalDate.class), rs.getObject("due_date", LocalDate.class), Status.valueOf(rs.getString("status")),
                             new ArrayList<>(), rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
                     hydrated.put(planId, plan);
                 }
@@ -216,6 +216,12 @@ public class PlanService {
 
     private static void validDate(LocalDate date) {
         if (date.getYear() < 1000 || date.getYear() > 9999) throw invalid("请输入有效的计划日期。");
+    }
+
+    private static void validRange(LocalDate start, LocalDate end) {
+        validDate(start);
+        validDate(end);
+        if (start.isAfter(end)) throw invalid("开始日期须早于或等于结束日期。");
     }
 
     private static ApiException invalid(String message) {
