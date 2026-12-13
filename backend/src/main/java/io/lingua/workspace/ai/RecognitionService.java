@@ -89,7 +89,6 @@ public class RecognitionService {
         boolean real = conventional || agent;
         String agentModel = request.options().get("agentModelId");
         boolean agentTranslate = Boolean.parseBoolean(request.options().get("agentTranslate"));
-        if (agent && (agentModel == null || agentModel.isBlank())) agentModel = providers.bindings(user).get("AGENT");
         String proofreadModel = request.options().get("proofreadModelId");
         String asrModel = remoteSpeech && (request.asrModelId() == null || request.asrModelId().isBlank())
                 ? providers.bindings(user).get("ASR") : request.asrModelId();
@@ -108,7 +107,7 @@ public class RecognitionService {
                 throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "智能体由基座模型负责画面识别和翻译");
             }
             if (agentModel == null || agentModel.isBlank()) {
-                throw ApiException.badRequest("AGENT_MODEL_REQUIRED", "请先配置支持文本和图片输入的基座模型");
+                throw ApiException.badRequest("AGENT_MODEL_REQUIRED", "请选择支持文本和图片输入的基座模型");
             }
             if (agentTranslate && (raw.nativeLanguage() == null || request.nativeLanguage().equalsIgnoreCase(request.learningLanguage()))) {
                 throw ApiException.badRequest("INVALID_TRANSLATION_TARGET", "请选择与识别语言不同的翻译目标语言");

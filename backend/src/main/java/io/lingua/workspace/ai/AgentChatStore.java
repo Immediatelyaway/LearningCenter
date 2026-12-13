@@ -51,7 +51,7 @@ public class AgentChatStore {
             this(name, content, null, null);
         }
     }
-    public record History(String role, String text) {}
+    public record History(String role, String text, JsonNode details) {}
     public record Option(String value, String label) {}
     public record Pending(String id, String kind, String tool, String title, String description, List<Option> options, JsonNode data) {}
     public record PendingInput(String kind, String tool, String title, String description, List<Option> options, JsonNode payload) {}
@@ -280,11 +280,11 @@ public class AgentChatStore {
 
     private List<History> history(long id) {
         return jdbc.sql("""
-                SELECT role,text FROM (
-                    SELECT id,role,LEFT(text, 4000) AS text FROM agent_chat_message WHERE chat_id=?
+                SELECT role,text,details FROM (
+                    SELECT id,role,LEFT(text, 4000) AS text,details FROM agent_chat_message WHERE chat_id=?
                     ORDER BY id DESC LIMIT 18
                 ) recent ORDER BY id
-                """).param(id).query((rs, row) -> new History(rs.getString(1), rs.getString(2))).list();
+                """).param(id).query((rs, row) -> new History(rs.getString(1), rs.getString(2), parse(rs.getString(3)))).list();
     }
 
     private List<AttachmentInput> filesForRun(long chat, Long message) {
@@ -346,6 +346,14 @@ public class AgentChatStore {
                         var names = data.putArray("videoNames");
                         for (var item : payload.path("videoNames")) {
                             if (item.isTextual()) names.add(item.asText());
+                        }
+                    }
+                    if ("BATCH_SUBMIT".equals(payload.path("step").asText())) {
+                        data = json.createObjectNode();
+                        var videos = data.putArray("batchVideos");
+                        for (var candidate : payload.path("batch").path("videos")) {
+                            videos.addObject().put("id", candidate.path("id").asText())
+                                    .put("title", candidate.path("title").asText());
                         }
                     }
                     return new StoredPending(new Pending(rs.getString("id"), kind,
