@@ -55,6 +55,9 @@ final class ProviderChatStream {
             if (event.hasNonNull("error")) throw invalid("模型在生成时返回错误");
             if (event.path("usage").isObject()) response.set("usage", event.path("usage"));
             var choice = event.path("choices").path(0);
+            if ("content_filter".equals(choice.path("finish_reason").asText()) || !choice.path("delta").path("refusal").asText("").isBlank()) {
+                throw new ApiException(HttpStatus.BAD_GATEWAY,"AI_MODEL_REFUSED","供应商未生成这次请求的回答");
+            }
             var piece = choice.path("delta").path("content");
             if (piece.isTextual() && !piece.asText().isEmpty()) {
                 text.append(piece.asText());

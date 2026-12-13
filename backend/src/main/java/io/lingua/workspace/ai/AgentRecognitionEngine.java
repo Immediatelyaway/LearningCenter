@@ -1,6 +1,5 @@
 package io.lingua.workspace.ai;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
@@ -102,8 +101,8 @@ class AgentRecognitionEngine {
         observations.all().forEach(item -> evidence.put(item.id(), item));
         var initialImages = images(initialFrames, evidence);
         String prompt = prompt(request, from, to, profile, translate, observations, List.of(), false);
-        var cues = parse(provider.vision(connection, model, prompt, initialImages,
-                usage(context, user, task, "AGENT_RECOGNITION"), cancellation), evidence, from, to, translate);
+        var cues = recognizeModel(connection,model,prompt,initialImages,usage(context,user,task,"AGENT_RECOGNITION"),
+                cancellation,evidence,from,to,translate);
         cancellation.run();
 
         boolean secondPass = false;
@@ -116,8 +115,8 @@ class AgentRecognitionEngine {
                     var reviewImages = new ArrayList<>(initialImages);
                     reviewImages.addAll(images(extraFrames, evidence));
                     String review = prompt(request, from, to, profile, translate, observations, cues, true);
-                    var refined = parse(provider.vision(connection, model, review, reviewImages,
-                            usage(context, user, task, "AGENT_REVIEW"), cancellation), evidence, from, to, translate);
+                    var refined = recognizeModel(connection,model,review,reviewImages,usage(context,user,task,"AGENT_REVIEW"),
+                            cancellation,evidence,from,to,translate);
                     cancellation.run();
                     // A second pass cannot silently erase every usable visually extracted line.
                     if (!refined.isEmpty() || cues.isEmpty()) {
@@ -141,6 +140,14 @@ class AgentRecognitionEngine {
         return rows;
     }
 
+    private List<Cue> recognizeModel(ProviderService.Connection connection, String model, String prompt,
+                                     List<OpenAiClient.VisionImage> images, OpenAiClient.UsageContext usage,
+                                     Runnable cancellation, Map<String,Evidence> evidence, long from, long to, boolean translate) {
+        return ModelCalls.run(connection,true,cancellation,retry -> {},attempt ->
+                parse(provider.vision(connection,model,attempt.prompt(prompt),images,usage,cancellation,attempt.jsonMode()),
+                        evidence,from,to,translate));
+    }
+
     private List<Cue> fillTranslations(List<Cue> cues, RecognitionEngine.Request request,
                                       ProviderService.Connection connection, String model,
                                       OpenAiClient.UsageContext usage, Runnable cancellation) {
@@ -157,16 +164,26 @@ class AgentRecognitionEngine {
                     Use the surrounding dialogue for context. Do not add commentary, sound descriptions or uncertainty labels.
                     Dialogue: %s
                     """.formatted(request.learningLanguage(), request.nativeLanguage(), json.valueToTree(lines));
-            JsonNode translations = responseJson(provider.text(connection, model, prompt, usage, cancellation)).path("translations");
-            if (!translations.isArray() || translations.size() != batch.size()) throw invalidResponse();
+            var translations = ModelCalls.run(connection,true,cancellation,retry -> {},attempt ->
+                    readTranslations(provider.structured(connection,model,attempt.prompt(prompt),List.of(),usage,cancellation,attempt.jsonMode()),batch.size()));
             for (int i = 0; i < batch.size(); i++) {
-                String translation = translations.get(i).isTextual() ? dialogue(limit(translations.get(i).asText(), 2000)) : "";
-                if (translation.isEmpty()) throw invalidResponse();
                 int index = batch.get(i);
                 var cue = cues.get(index);
-                result.set(index, new Cue(cue.startMs(), cue.endMs(), cue.text(), translation, cue.speaker(),
+                result.set(index, new Cue(cue.startMs(), cue.endMs(), cue.text(), translations.get(i), cue.speaker(),
                         cue.evidence(), cue.uncertain(), cue.explanation(), cue.terms()));
             }
+        }
+        return result;
+    }
+
+    private List<String> readTranslations(String response, int expected) {
+        var translations = responseObject(response).path("translations");
+        if (!translations.isArray() || translations.size() != expected) throw invalidResponse();
+        var result = new ArrayList<String>();
+        for (var item : translations) {
+            String line = item.isTextual() ? dialogue(limit(item.asText(),2000)) : "";
+            if (line.isEmpty()) throw invalidResponse();
+            result.add(line);
         }
         return result;
     }
@@ -305,7 +322,7 @@ class AgentRecognitionEngine {
     }
 
     List<Cue> parse(String text, Map<String, Evidence> available, long from, long to, boolean translate) {
-        JsonNode response = responseJson(text);
+        JsonNode response = responseObject(text);
         if (!response.path("cues").isArray() || response.path("cues").size() > MAX_OUTPUT_CUES) {
             throw invalidResponse();
         }
@@ -317,15 +334,12 @@ class AgentRecognitionEngine {
         return result;
     }
 
-    private JsonNode responseJson(String text) {
-        String content = text.strip().replaceFirst("(?i)\\A```(?:json)?\\s*", "").replaceFirst("\\s*```\\z", "");
+    private JsonNode responseObject(String text) {
         try {
-            JsonNode response = json.readTree(content);
-            if (response != null && response.isObject()) return response;
-        } catch (JsonProcessingException failure) {
+            return ModelCalls.object(json,text,value -> true,"智能体未返回有效的字幕数据");
+        } catch (ApiException failure) {
             throw invalidResponse();
         }
-        throw invalidResponse();
     }
 
     private Cue readCue(JsonNode item, Map<String, Evidence> available, long from, long to, boolean translate) {

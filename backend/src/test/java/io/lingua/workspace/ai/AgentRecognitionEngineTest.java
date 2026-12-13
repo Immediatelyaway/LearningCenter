@@ -59,10 +59,16 @@ class AgentRecognitionEngineTest {
         var provider = new OpenAiClient(json, null) {
             @Override
             String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
-                          UsageContext usage, Runnable checkCancelled) {
+                          UsageContext usage, Runnable checkCancelled, boolean jsonMode) {
+                assertThat(jsonMode).isTrue();
                 calls.add(usage);
                 if (calls.size() == 1) {
                     assertThat(images).hasSize(8);
+                    return "{\"cues\":";
+                }
+                if (calls.size() == 2) {
+                    assertThat(images).hasSize(8);
+                    assertThat(prompt).contains("Correction:");
                     return """
                            {"cues":[{"startMs":600,"endMs":1100,"text":"Too close.","translation":"好险。",
                                      "speaker":"身份未明","evidence":["f1"],"uncertain":true}]}
@@ -78,9 +84,11 @@ class AgentRecognitionEngineTest {
             }
 
             @Override
-            String text(ProviderService.Connection config, String model, String prompt, UsageContext usage, Runnable checkCancelled) {
+            String structured(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
+                              UsageContext usage, Runnable checkCancelled, boolean jsonMode) {
                 assertThat(model).isEqualTo("vision-model");
                 assertThat(prompt).contains("Too close.").doesNotContain("GRUNT");
+                assertThat(jsonMode).isTrue();
                 calls.add(usage);
                 return "{\"translations\":[\"好险。\"]}";
             }
@@ -107,6 +115,7 @@ class AgentRecognitionEngineTest {
             assertThat(notes.path("terms").path(0).path("explanation").asText()).isEqualTo("表示险些出事。");
         });
         assertThat(calls).containsExactly(
+                new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_RECOGNITION"),
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_RECOGNITION"),
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_REVIEW"),
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_TRANSLATION"));

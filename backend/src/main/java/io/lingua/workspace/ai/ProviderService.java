@@ -70,7 +70,7 @@ public class ProviderService {
         int keyVersion = previous == null ? 0 : previous.keyVersion();
         boolean enabled = payload.path("enabled").asBoolean(values == null || values.enabled());
         int timeout = payload.path("timeoutMs").asInt(values == null ? 10000 : values.timeoutMs());
-        int retries = payload.path("maxRetries").asInt(values == null ? 0 : values.maxRetries());
+        int retries = payload.path("maxRetries").asInt(values == null ? 2 : values.maxRetries());
         JsonNode extra = payload.has("extraConfig") ? payload.get("extraConfig") :
                 values == null ? json.createObjectNode() : values.extraConfig();
         boolean clear = payload.path("clearApiKey").asBoolean();

@@ -1,5 +1,6 @@
 package io.lingua.workspace.ai;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
@@ -7,6 +8,9 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +36,17 @@ class ProviderHttpClient {
     private final ObjectMapper json;
     private final ProviderAddress addresses;
 
+    static final class RemoteStatus extends ApiException {
+        private final int remote;
+
+        RemoteStatus(int code) {
+            super(HttpStatus.BAD_GATEWAY,"AI_REMOTE_ERROR","供应商返回 HTTP " + code);
+            this.remote = code;
+        }
+
+        boolean retryable() { return Set.of(408, 425, 500, 502, 503, 504).contains(remote); }
+    }
+
     ProviderHttpClient(ObjectMapper json, ProviderAddress addresses) {
         this.json = json;
         this.addresses = addresses;
@@ -51,8 +66,8 @@ class ProviderHttpClient {
             String type = entity.getContentType();
             if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream")) {
                 var result = readJson(entity);
-                var text = result.path("choices").path(0).path("message").path("content");
-                if (text.isTextual()) delta.accept(text.asText());
+                String text = OpenAiClient.contentText(result.path("choices").path(0).path("message").path("content"));
+                if (text != null) delta.accept(text);
                 return result;
             }
             try (var input = entity.getContent()) {
@@ -137,9 +152,21 @@ class ProviderHttpClient {
                     return client.execute(call, response -> {
                         int status = response.getCode();
                         if (status == 401 || status == 403) throw remoteError("AI_AUTH_FAILED", "供应商拒绝认证，请检查密钥");
-                        if (status == 429) throw remoteError("AI_RATE_LIMITED", "供应商请求额度或频率已达上限");
+                        if (status == 429) {
+                            String error = errorBody(response.getEntity());
+                            if (error.contains("insufficient_quota") || error.contains("billing_hard_limit_reached")) {
+                                throw remoteError("AI_QUOTA_EXHAUSTED","供应商额度已耗尽，请检查账户额度或账单设置");
+                            }
+                            throw remoteError("AI_RATE_LIMITED", "供应商暂时限制了请求频率");
+                        }
+                        if (status == 400 || status == 422 || status == 501) {
+                            String error = errorBody(response.getEntity());
+                            if (error.contains("response_format") || error.contains("json_object") || error.contains("json mode")) {
+                                throw remoteError("AI_JSON_MODE_UNSUPPORTED","供应商不接受 JSON 模式参数");
+                            }
+                        }
                         if (status < 200 || status >= 300 || response.getEntity() == null) {
-                            throw remoteError("AI_REMOTE_ERROR", "供应商返回 HTTP " + status);
+                            throw new RemoteStatus(status);
                         }
                         return read.handleResponse(response);
                     });
@@ -158,11 +185,22 @@ class ProviderHttpClient {
         try (var content = entity.getContent()) {
             byte[] bytes = content.readNBytes(2_000_001);
             if (bytes.length > 2_000_000) throw remoteError("AI_RESPONSE_TOO_LARGE", "供应商响应过大");
-            JsonNode result = json.readTree(bytes);
+            JsonNode result;
+            try { result = json.readTree(bytes); }
+            catch (JsonProcessingException invalid) { throw remoteError("AI_RESPONSE_INVALID","供应商返回的内容无法解析"); }
             if (result == null || !result.isContainerNode()) {
                 throw remoteError("AI_RESPONSE_INVALID", "供应商返回的内容无法解析");
             }
             return result;
+        }
+    }
+
+    private String errorBody(HttpEntity entity) {
+        if (entity == null) return "";
+        try (var body = entity.getContent()) {
+            return new String(body.readNBytes(8192),StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+        } catch (IOException ignored) {
+            return "";
         }
     }
 

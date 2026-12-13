@@ -371,7 +371,7 @@ public class TaskService {
     }
 
     List<ObjectNode> events(long user, Long task, long cursor, boolean trace) {
-        String filter = task == null ? " AND e.event_type NOT IN ('AGENT_TEXT_DELTA','AGENT_CHAT_CHANGED')" : " AND t.id=:task";
+        String filter = task == null ? " AND e.event_type NOT IN ('AGENT_TEXT_DELTA','AGENT_TEXT_RESET','AGENT_CHAT_CHANGED')" : " AND t.id=:task";
         if (trace) filter += " AND e.event_type IN ('TASK_STATE','STAGE_CHANGED','TASK_SUCCEEDED','TASK_FAILED','TASK_CANCELLED')";
         var query = db.sql("""
             SELECT e.id,e.payload_json FROM task_event e JOIN async_task t ON t.id=e.task_id

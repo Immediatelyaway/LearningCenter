@@ -68,12 +68,17 @@ class OpenAiClient {
     }
 
     String text(ProviderService.Connection config, String model, String prompt, UsageContext measure, Runnable checkCancelled) {
-        return chat(config, model, prompt, measure, checkCancelled);
+        return chat(config, model, prompt, measure, checkCancelled, false);
     }
 
     String chatImages(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
                       UsageContext measure, Runnable checkCancelled) {
-        return chat(config,model,imageContent(prompt,images),measure,checkCancelled);
+        return chat(config,model,imageContent(prompt,images),measure,checkCancelled,false);
+    }
+
+    String structured(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
+                      UsageContext measure, Runnable checkCancelled, boolean jsonMode) {
+        return chat(config,model,images.isEmpty() ? prompt : imageContent(prompt,images),measure,checkCancelled,jsonMode);
     }
 
     private JsonNode imageContent(String prompt, List<ChatImage> images) {
@@ -96,6 +101,11 @@ class OpenAiClient {
 
     String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
                   UsageContext measure, Runnable checkCancelled) {
+        return vision(config,model,prompt,images,measure,checkCancelled,false);
+    }
+
+    String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
+                  UsageContext measure, Runnable checkCancelled, boolean jsonMode) {
         if (images.size() > MAX_FRAMES || prompt.length() > 160_000) throw invalidVisionInput();
         var content = json.createArrayNode();
         content.addObject().put("type", "text").put("text", prompt + "\nReply with one valid JSON object and no other text.");
@@ -118,12 +128,13 @@ class OpenAiClient {
             content.addObject().put("type", "text").put("text", image.label());
             content.addObject().put("type", "image_url").putObject("image_url").put("url", url);
         }
-        return chat(config, model, content, measure, checkCancelled);
+        return chat(config, model, content, measure, checkCancelled,jsonMode);
     }
 
     private String chat(ProviderService.Connection config, String model, Object content, UsageContext measure,
-                        Runnable checkCancelled) {
+                        Runnable checkCancelled, boolean jsonMode) {
         var body = chatBody(model, content);
+        if (jsonMode) body.putObject("response_format").put("type","json_object");
         var response = measured(measure, model, checkCancelled, () -> http.request(config, "/chat/completions",
                 new StringEntity(body.toString(), ContentType.APPLICATION_JSON), checkCancelled));
         return chatText(response);
@@ -145,9 +156,23 @@ class OpenAiClient {
     }
 
     private String chatText(JsonNode response) {
-        JsonNode result = response.path("choices").path(0).path("message").path("content");
-        if (!result.isTextual()) throw remoteError("AI_RESPONSE_INVALID", "供应商未返回预期的文本响应");
-        return result.asText();
+        var choice = response.path("choices").path(0);
+        if ("content_filter".equals(choice.path("finish_reason").asText()) || !choice.path("message").path("refusal").asText("").isBlank()) {
+            throw remoteError("AI_MODEL_REFUSED","供应商未生成这次请求的回答");
+        }
+        String result = contentText(choice.path("message").path("content"));
+        if (result == null || result.isBlank()) throw remoteError("AI_RESPONSE_INVALID", "供应商未返回预期的文本响应");
+        return result;
+    }
+
+    static String contentText(JsonNode content) {
+        if (content.isTextual()) return content.asText();
+        if (!content.isArray()) return null;
+        var text = new StringBuilder();
+        for (var part : content) {
+            if ("text".equals(part.path("type").asText()) && part.path("text").isTextual()) text.append(part.path("text").asText());
+        }
+        return text.toString();
     }
 
     JsonNode transcribe(ProviderService.Connection config, String model, String language, Path audio) {
