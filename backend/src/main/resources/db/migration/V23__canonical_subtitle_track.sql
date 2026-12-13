@@ -37,7 +37,6 @@ SELECT video_id, id
 FROM (
   SELECT t.video_id, t.id,
     ROW_NUMBER() OVER (PARTITION BY t.video_id ORDER BY
-      (t.status='ARCHIVED'),
       CASE
         WHEN EXISTS (SELECT 1 FROM subtitle_segment s WHERE s.track_id=t.id AND s.status='final')
           THEN CASE WHEN t.status='READY' THEN 0 ELSE 1 END
@@ -50,6 +49,7 @@ FROM (
   FROM subtitle_track t
   JOIN video v ON v.id=t.video_id
   LEFT JOIN study_progress p ON p.video_id=t.video_id AND p.user_id=t.user_id
+  WHERE t.status<>'ARCHIVED'
 ) ranked
 WHERE rank_no=1;
 
@@ -87,23 +87,17 @@ SET a.input_json=JSON_SET(a.input_json,'$.trackId',CAST(p.track_id AS CHAR));
 UPDATE subtitle_track t JOIN subtitle_pending_source p ON p.track_id=t.id
 SET t.task_id=p.task_id;
 
-UPDATE study_progress p JOIN subtitle_canonical c ON c.video_id=p.video_id
+UPDATE study_progress p LEFT JOIN subtitle_canonical c ON c.video_id=p.video_id
 SET p.active_track_id=c.track_id
-WHERE p.active_track_id IS NOT NULL AND p.active_track_id<>c.track_id;
+WHERE p.active_track_id IS NOT NULL AND (c.track_id IS NULL OR p.active_track_id<>c.track_id);
 
-UPDATE user_word_context w JOIN subtitle_canonical c ON c.video_id=w.video_id
-SET w.track_id=c.track_id
-WHERE w.track_id IS NOT NULL AND w.track_id<>c.track_id;
-
-UPDATE favorite_line f JOIN subtitle_canonical c ON c.video_id=f.source_video_id
-SET f.snapshot_json=JSON_SET(f.snapshot_json,'$.trackId',CAST(c.track_id AS CHAR))
-WHERE JSON_TYPE(JSON_EXTRACT(f.snapshot_json,'$.trackId'))='STRING'
-  AND JSON_UNQUOTE(JSON_EXTRACT(f.snapshot_json,'$.trackId'))<>CAST(c.track_id AS CHAR);
-
-UPDATE review_item r JOIN subtitle_canonical c ON c.video_id=r.source_video_id
-SET r.snapshot_json=JSON_SET(r.snapshot_json,'$.trackId',CAST(c.track_id AS CHAR))
-WHERE JSON_TYPE(JSON_EXTRACT(r.snapshot_json,'$.trackId'))='STRING'
-  AND JSON_UNQUOTE(JSON_EXTRACT(r.snapshot_json,'$.trackId'))<>CAST(c.track_id AS CHAR);
+-- Notes on alternate versions remain as timestamp notes. Word and line snapshots remain intact.
+UPDATE study_note n
+JOIN subtitle_segment s ON s.id=n.segment_id
+JOIN subtitle_track t ON t.id=s.track_id
+LEFT JOIN subtitle_canonical c ON c.video_id=t.video_id
+SET n.segment_id=NULL
+WHERE t.status='ARCHIVED' OR t.id<>c.track_id;
 
 UPDATE video v
 LEFT JOIN subtitle_canonical c ON c.video_id=v.id
@@ -111,12 +105,13 @@ LEFT JOIN subtitle_track t ON t.id=c.track_id
 SET v.corpus_track_id=CASE WHEN t.status='READY' THEN t.id ELSE NULL END
 WHERE v.corpus_track_id IS NOT NULL OR t.status='READY';
 
-DELETE t FROM subtitle_track t JOIN subtitle_canonical c ON c.video_id=t.video_id
-WHERE t.id<>c.track_id;
+UPDATE subtitle_track t JOIN subtitle_canonical c ON c.video_id=t.video_id
+SET t.status='ARCHIVED'
+WHERE t.id<>c.track_id AND t.status<>'ARCHIVED';
 
-UPDATE subtitle_track
-SET parent_track_id=NULL, status=IF(status='ARCHIVED','PARTIAL',status)
-WHERE parent_track_id IS NOT NULL OR status='ARCHIVED';
+UPDATE subtitle_track t JOIN subtitle_canonical c ON c.track_id=t.id
+SET t.parent_track_id=NULL
+WHERE t.parent_track_id IS NOT NULL;
 
 DROP TEMPORARY TABLE subtitle_pending_source;
 DROP TEMPORARY TABLE subtitle_canonical;
@@ -124,4 +119,6 @@ DROP TEMPORARY TABLE subtitle_canonical;
 ALTER TABLE subtitle_track
   DROP INDEX uq_current_auto_track,
   DROP COLUMN active_auto_slot,
-  ADD UNIQUE KEY uq_subtitle_track_video (video_id);
+  ADD COLUMN canonical_slot TINYINT GENERATED ALWAYS AS
+    (CASE WHEN status<>'ARCHIVED' THEN 1 ELSE NULL END) STORED,
+  ADD UNIQUE KEY uq_subtitle_track_video (video_id,canonical_slot);

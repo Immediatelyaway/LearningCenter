@@ -37,7 +37,7 @@ public class SubtitleService {
             SELECT t.*, v.duration_ms
             FROM subtitle_track t JOIN video v ON v.id=t.video_id AND v.user_id=t.user_id
             """;
-    private static final String TRACK_OWNERSHIP = " t.user_id=:user AND v.deleted_at IS NULL";
+    private static final String TRACK_OWNERSHIP = " t.user_id=:user AND v.deleted_at IS NULL AND t.status<>'ARCHIVED'";
     private static final Set<String> EDITABLE_STATUSES = Set.of("READY", "PARTIAL");
 
     public record TrackView(String id, String videoId, String title, String nativeLanguage, String learningLanguage,

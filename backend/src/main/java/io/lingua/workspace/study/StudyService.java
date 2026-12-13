@@ -54,7 +54,7 @@ public class StudyService {
         Long track = input.activeTrackId() == null || input.activeTrackId().isBlank() ? null : id(input.activeTrackId());
         if (track != null) {
             boolean trackExists = jdbc.sql("""
-                    SELECT id FROM subtitle_track WHERE id=:track AND user_id=:user AND video_id=:video
+                    SELECT id FROM subtitle_track WHERE id=:track AND user_id=:user AND video_id=:video AND canonical_slot=1
                     """).param("track", track).param("user", user).param("video", video).query(Long.class).optional().isPresent();
             if (!trackExists) throw ApiException.notFound();
         }

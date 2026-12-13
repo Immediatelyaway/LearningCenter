@@ -270,7 +270,7 @@ public class WordbookService {
                     SELECT COALESCE(duration_ms,-1) FROM video WHERE id=:id AND user_id=:user AND deleted_at IS NULL FOR SHARE
                     """).param("user", user).param("id", videoId).query(Long.class).optional().orElseThrow(ApiException::notFound);
         }
-        if (trackId != null) jdbc.sql("SELECT id FROM subtitle_track WHERE user_id=:user AND video_id=:video AND id=:track FOR SHARE")
+        if (trackId != null) jdbc.sql("SELECT id FROM subtitle_track WHERE user_id=:user AND video_id=:video AND canonical_slot=1 AND id=:track FOR SHARE")
                 .param("user", user).param("video", videoId).param("track", trackId)
                 .query(Long.class).optional().orElseThrow(ApiException::notFound);
         Captured snapshot;

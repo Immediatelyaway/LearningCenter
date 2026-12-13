@@ -71,13 +71,6 @@ class LearningDataIntegrationTest {
             assertThat(hit.matches()).containsExactly(new SubtitleSearchService.Match("nativeText", 4, 6));
         });
         var initial = subtitles.list(101, 1).getFirst();
-        var second = track(101, 1, "修订版");
-        subtitles.createSegment(101, Long.parseLong(second.id()), cue("next", "An alternative interpretation.", "另一种解释。"));
-        assertThat(search.search(101, query("alternative interpretation", "LEARNING", null)).total()).isZero();
-        subtitles.setCorpusTrack(101, 1, Long.parseLong(second.id()));
-        assertThat(search.search(101, query("THE BRIDGE", "LEARNING", null)).total()).isEqualTo(2);
-        assertThat(search.search(101, query("解释", "NATIVE", null)).total()).isEqualTo(1);
-
         var editable = subtitles.list(101, 3).getFirst();
         long editableId = Long.parseLong(editable.id());
         var original = subtitles.segments(101, editableId, null, null, 1, 20).items().getFirst();
@@ -98,7 +91,7 @@ class LearningDataIntegrationTest {
                 null, null, null, null));
 
         jdbc.sql("UPDATE video SET deleted_at=CURRENT_TIMESTAMP WHERE id=2").update();
-        assertThat(search.search(101, query("挑战", "NATIVE", null)).total()).isEqualTo(1);
+        assertThat(search.search(101, query("挑战", "NATIVE", null)).total()).isEqualTo(2);
         jdbc.sql("UPDATE video SET deleted_at=NULL WHERE id=2").update();
 
         study.saveProgress(101, 1, new StudyService.ProgressInput(1000L, 1.25, .65, initial.id(), false));
@@ -129,6 +122,11 @@ class LearningDataIntegrationTest {
         assertThatThrownBy(() -> wordbook.detail(102, Long.parseLong(word.id()))).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> subtitles.segments(102, Long.parseLong(initial.id()), null, null, 1, 50))
                 .isInstanceOf(ApiException.class);
+        var replacement = importTrack(101, 1, "修订版", cue("next", "An alternative interpretation.", "另一种解释。"));
+        assertThat(replacement.id()).isEqualTo(initial.id());
+        assertThat(subtitles.list(101, 1)).containsExactly(replacement);
+        assertThat(search.search(101, query("THE BRIDGE", "LEARNING", null)).total()).isEqualTo(2);
+        assertThat(search.search(101, query("解释", "NATIVE", null)).total()).isEqualTo(1);
         jdbc.sql("DELETE FROM video WHERE id=1").update();
         assertThat(wordbook.detail(101, Long.parseLong(word.id())).contexts()).singleElement().satisfies(context -> {
             assertThat(context.videoId()).isNull();
@@ -195,9 +193,8 @@ class LearningDataIntegrationTest {
                 "Two puzzles.", null, null, null, null, null, editable.revision(), null, null, null, null));
         assertThat(corpus.search(301, corpusQuery("challenge", null, null, List.of(), null, 1, 20))
                 .occurrences()).isEqualTo(4);
-        var replacement = track(301, 31, "新字幕");
-        subtitles.createSegment(301, Long.parseLong(replacement.id()), cue("new", "A debate.", "一场辩论。"));
-        subtitles.setCorpusTrack(301, 31, Long.parseLong(replacement.id()));
+        var replacement = importTrack(301, 31, "新字幕", cue("new", "A debate.", "一场辩论。"));
+        assertThat(replacement.id()).isEqualTo(a.id());
         assertThat(corpus.search(301, corpusQuery("challenge", null, null, List.of(), null, 1, 20))
                 .occurrences()).isEqualTo(1);
         jdbc.sql("UPDATE video SET deleted_at=CURRENT_TIMESTAMP WHERE id=33").update();
@@ -207,6 +204,62 @@ class LearningDataIntegrationTest {
         jdbc.sql("UPDATE video SET deleted_at=NULL WHERE id=33").update();
         assertThat(corpus.search(301, corpusQuery("challenge", null, null, List.of(), null, 1, 20))
                 .total()).isEqualTo(1);
+    }
+
+    @Test
+    void recognitionPublishesOnTheSameTrackAndPreservesPreviousContentUntilSuccess() {
+        long owner = 401;
+        long video = 41;
+        user(owner);
+        folder(owner, null, 410, "字幕验证");
+        video(owner, 410, video);
+
+        var manual = track(owner, video, "工作字幕");
+        long trackId = Long.parseLong(manual.id());
+        var original = subtitles.createSegment(owner, trackId, cue("manual", "Old dialogue.", ""));
+        var existing = subtitles.list(owner, video).getFirst();
+        assertThat(track(owner, video, "重复创建").id()).isEqualTo(manual.id());
+        jdbc.sql("""
+                INSERT INTO async_task(id,user_id,resource_id,type,status,input_json)
+                VALUES(4100,:user,:video,'AI_RECOGNITION','RUNNING',JSON_OBJECT())
+                """).param("user", owner).param("video", video).update();
+
+        assertThatThrownBy(() -> subtitles.prepareRecognition(owner, video, 4100, "智能体识别",
+                "zh-CN", "en", null, null)).isInstanceOfSatisfying(ApiException.class,
+                error -> assertThat(error.code()).isEqualTo("RECOGNITION_REPLACE_REQUIRED"));
+        assertThat(subtitles.prepareRecognition(owner, video, 4100, "智能体识别", "zh-CN", "en",
+                existing.id(), Long.toString(existing.revision()))).isEqualTo(trackId);
+
+        var newCue = SubtitleDocument.Segment.recognized("generated", 200L, 800L,
+                "New dialogue.", "新对白。", List.of("ASR"), "final", 2);
+        assertThat(subtitles.recordRecognitionSegment(owner, trackId, 4100, newCue).resourceId()).isNull();
+        assertThat(subtitles.segments(owner, trackId, null, null, 1, 20).items()).containsExactly(original);
+        assertThatThrownBy(() -> importTrack(owner, video, "并发导入", cue("import", "Imported.", "")))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("RECOGNITION_ACTIVE"));
+
+        subtitles.failRecognition(owner, trackId, 4100);
+        assertThat(subtitles.list(owner, video).getFirst().status()).isEqualTo("READY");
+        assertThat(subtitles.segments(owner, trackId, null, null, 1, 20).items()).containsExactly(original);
+        assertThat(subtitles.generatedSegments(owner, trackId, 4100, 1, 20))
+                .extracting(SubtitleDocument.Segment::learningText).containsExactly("New dialogue.");
+
+        subtitles.finishRecognition(owner, trackId, 4100);
+        assertThat(subtitles.list(owner, video)).singleElement().satisfies(item -> {
+            assertThat(item.id()).isEqualTo(existing.id());
+            assertThat(item.source()).isEqualTo("AI");
+            assertThat(item.revision()).isGreaterThan(existing.revision());
+        });
+        assertThat(subtitles.segments(owner, trackId, null, null, 1, 20).items())
+                .extracting(SubtitleDocument.Segment::learningText).containsExactly("New dialogue.");
+        var imported = importTrack(owner, video, "导入字幕", cue("import", "Imported.", ""));
+        assertThat(subtitles.list(owner, video)).containsExactly(imported);
+        assertThat(subtitles.segments(owner, trackId, null, null, 1, 20).items())
+                .extracting(SubtitleDocument.Segment::learningText).containsExactly("Imported.");
+    }
+
+    private SubtitleService.TrackView importTrack(long user, long video, String title, SubtitleDocument.Segment cue) {
+        var track = new SubtitleDocument.Track(title, "zh-CN", "en", "IMPORT", 5000L);
+        return subtitles.importDocument(user, video, new SubtitleFormats.Parsed(track, List.of(cue), 1, List.of()));
     }
 
     private CorpusSearchService.Search corpusQuery(String q, CorpusSearchService.Mode mode, String folderId,

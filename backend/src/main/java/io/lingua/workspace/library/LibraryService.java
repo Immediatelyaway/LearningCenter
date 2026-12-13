@@ -38,7 +38,7 @@ public class LibraryService {
         SELECT v.*,m.id AS cover_id,m.storage_key AS cover_key,s.position_ms, s.completed, s.last_studied_at,
              CASE WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY') THEN 'READY'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='PARTIAL') THEN 'PARTIAL'
-                  WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id) THEN 'DRAFT'
+                  WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='DRAFT') THEN 'DRAFT'
                   ELSE 'NONE' END subtitle_status
         FROM video v LEFT JOIN media_asset m ON m.video_id=v.id AND m.asset_type='COVER'
            LEFT JOIN study_progress s ON s.video_id=v.id AND s.user_id=v.user_id
@@ -196,12 +196,10 @@ public class LibraryService {
         }
         if (search.subtitleStatus() != null && !search.subtitleStatus().isBlank()) {
             String state = search.subtitleStatus().toUpperCase(Locale.ROOT);
-            if (state.equals("NONE")) sql.append(" AND NOT EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id)");
+            if (state.equals("NONE")) sql.append(" AND NOT EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.canonical_slot=1)");
             else {
                 params.put("subtitleState", state);
-                sql.append(" AND EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status=:subtitleState)");
-                if (!state.equals("READY")) sql.append(" AND NOT EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY')");
-                if (state.equals("DRAFT")) sql.append(" AND NOT EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='PARTIAL')");
+                sql.append(" AND EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.canonical_slot=1 AND t.status=:subtitleState)");
             }
         }
         if (search.studyStatus() != null) {
