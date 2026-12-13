@@ -5,6 +5,7 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.TreeMap;
@@ -34,6 +35,7 @@ public class ActivityService {
     public record Day(LocalDate date, long watchedMs, int videoCount) {}
     public record Summary(List<Day> days, long watchedMs, int videoCount, int activeDays,
                           int longestStreak, int currentStreak) {}
+    public record VideoSummary(long watchedMs, long recentFromMs, List<Range> recentRanges) {}
     record Interval(long videoId, long startMs, long endMs) {}
 
     @Transactional
@@ -74,6 +76,47 @@ public class ActivityService {
                 .query((rs, row) -> new Interval(rs.getLong(1), rs.getLong(2), rs.getLong(3))).stream()) {
             return summarize(first, zone, now, rows);
         }
+    }
+
+    @Transactional(readOnly = true)
+    public VideoSummary videoSummary(long user, long video) {
+        jdbc.sql("SELECT id FROM video WHERE user_id=? AND id=? AND deleted_at IS NULL")
+                .params(user, video).query(Long.class).optional().orElseThrow(ApiException::notFound);
+        long now = Instant.now().toEpochMilli();
+        try (var rows = jdbc.sql("""
+                SELECT video_id, start_ms, end_ms FROM learning_activity
+                WHERE user_id=? AND video_id=? AND start_ms<?
+                ORDER BY start_ms,end_ms
+                """).params(user, video, now)
+                .query((rs, row) -> new Interval(rs.getLong(1), rs.getLong(2), rs.getLong(3))).stream()) {
+            return summarizeVideo(now, rows);
+        }
+    }
+
+    static VideoSummary summarizeVideo(long now, Stream<Interval> intervals) {
+        long recentFrom = now - MAX_AGE_MS;
+        var recent = new ArrayList<Range>();
+        long watched = 0;
+        long lastEnd = Long.MIN_VALUE;
+        var rows = intervals.iterator();
+        while (rows.hasNext()) {
+            var range = rows.next();
+            long start = Math.max(range.startMs(), lastEnd);
+            long end = Math.min(now, range.endMs());
+            if (start >= end) continue;
+            watched += end - start;
+            lastEnd = end;
+
+            // Return only the part the client might still be reconciling with its local pending intervals.
+            long recentStart = Math.max(start, recentFrom);
+            if (recentStart >= end) continue;
+            if (!recent.isEmpty() && recent.getLast().endMs() == recentStart) {
+                recent.set(recent.size()-1, new Range(recent.getLast().startMs(), end));
+            } else {
+                recent.add(new Range(recentStart, end));
+            }
+        }
+        return new VideoSummary(watched, recentFrom, List.copyOf(recent));
     }
 
     static Summary summarize(LocalDate first, ZoneId zone, Instant now, Stream<Interval> intervals) {

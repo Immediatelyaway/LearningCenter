@@ -50,14 +50,21 @@ class ActivityServiceIntegrationTest {
         var overlapping = new ActivityService.Input(List.of(new ActivityService.Range(end - 1_000, end)));
         transaction.executeWithoutResult(unused -> service.save(201, 401, watched));
         transaction.executeWithoutResult(unused -> service.save(201, 401, watched));
+        transaction.executeWithoutResult(unused -> service.save(201, 401, overlapping));
         transaction.executeWithoutResult(unused -> service.save(201, 402, overlapping));
         assertThatThrownBy(() -> transaction.executeWithoutResult(unused -> service.save(202, 401, watched)))
                 .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status().value()).isEqualTo(404));
         assertThatThrownBy(() -> transaction.executeWithoutResult(unused -> service.save(201, 403, watched)))
                 .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status().value()).isEqualTo(404));
+        assertThat(service.videoSummary(201, 401).watchedMs()).isEqualTo(4_000);
+        assertThat(service.videoSummary(201, 401).recentRanges()).containsExactly(new ActivityService.Range(end-4_000, end));
+        assertThat(service.videoSummary(201, 402).watchedMs()).isEqualTo(1_000);
+        assertThat(service.videoSummary(201, 403).watchedMs()).isZero();
+        assertThatThrownBy(() -> service.videoSummary(202, 401))
+                .isInstanceOfSatisfying(ApiException.class, failure -> assertThat(failure.status().value()).isEqualTo(404));
         jdbc.sql("DELETE FROM video WHERE id=401").update();
 
-        assertThat(jdbc.sql("SELECT COUNT(*) FROM learning_activity").query(Long.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM learning_activity").query(Long.class).single()).isEqualTo(3);
         assertThat(service.summary(201, year, zone).watchedMs()).isEqualTo(4_000);
         assertThat(service.summary(201, year, zone).videoCount()).isEqualTo(2);
         assertThat(service.summary(202, year, zone).days()).isEmpty();

@@ -20,6 +20,11 @@ public class ActivityController {
         activity.save(Auth.userId(principal), id, input);
     }
 
+    @GetMapping("/videos/{id}/learning-activity")
+    ActivityService.VideoSummary videoSummary(@PathVariable long id, Principal principal) {
+        return activity.videoSummary(Auth.userId(principal), id);
+    }
+
     @GetMapping("/learning-activity")
     ActivityService.Summary summary(@RequestParam int year, @RequestParam(defaultValue = "UTC") String timeZone,
                                     Principal principal) {

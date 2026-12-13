@@ -31,6 +31,23 @@ class ActivityServiceTest {
     }
 
     @Test
+    void videoTotalIncludesOldPlaybackAndReturnsOnlyRecentCoverageForReconciliation() {
+        long now = 1_000_000;
+        var summary = ActivityService.summarizeVideo(now, Stream.of(
+                new ActivityService.Interval(7, 200_000, 205_000),
+                new ActivityService.Interval(7, 397_000, 403_000),
+                new ActivityService.Interval(7, 401_000, 407_000),
+                new ActivityService.Interval(7, 407_000, 408_000),
+                new ActivityService.Interval(7, 999_000, 1_001_000)
+        ));
+        assertThat(summary.watchedMs()).isEqualTo(17_000);
+        assertThat(summary.recentFromMs()).isEqualTo(400_000);
+        assertThat(summary.recentRanges()).containsExactly(
+                new ActivityService.Range(400_000L, 408_000L),
+                new ActivityService.Range(999_000L, now));
+    }
+
+    @Test
     void clipsToTheLocalYearAndAccountsForTheShortDstDay() {
         var zone = ZoneId.of("America/New_York");
         var summary = ActivityService.summarize(FIRST, zone, Instant.parse("2026-12-30T19:00:00Z"), Stream.of(
