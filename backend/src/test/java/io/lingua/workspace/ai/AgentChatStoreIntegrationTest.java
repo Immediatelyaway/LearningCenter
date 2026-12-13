@@ -311,10 +311,12 @@ class AgentChatStoreIntegrationTest {
         assertThatThrownBy(()->WorkspaceChanges.parse(draft,"只预览，"+request,json.createArrayNode())).isInstanceOf(ApiException.class);
         var output=changes.apply(owner,changes.preview(owner,actions));
         var doc=output.path("documents").get(0).path("id").asText();
-        assertThat(resources.read(owner,WorkspaceAgent.Tool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).contains("Topic\nFirst paragraph");
-        assertThat(resources.read(812,WorkspaceAgent.Tool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).doesNotContain("First paragraph");
-        assertThat(resources.read(owner,WorkspaceAgent.Tool.LIST_WORDS,"experiment",1,List.of()).text()).contains("experiment");
-        for (var tool:WorkspaceResources.READS) resources.read(owner,tool,"",1,List.of());
+        assertThat(resources.read(owner,AgentTool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).contains("Topic\nFirst paragraph");
+        assertThat(resources.read(812,AgentTool.READ_DOCUMENT,"#"+doc,1,List.of()).text()).doesNotContain("First paragraph");
+        assertThat(resources.read(owner,AgentTool.LIST_WORDS,"experiment",1,List.of()).text()).contains("experiment");
+        for (var tool : AgentTool.values()) {
+            if (tool.resourceLookup()) resources.read(owner,tool,"",1,List.of());
+        }
         var refs=json.createArrayNode();
         refs.addObject().set("data",output);
         var rename=json.readTree("{\"actions\":[{\"op\":\"RENAME_DOCUMENT\",\"documentId\":\""+doc+"\",\"name\":\"Updated\"}]}");

@@ -3,19 +3,15 @@ package io.lingua.workspace.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.lingua.workspace.ai.WorkspaceAgent.Tool;
 import io.lingua.workspace.learningplan.PlanService;
 import io.lingua.workspace.reading.ReadingDocumentStore;
 import java.util.List;
-import java.util.Set;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /** Read only the caller's live resources. Model input never supplies SQL, paths or binary payloads. */
 @Component
 class WorkspaceResources {
-    static final Set<Tool> READS = Set.of(Tool.LIST_DOCUMENTS,Tool.READ_DOCUMENT,Tool.LIST_PLANS,Tool.PLAN_DETAILS,
-            Tool.LIST_WORDS,Tool.LIST_FAVORITES,Tool.SEARCH_NOTES,Tool.LIST_TASKS,Tool.LIST_TAGS,Tool.LIST_FILES,Tool.READ_FILE);
     static final String GUIDE = """
             LIST_DOCUMENTS and LIST_PLANS search titles. READ_DOCUMENT and PLAN_DETAILS take the exact title in query,
             or # followed by an id from the respective list. PLAN_DETAILS includes progress and prerequisites.
@@ -37,11 +33,11 @@ class WorkspaceResources {
         this.db=db; this.documents=documents; this.plans=plans; this.json=json;
     }
 
-    Output read(long user, Tool tool, String query, int page, List<AgentChatStore.AttachmentInput> files) {
+    Output read(long user, AgentTool tool, String query, int page, List<AgentChatStore.AttachmentInput> files) {
         var data=json.createObjectNode();
-        if (tool==Tool.LIST_FILES || tool==Tool.READ_FILE) return files(files,tool,query,page,data);
-        if (tool==Tool.READ_DOCUMENT || tool==Tool.PLAN_DETAILS) {
-            boolean doc=tool==Tool.READ_DOCUMENT;
+        if (tool==AgentTool.LIST_FILES || tool==AgentTool.READ_FILE) return files(files,tool,query,page,data);
+        if (tool==AgentTool.READ_DOCUMENT || tool==AgentTool.PLAN_DETAILS) {
+            boolean doc=tool==AgentTool.READ_DOCUMENT;
             String from=doc?"reading_document WHERE deleted_at IS NULL AND ":"learning_plan WHERE ";
             boolean byId=query.matches("#[1-9][0-9]{0,17}");
             var ids=db.sql("SELECT id FROM "+from+"user_id=? AND "+(byId?"id=?":"title=?")+" LIMIT 2")
@@ -98,9 +94,9 @@ class WorkspaceResources {
         return summary(text,data.path("total").asInt(),page,data);
     }
 
-    private static Output files(List<AgentChatStore.AttachmentInput> files, Tool tool, String query, int page, ObjectNode data) {
+    private static Output files(List<AgentChatStore.AttachmentInput> files, AgentTool tool, String query, int page, ObjectNode data) {
         if (files.isEmpty()) return new Output("请用加号、粘贴或拖放添加文件，我只能读取你提供的附件。",data);
-        if (tool==Tool.LIST_FILES) {
+        if (tool==AgentTool.LIST_FILES) {
             StringBuilder text=new StringBuilder();
             for (int i=(page-1)*SIZE;i<Math.min(files.size(),page*SIZE);i++) text.append(i+1).append(". ").append(files.get(i).name()).append('\n');
             return summary(text,files.size(),page,data);

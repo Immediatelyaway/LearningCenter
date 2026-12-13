@@ -1,5 +1,12 @@
 package io.lingua.workspace.ai;
 
+import static io.lingua.workspace.ai.AgentEvidence.*;
+import static io.lingua.workspace.ai.AgentIntent.*;
+import static io.lingua.workspace.ai.AgentPlanValidator.*;
+import static io.lingua.workspace.ai.AgentText.limit;
+import static io.lingua.workspace.ai.AgentTool.RESOLVED_ACTIONS;
+
+import io.lingua.workspace.ai.AgentPlan.Source;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -27,7 +34,6 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -40,87 +46,16 @@ class WorkspaceAgent implements TaskHandler {
     private static final String IMPORT_HINT = "请添加 JSON、SRT 或 VTT 字幕文件。我会按文件名匹配资料库中的同名视频或音频。也可以附上一份字幕并指定学习页链接。";
     private static final String HELP = "我可以按标题阅读文档、查看计划进度、分段读取附件、搜索笔记和收藏，也可以建目录、归类资源、加标签、写笔记和保存文档。还可以查找视频或台词、浏览和统计资料库、读取学习笔记、整理学习资料、收藏视频、批量重新链接本地视频、按文件名批量导入字幕、启动字幕识别，并创建自测和学习计划。你可以试试「我有多少视频？」或「在台词中搜索 make progress」。";
     private static final Pattern VIDEO_LINK = Pattern.compile("(?:^|\\s)(?:https?://[^/\\s]+)?/study/([0-9]{1,18})(?=[\\s?#，。]|$)");
-    private static final Pattern LIBRARY_COUNT = Pattern.compile(
-            "^(?:(?:统计|查一下|查看)(?:一下)?(?:我的)?(?:资料库(?:里|中|内|的)?)?视频(?:的)?(?:总数|数量)"
-            + "|(?:我的?(?:资料库(?:里|中|内)?)?|资料库(?:里|中|内)?|这(?:里|个资料库))?(?:(?:目前|现在|一共|总共|已经|已)\\s*)*"
-            + "(?:上传了?|有|存了?|保存了?)?(?:(?:一共|总共|目前|现在)\\s*)*(?:多少|几)(?:个|条|部|段|份)?视频"
-            + "|(?:我的?)?(?:资料库)?(?:视频)(?:的)?(?:数量|总数)(?:是)?(?:多少|几(?:个|部|条))?)$");
-    private static final Pattern LIBRARY_BROWSE = Pattern.compile(
-            "^(?:打开|浏览|查看|列出)(?:我的)?资料库$|^(?:(?:我的?)?资料库(?:里|中|内)?|我)?(?:有)?(?:哪些|什么)视频$|^我的视频有哪些$");
-    private static final Pattern SIMPLE_REQUEST = Pattern.compile(
-            "^(查找视频|搜索视频|查找字幕|搜索字幕|在台词中搜索|在个人语料中查找|查看字幕|总结视频|总结字幕|识别字幕|智能识别字幕|识别音频字幕|转写音频|识别音频|"
-            + "查看视频词汇|视频词汇统计|上传(?:附件中的|这个)?视频|总结附件|查看文件夹|列出文件夹|列出目录|浏览目录|视频详情|查看视频详情|查看笔记|学习笔记)\\s*[：:]?\\s*(.*)$",
-            Pattern.DOTALL);
-    private static final Set<String> LANGUAGES = Set.of("en","zh-CN","zh-TW","ja","ko","es","fr","de","pt","it","ru","ar","hi","vi","th","id");
-    private static final Map<String, String> LANGUAGE_NAMES = Map.ofEntries(
-            Map.entry("英语|英文|English", "en"), Map.entry("简体中文|普通话|中文|Mandarin|Chinese", "zh-CN"),
-            Map.entry("繁体中文|繁體中文|Traditional Chinese", "zh-TW"), Map.entry("日语|日文|Japanese", "ja"),
-            Map.entry("韩语|韩文|Korean", "ko"), Map.entry("西班牙语|西语|Spanish", "es"),
-            Map.entry("法语|法文|French", "fr"), Map.entry("德语|德文|German", "de"),
-            Map.entry("葡萄牙语|葡语|Portuguese", "pt"), Map.entry("意大利语|意语|Italian", "it"),
-            Map.entry("俄语|俄文|Russian", "ru"), Map.entry("阿拉伯语|阿语|Arabic", "ar"),
-            Map.entry("印地语|Hindi", "hi"), Map.entry("越南语|越语|Vietnamese", "vi"),
-            Map.entry("泰语|泰文|Thai", "th"), Map.entry("印尼语|印度尼西亚语|Indonesian", "id"));
-    private static final String SOURCE_LANGUAGE = "(?:(?:源语言|原声语言|原文语言|source language)(?:\\s*(?:为|是|设为|设置为|is|[:：=]))?|\\bfrom)";
-    private static final String TARGET_LANGUAGE = "(?:翻译?成|翻译?为|译成|译为|目标语言(?:\\s*(?:为|是|设为|设置为|[:：=]))?|translate\\s+(?:to|into))";
-
-    enum Tool {
-        LIST_DOCUMENTS("查找文档",false), READ_DOCUMENT("阅读文档",false), LIST_PLANS("查找计划",false),
-        PLAN_DETAILS("查看学习路线",false), LIST_WORDS("查找收藏单词",false), LIST_FAVORITES("查找收藏视频",false),
-        SEARCH_NOTES("搜索笔记",false), LIST_TASKS("查看任务状态",false), LIST_TAGS("查看标签",false),
-        LIST_FILES("列出附件",false), READ_FILE("阅读附件",false), APPLY_CHANGES("更新学习资料",true),
-        LIBRARY_OVERVIEW("统计视频", false), SEARCH_VIDEOS("查找视频", false), LIST_FOLDERS("浏览资料库目录", false),
-        RELINK_FOLDER("批量重新链接",true), FAVORITE_VIDEO("收藏视频",true), UNFAVORITE_VIDEO("取消收藏视频",true),
-        FIND_LOCAL_SOURCE("查找本地源文件", false), FOLDER_CONTENTS("查看目录内容", false), RECENT_VIDEOS("查看最近学习", false), LEARNING_ANALYSIS("分析最近学习", false),
-        VIDEO_DETAILS("查看视频详情", false), STUDY_NOTES("读取视频笔记", false),
-        FIND_SUBTITLES("检索字幕", false), READ_SUBTITLES("查看字幕", false), VIDEO_VOCABULARY("查看视频词汇", false),
-        SUMMARIZE_VIDEO("总结视频", false), SUMMARIZE_ATTACHMENT("总结附件", false),
-        RECOGNIZE_VIDEO("识别字幕", true), BATCH_RECOGNIZE("批量识别字幕", true), UPLOAD_VIDEO("上传视频", true),
-        IMPORT_SUBTITLES("导入字幕",true),
-        CREATE_PRACTICE("创建自测", true), CREATE_PLAN("创建学习计划", true),
-        WRITE_DOCUMENT("整理文档", false), ANSWER("整理学习回答", false), HELP("使用帮助", false);
-
-        final String label;
-        final boolean writes;
-        Tool(String label, boolean writes) { this.label = label; this.writes = writes; }
-    }
-
     record Model(String id, String name, String provider, boolean vision, String label) {
         Model(String id,String name,String provider,boolean vision) { this(id,name,provider,vision,name+" · "+provider); }
     }
     record Models(List<Model> items) {}
-    enum Source { LIBRARY, VIDEO, ATTACHMENTS, BRIEF }
-    record Plan(Tool tool, String query, String language, String targetLanguage, String strength, Long startMs, Long endMs,
-                Source source, String request, String recognitionModelId, int page) {
-        Plan(Tool tool,String query,String language,String targetLanguage,String strength,Long startMs,Long endMs,Source source,String request,String recognitionModelId) {
-            this(tool,query,language,targetLanguage,strength,startMs,endMs,source,request,recognitionModelId,1);
-        }
-        Plan page(int n) {return new Plan(tool,query,language,targetLanguage,strength,startMs,endMs,source,request,recognitionModelId,n);}
-        Plan(Tool tool, String query, String language, String targetLanguage, String strength, Long startMs, Long endMs) {
-            this(tool, query, language, targetLanguage, strength, startMs, endMs, null, null);
-        }
-        Plan(Tool tool, String query, String language, String targetLanguage, String strength, Long startMs, Long endMs, Source source, String request) {
-            this(tool, query, language, targetLanguage, strength, startMs, endMs, source, request, null);
-        }
-        Plan withQuery(String value) { return new Plan(tool, value, language, targetLanguage, strength, startMs, endMs, source, request, recognitionModelId,page); }
-        Plan withStrength(String value) { return new Plan(tool, query, language, targetLanguage, value, startMs, endMs, source, request, recognitionModelId,page); }
-        Plan withRequest(String value) { return new Plan(tool, query, language, targetLanguage, strength, startMs, endMs, source, value, recognitionModelId,page); }
-    }
     private record SubtitlePreferences(String source, String target, String modelId, String audioModelId) {}
-    record RecognitionLanguages(String source, String target) {}
-    private record Commit(Tool tool, String callId, Supplier<Result> action) {}
+    private record Commit(AgentTool tool, String callId, Supplier<Result> action) {}
     private record Result(List<AgentChatStore.Output> messages, AgentChatStore.PendingInput pending, Commit commit) {
         Result(List<AgentChatStore.Output> messages, AgentChatStore.PendingInput pending) { this(messages, pending, null); }
     }
     private record Context(long user, long chat, TaskExecution execution, AgentChatStore.Run run) {}
-    private static final Set<Tool> READ_TOOLS = Set.of(Tool.LIBRARY_OVERVIEW, Tool.SEARCH_VIDEOS, Tool.LIST_FOLDERS,
-            Tool.FOLDER_CONTENTS, Tool.RECENT_VIDEOS, Tool.LEARNING_ANALYSIS, Tool.VIDEO_DETAILS, Tool.STUDY_NOTES,
-            Tool.FIND_SUBTITLES, Tool.READ_SUBTITLES, Tool.VIDEO_VOCABULARY);
-    private static boolean paged(Tool tool) {
-        return WorkspaceResources.READS.contains(tool) || Set.of(Tool.SEARCH_VIDEOS,Tool.LIST_FOLDERS,Tool.FOLDER_CONTENTS,Tool.READ_SUBTITLES).contains(tool);
-    }
-    private static boolean readable(Tool tool) {return READ_TOOLS.contains(tool) || WorkspaceResources.READS.contains(tool);}
-    record Observation(String call, Tool tool, String text, JsonNode data) {}
     record Flow(String goal, String modelId, int remaining, List<Observation> observations) {
         Flow record(Observation observed) {
             var collected = new ArrayList<>(observations);
@@ -128,8 +63,8 @@ class WorkspaceAgent implements TaskHandler {
             return new Flow(goal, modelId, remaining - 1, List.copyOf(collected));
         }
     }
-    private record ReadStep(Plan plan, String id, JsonNode business) {
-        ReadStep(Plan plan,String id) { this(plan,id,null); }
+    private record ReadStep(AgentPlan plan, String id, JsonNode business) {
+        ReadStep(AgentPlan plan,String id) { this(plan,id,null); }
         String key() {
             return plan.tool().name() + ":" + (id == null ? "" : id) + ":" + plan.query() + ":" + plan.page();
         }
@@ -231,7 +166,7 @@ class WorkspaceAgent implements TaskHandler {
         if (pending == null || !"CLIENT_UPLOAD".equals(pending.kind()) || !pending.id().equals(result.pendingId())) {
             throw ApiException.conflict("AGENT_ACTION_CHANGED", "这条上传指令已变更");
         }
-        var details = json.createObjectNode().put("tool", Tool.UPLOAD_VIDEO.name());
+        var details = json.createObjectNode().put("tool", AgentTool.UPLOAD_VIDEO.name());
         var items = details.putArray("videos");
         var folder = pending.data().path("folderId").asText();
         boolean local = true;
@@ -242,7 +177,7 @@ class WorkspaceAgent implements TaskHandler {
             items.add(videoLink(json.valueToTree(video)));
         }
         var run = store.claim(user, chat, result.pendingId(), "uploaded");
-        return store.finish(user, chat, run.token(), completed(Tool.UPLOAD_VIDEO,
+        return store.finish(user, chat, run.token(), completed(AgentTool.UPLOAD_VIDEO,
                 local ? "已在资料库链接 " + items.size() + " 个本地文件。" : "已上传到资料库，可在视频处理完成后打开。", details).messages(), null);
     }
 
@@ -285,34 +220,6 @@ class WorkspaceAgent implements TaskHandler {
 
     private static String token(TaskService.Task task) { return task.input().path("token").asText(); }
 
-    static Plan shortcut(String text) {
-        String request=text.strip().replaceFirst("^(?:请|帮我|请帮我)+","").replaceFirst("[。！？?]$","");
-        // Parse pagination before treating the entire suffix as a search term.
-        var pageSuffix=Pattern.compile("^([^：: ]+|.+ )第 *([1-9][0-9]{0,2}) *页$").matcher(request);
-        int page=1;
-        if (pageSuffix.matches()) {
-            page=Integer.parseInt(pageSuffix.group(2));
-            request=pageSuffix.group(1).stripTrailing();
-        }
-        var matcher=Pattern.compile("^(列出文档|查看文档列表|搜索文档|阅读文档|查看文档|查看计划列表|列出计划|查看计划|计划进度|查看生词本|收藏单词列表|查看收藏视频|搜索笔记|查看任务|任务列表|查看标签|列出附件|读取附件|查看附件)(?:[：: ]+(.{1,150}))?$").matcher(request);
-        if (!matcher.matches() || compound(request)) return null;
-        String query=matcher.group(2)==null?"":matcher.group(2).strip();
-        Tool tool=switch(matcher.group(1)) {
-            case "查看文档","阅读文档" -> query.isEmpty()?Tool.LIST_DOCUMENTS:Tool.READ_DOCUMENT;
-            case "查看计划","计划进度" -> query.isEmpty()?Tool.LIST_PLANS:Tool.PLAN_DETAILS;
-            case "列出计划","查看计划列表" -> Tool.LIST_PLANS;
-            case "查看生词本","收藏单词列表" -> Tool.LIST_WORDS;
-            case "查看收藏视频" -> Tool.LIST_FAVORITES;
-            case "搜索笔记" -> Tool.SEARCH_NOTES;
-            case "查看任务","任务列表" -> Tool.LIST_TASKS;
-            case "查看标签" -> Tool.LIST_TAGS;
-            case "列出附件" -> Tool.LIST_FILES;
-            case "读取附件","查看附件" -> query.isEmpty()?Tool.LIST_FILES:Tool.READ_FILE;
-            default -> Tool.LIST_DOCUMENTS;
-        };
-        return defaultPlan(tool,query).page(page);
-    }
-
     private ObjectNode quickChange(String request) {
         var m=Pattern.compile("^(?:请|帮我)*(新建文件夹|创建文件夹|收藏单词)[：: ]+[「“]?([^」”/，。！？?]{1,100})[」”]?[。！]?$").matcher(request.strip());
         if (!m.matches() || compound(request)) return null;
@@ -326,20 +233,20 @@ class WorkspaceAgent implements TaskHandler {
         var batch=changes.preview(ctx.user(),actions);
         // Automatically execute only actions whose targets come directly from a simple command.
         if ("AUTO".equals(ctx.run().chat().approval()) && batch.automatic() && business.equals(quickChange(request))) return commitChanges(ctx,batch);
-        var payload=action("CHANGES",defaultPlan(Tool.APPLY_CHANGES,""),null);
+        var payload=action("CHANGES",AgentPlan.of(AgentTool.APPLY_CHANGES,""),null);
         payload.set("batch",json.valueToTree(batch));
-        return pending("APPROVAL",Tool.APPLY_CHANGES,"确认以下 "+actions.size()+" 项修改？",
+        return pending("APPROVAL",AgentTool.APPLY_CHANGES,"确认以下 "+actions.size()+" 项修改？",
                 "所有修改将一起保存。任一项失败，本批修改都会撤销。",approval(),payload);
     }
 
     private Result commitChanges(Context ctx,WorkspaceChanges.Batch batch) {
         ctx.execution().checkCancelled();
         String call=UUID.randomUUID().toString();
-        var start=trace(Tool.APPLY_CHANGES.name(),call,"RUNNING");
+        var start=trace(AgentTool.APPLY_CHANGES.name(),call,"RUNNING");
         start.putObject("input").put("count",batch.actions().size());
         log(ctx,"正在更新学习资料",start);
-        return new Result(List.of(),null,new Commit(Tool.APPLY_CHANGES,call,()->{
-            var result=completed(Tool.APPLY_CHANGES,"已保存 "+batch.actions().size()+" 项修改。\n\n"+batch.preview(),changes.apply(ctx.user(),batch));
+        return new Result(List.of(),null,new Commit(AgentTool.APPLY_CHANGES,call,()->{
+            var result=completed(AgentTool.APPLY_CHANGES,"已保存 "+batch.actions().size()+" 项修改。\n\n"+batch.preview(),changes.apply(ctx.user(),batch));
             ((ObjectNode) result.messages().getFirst().details()).put("callId",call);
             return result;
         }));
@@ -350,10 +257,10 @@ class WorkspaceAgent implements TaskHandler {
         if (WorkspaceSubtitleImports.requested(text,ctx.run().attachments())) return startImport(ctx,text);
         if (WorkspaceSubtitleImports.needsFiles(text)) return reply(IMPORT_HINT);
         if (hasVideo(ctx) && text.length() <= 150 && text.strip().matches("^(?:请|帮我|把|将|这些|选中的|本地|附件|文件|音频|视频|资源|全部|批量|资料库|到|上传|加入|链接|添加|导入|保存|一下|[，。！! ])++$")
-                && text.matches("(?s).*(?:上传|添加|链接|导入|加入|保存).*")) return start(ctx,defaultPlan(Tool.UPLOAD_VIDEO,""));
+                && text.matches("(?s).*(?:上传|添加|链接|导入|加入|保存).*")) return start(ctx,AgentPlan.of(AgentTool.UPLOAD_VIDEO,""));
         var locate = Pattern.compile("^(?:(?:请|帮我)\\s*)?(?:查找|寻找|找回|定位)本地(?:源)?文件(?:[：:\\s]+(.*))?[。！？]?$").matcher(text.strip());
         if (locate.matches()) {
-            return start(ctx,defaultPlan(Tool.FIND_LOCAL_SOURCE,limit(locate.group(1) == null ? "" : locate.group(1).strip(),160)));
+            return start(ctx,AgentPlan.of(AgentTool.FIND_LOCAL_SOURCE,limit(locate.group(1) == null ? "" : locate.group(1).strip(),160)));
         }
         var shortcut=shortcut(text);
         if (shortcut!=null) return start(ctx,shortcut);
@@ -361,35 +268,35 @@ class WorkspaceAgent implements TaskHandler {
         if (quick!=null) return propose(ctx,quick,text,json.createArrayNode());
         if (!compound(text) && !negates(text,"创建|新建|生成|抽题|出题|测试|练习|学习计划")) {
             var practice = studyActions.simplePractice(text);
-            if (practice != null) return startStudyAction(ctx, Tool.CREATE_PRACTICE, practice);
+            if (practice != null) return startStudyAction(ctx, AgentTool.CREATE_PRACTICE, practice);
             var videoPractice = studyActions.videoPractice(text);
             if (videoPractice != null) {
                 return findPracticeVideo(ctx, json.valueToTree(videoPractice.draft()), videoPractice.target());
             }
             var plan = studyActions.simplePlan(text);
-            if (plan != null) return startStudyAction(ctx, Tool.CREATE_PLAN, plan);
+            if (plan != null) return startStudyAction(ctx, AgentTool.CREATE_PLAN, plan);
         }
         String learningRequest = learningRequest(ctx,text);
-        if (learningRequest != null && !compound(text)) return start(ctx,defaultPlan(Tool.LEARNING_ANALYSIS,
+        if (learningRequest != null && !compound(text)) return start(ctx,AgentPlan.of(AgentTool.LEARNING_ANALYSIS,
                 Integer.toString(WorkspaceLearningAnalysis.days(learningRequest))));
         if (batchRequest(text)) {
             return start(ctx,batchPlan(ctx,text).withStrength(ctx.run().chat().strength()));
         }
         var fallback = simple(text).withStrength(ctx.run().chat().strength());
-        if (text.isBlank() && hasVideo(ctx)) return start(ctx, defaultPlan(Tool.UPLOAD_VIDEO, ""));
+        if (text.isBlank() && hasVideo(ctx)) return start(ctx, AgentPlan.of(AgentTool.UPLOAD_VIDEO, ""));
         if (direct(fallback) && !compound(text) && !text.matches("(?s).*(?:重命名|移动到|添加标签|改名为|打上标签|保存为文档).*")) return start(ctx, fallback);
-        if (fallback.tool()==Tool.RECOGNIZE_VIDEO && recognitionCommand(text)
+        if (fallback.tool()==AgentTool.RECOGNIZE_VIDEO && recognitionCommand(text)
                 && text.matches("(?s).*(?:转写音频|识别音频).*") && !compound(text)) return start(ctx,fallback);
         var selectedModel = model(ctx);
         if (selectedModel == null) {
-            if (explicitWrite(Tool.CREATE_PLAN,text)) {
+            if (explicitWrite(AgentTool.CREATE_PLAN,text)) {
                 return reply("可以直接创建简单的计划。请发送「创建学习计划：计划名称，2027-01-01 至 2027-01-05」，或选择一个基座模型解析更详细的安排。");
             }
-            if (explicitWrite(Tool.CREATE_PRACTICE,text)) {
+            if (explicitWrite(AgentTool.CREATE_PRACTICE,text)) {
                 return reply("请说明题源和题数。例如「生成 20 个雅思单词练习」或「用『视频名称』生成 10 道六级和雅思词汇自测」。");
             }
-            if (fallback.tool() == Tool.HELP && !ctx.run().attachments().isEmpty()) return start(ctx, defaultPlan(Tool.SUMMARIZE_ATTACHMENT,""));
-            if (compound(text) || fallback.tool() == Tool.HELP && looksLikeWorkspaceRequest(text)) {
+            if (fallback.tool() == AgentTool.HELP && !ctx.run().attachments().isEmpty()) return start(ctx, AgentPlan.of(AgentTool.SUMMARIZE_ATTACHMENT,""));
+            if (compound(text) || fallback.tool() == AgentTool.HELP && looksLikeWorkspaceRequest(text)) {
                 return reply("这条请求需要结合上下文安排多个步骤，请在输入区明确选择一个文本模型。也可以先告诉我想查哪个视频、台词或目录。");
             }
             return start(ctx, fallback);
@@ -467,30 +374,30 @@ class WorkspaceAgent implements TaskHandler {
                     value -> validPlan(value,history,false),"基座模型多次返回了无法执行的计划。请在当前对话重试，或换一个基座模型。");
         }
         catch (ApiException invalid) {
-            if ("AI_MODEL_FORMAT_INVALID".equals(invalid.code()) && readable(fallback.tool()) && !compound(text)) {
+            if ("AI_MODEL_FORMAT_INVALID".equals(invalid.code()) && fallback.tool().readable() && !compound(text)) {
                 return start(ctx,fallback);
             }
             throw invalid;
         }
-        Tool tool = Tool.valueOf(toolName(response));
-        if (tool==Tool.APPLY_CHANGES) return propose(ctx,response.path("business"),text,history);
-        if (tool == Tool.IMPORT_SUBTITLES) {
+        AgentTool tool = AgentTool.valueOf(toolName(response));
+        if (tool==AgentTool.APPLY_CHANGES) return propose(ctx,response.path("business"),text,history);
+        if (tool == AgentTool.IMPORT_SUBTITLES) {
             if (ctx.run().attachments().stream().noneMatch(WorkspaceSubtitleImports::subtitleFile)) return reply(IMPORT_HINT);
             // A model suggestion alone can inspect attachments, but never authorize a write.
             return startImport(ctx,"只预览字幕匹配");
         }
-        if (tool == Tool.HELP && fallback.tool() != Tool.HELP) return start(ctx, fallback);
-        if (tool == Tool.CREATE_PRACTICE || tool == Tool.CREATE_PLAN) {
+        if (tool == AgentTool.HELP && fallback.tool() != AgentTool.HELP) return start(ctx, fallback);
+        if (tool == AgentTool.CREATE_PRACTICE || tool == AgentTool.CREATE_PLAN) {
             if (!explicitWrite(tool,text)) return reply("请明确说明要在映语中创建自测或保存学习计划。");
             JsonNode draft = response.path("business");
-            if (tool == Tool.CREATE_PRACTICE && draft.path("sources").isArray()
+            if (tool == AgentTool.CREATE_PRACTICE && draft.path("sources").isArray()
                     && json.valueToTree(List.of("VIDEO_WORDS")).equals(draft.path("sources"))
                     && draft.path("videos").isEmpty() && !explicitAllVideos(text)) {
                 return findPracticeVideo(ctx, draft, response.path("query").asText());
             }
             return startStudyAction(ctx,tool,draft);
         }
-        if (explicitWrite(Tool.CREATE_PRACTICE,text) || tool == Tool.ANSWER && explicitWrite(Tool.CREATE_PLAN,text)) {
+        if (explicitWrite(AgentTool.CREATE_PRACTICE,text) || tool == AgentTool.ANSWER && explicitWrite(AgentTool.CREATE_PLAN,text)) {
             return reply("请补充创建参数。自测需要题源与题数，学习计划需要名称与日期。");
         }
         String strength = response.path("strength").asText(ctx.run().chat().strength());
@@ -498,17 +405,17 @@ class WorkspaceAgent implements TaskHandler {
         String target = response.path("targetLanguage").asText();
         Source source;
         try { source = Source.valueOf(response.path("source").asText()); }
-        catch (IllegalArgumentException invalid) { source = tool == Tool.WRITE_DOCUMENT ? Source.BRIEF : null; }
-        var plan = new Plan(tool, limit(response.path("query").asText().strip(),160),
-                language(response.path("language").asText(),tool==Tool.RECOGNIZE_VIDEO ? "" : "en"), language(target,""),strength,
+        catch (IllegalArgumentException invalid) { source = tool == AgentTool.WRITE_DOCUMENT ? Source.BRIEF : null; }
+        var plan = new AgentPlan(tool, limit(response.path("query").asText().strip(),160),
+                language(response.path("language").asText(),tool==AgentTool.RECOGNIZE_VIDEO ? "" : "en"), language(target,""),strength,
                 number(response.path("startMs")), number(response.path("endMs")), source, null);
-        if (paged(tool)) plan=plan.page(response.path("page").asInt(1));
-        if (tool.writes && !explicitWrite(tool,text)) return reply("请明确说明要执行的操作和目标资源，例如「收藏视频：公司狗」或「重新链接赛博朋克文件夹中的视频」。");
-        if (!readable(tool)) {
+        if (tool.paged()) plan=plan.page(response.path("page").asInt(1));
+        if (tool.writes() && !explicitWrite(tool,text)) return reply("请明确说明要执行的操作和目标资源，例如「收藏视频：公司狗」或「重新链接赛博朋克文件夹中的视频」。");
+        if (!tool.readable()) {
             var id=referenceId(tool,response.path("resourceId").asText(),history);
             if (id!=null) return resolvedAction(ctx,new ReadStep(plan,id),text);
         }
-        if (!readable(tool)) return start(ctx, plan);
+        if (!tool.readable()) return start(ctx, plan);
         String goal = limit(text,8000);
         if (text.length() <= 45 && history.size() > 1) {
             var prior = json.createArrayNode();
@@ -537,48 +444,6 @@ class WorkspaceAgent implements TaskHandler {
         return history;
     }
 
-    private static boolean compound(String text) {
-        return text.matches("(?s).*(然后|接着|随后|并且|并(?:把|将|保存|创建|移动|收藏|标记|添加|写入|打上|生成|新建)|再(?:查|看|分析|总结|找|比较|对比|整理)|并(?:分析|对比|比较|查找|总结|整理|给出|解释)|对比|比较|结合).+");
-    }
-
-    private static boolean looksLikeWorkspaceRequest(String text) {
-        return text.matches("(?s).*(资料库|素材库|视频|字幕|台词|笔记|最近学习|词汇|学情|自测|收藏|分析|总结|翻译).*");
-    }
-
-    private static boolean explicitWrite(Tool tool,String text) {
-        return switch (tool) {
-            case CREATE_PRACTICE -> WorkspaceStudyActions.requestsPractice(text) && !negates(text,"生成|创建|抽题|出题|测试|练习");
-            case CREATE_PLAN -> WorkspaceStudyActions.requestsPlan(text) && !negates(text,"创建|新建|添加|保存|计划");
-            case RELINK_FOLDER -> localWrite(text,"重新(?:链接|连接|定位)|重连|恢复链接|relink");
-            case FAVORITE_VIDEO -> localWrite(text,"收藏") && !text.contains("取消收藏") && text.matches("(?s).*(?:^|请|请把|帮我|并|再|然后|并将其|把它|将其|加入)收藏(?!的|夹中|夹里).*");
-            case UNFAVORITE_VIDEO -> localWrite(text,"取消收藏");
-            case UPLOAD_VIDEO -> text.contains("上传") && !negates(text,"上传");
-            case RECOGNIZE_VIDEO, BATCH_RECOGNIZE -> recognitionCommand(text);
-            default -> false;
-        };
-    }
-
-    private static boolean favoriteTool(Tool tool) {
-        return tool==Tool.FAVORITE_VIDEO || tool==Tool.UNFAVORITE_VIDEO;
-    }
-
-    private static boolean localWrite(String text, String action) {
-        return Pattern.compile(action,Pattern.CASE_INSENSITIVE).matcher(text).find()
-                && !negates(text,action) && !text.matches("(?is).*(?:如何|怎么|是否|能否|可以吗|不要|不用|无需|不必|别再|先别|how to|do not|don't|[？?]).*");
-    }
-
-    private static boolean negates(String text, String action) {
-        return text.matches("(?s).*(不要|不用|(?<!识)别(?!的)|不需要|暂不).{0,25}(?:" + action + ").*");
-    }
-
-    private static boolean recognitionCommand(String text) {
-        // Remove status descriptions such as “未识别字幕” before deciding whether the user asked to write.
-        String action = "识别|生成|补字幕|加字幕|转写";
-        String instruction = text.replaceAll("(?:尚未|还没有|还没|没有|不曾|未|没|已|(?<!不)需要|待)(?:经|智能|自动)*(?:识别|生成|补|加)(?:过|了)?(?:任何|的)?字幕", "字幕");
-        boolean audio = instruction.matches("(?s).*(?:音频|录音|播客|语音).*") && instruction.matches("(?s).*(?:转写|识别).*");
-        return (instruction.contains("字幕") || audio) && instruction.matches("(?s).*(?:" + action + ").*") && !negates(instruction,action);
-    }
-
     static int readBudget(String strength) {
         return switch (strength) { case "FAST" -> 3; case "PRECISE" -> 7; default -> 5; };
     }
@@ -586,7 +451,7 @@ class WorkspaceAgent implements TaskHandler {
     private Result read(Context ctx, ReadStep step) {
         if (step.id() == null) return select(ctx,step.plan());
         String name;
-        if (folderScoped(step.plan().tool())) {
+        if (step.plan().tool().target == AgentTool.Target.FOLDER) {
             name = String.valueOf(library.requireFolder(ctx.user(),longId(step.id())).get("name"));
         } else {
             name = String.valueOf(library.requireVideo(ctx.user(),longId(step.id())).get("title"));
@@ -604,7 +469,7 @@ class WorkspaceAgent implements TaskHandler {
                 // Empty subtitle reads may offer recognition in a single-tool turn. A read workflow
                 // should retain that gap as evidence, never turn it into a write approval on its own.
                 var awaiting = result.pending();
-                if (Tool.RECOGNIZE_VIDEO.name().equals(awaiting.tool())) {
+                if (AgentTool.RECOGNIZE_VIDEO.name().equals(awaiting.tool())) {
                     for (var row : result.messages()) {
                         if ("TOOL".equals(row.role()) && row.details() instanceof ObjectNode trace) {
                             trace.put("stage","COMPLETE");
@@ -621,7 +486,7 @@ class WorkspaceAgent implements TaskHandler {
             for (var row : result.messages()) if ("TOOL".equals(row.role())) log(ctx,row.text(),row.details());
             var answer = result.messages().stream().filter(row -> "ASSISTANT".equals(row.role())).findFirst().orElse(null);
             if (answer == null) return finishReads(ctx,flow);
-            flow = flow.record(new Observation(step.key(),step.plan().tool(),limit(answer.text(),WorkspaceResources.READS.contains(step.plan().tool())?5500:1000),compactEvidence(answer.details(),true)));
+            flow = flow.record(new Observation(step.key(),step.plan().tool(),limit(answer.text(),step.plan().tool().resourceLookup()?5500:1000),compactEvidence(answer.details(),true)));
             if (flow.remaining() <= 0) return finishReads(ctx,flow);
             ReadStep next;
             try {
@@ -630,9 +495,9 @@ class WorkspaceAgent implements TaskHandler {
                 return finishReads(ctx,flow,"后续步骤未能完成。" + failure.getMessage());
             }
             if (next == null) return finishReads(ctx,flow);
-            if (next.plan().tool()==Tool.APPLY_CHANGES)
+            if (next.plan().tool()==AgentTool.APPLY_CHANGES)
                 return propose(ctx,next.business(),flow.goal().split("\nEarlier conversation",2)[0],json.valueToTree(flow.observations()));
-            if (next.plan().tool()==Tool.CREATE_PLAN || next.plan().tool()==Tool.CREATE_PRACTICE)
+            if (next.plan().tool()==AgentTool.CREATE_PLAN || next.plan().tool()==AgentTool.CREATE_PRACTICE)
                 return startStudyAction(ctx,next.plan().tool(),next.business());
             if (RESOLVED_ACTIONS.contains(next.plan().tool())) return resolvedAction(ctx,next,flow.goal().split("\nEarlier conversation",2)[0]);
             step = next;
@@ -644,16 +509,9 @@ class WorkspaceAgent implements TaskHandler {
         }
     }
 
-    private static final List<Tool> RESOLVED_ACTIONS=List.of(Tool.FAVORITE_VIDEO,Tool.UNFAVORITE_VIDEO,
-            Tool.RECOGNIZE_VIDEO,Tool.RELINK_FOLDER,Tool.SUMMARIZE_VIDEO);
-
-    private static boolean requestedAction(Tool tool,String goal) {
-        return tool==Tool.SUMMARIZE_VIDEO ? localWrite(goal,"总结|概括|summari[sz]e") : explicitWrite(tool,goal);
-    }
-
     private Result resolvedAction(Context ctx,ReadStep step,String goal) {
         var plan=step.plan().withRequest(goal);
-        if (plan.tool()==Tool.RECOGNIZE_VIDEO) plan=configureRecognition(ctx,plan,goal);
+        if (plan.tool()==AgentTool.RECOGNIZE_VIDEO) plan=configureRecognition(ctx,plan,goal);
         return read(ctx,new ReadStep(plan,step.id()));
     }
 
@@ -684,20 +542,20 @@ class WorkspaceAgent implements TaskHandler {
                     Observations: %s
                     Remaining reads: %d
                     """.formatted(WorkspaceResources.GUIDE,WorkspaceChanges.enabled(request)?WorkspaceChanges.GUIDE:"",
-                    explicitWrite(Tool.CREATE_PLAN,request)?"CREATE_PLAN business {title,startDate,dueDate,notes,videos:[exact titles],children:[]} dates YYYY-MM-DD. Today "+WorkspaceStudyActions.today():
-                    explicitWrite(Tool.CREATE_PRACTICE,request)?"CREATE_PRACTICE business {title,count,sources:[VIDEO_WORDS],videos:[exact titles],modes:[en-zh],judgeMode:IMMEDIATE,levels:[],topics:[]}.":"",allowedActions,json.valueToTree(flow.goal()),json.valueToTree(flow.observations()),flow.remaining());
+                    explicitWrite(AgentTool.CREATE_PLAN,request)?"CREATE_PLAN business {title,startDate,dueDate,notes,videos:[exact titles],children:[]} dates YYYY-MM-DD. Today "+WorkspaceStudyActions.today():
+                    explicitWrite(AgentTool.CREATE_PRACTICE,request)?"CREATE_PRACTICE business {title,count,sources:[VIDEO_WORDS],videos:[exact titles],modes:[en-zh],judgeMode:IMMEDIATE,levels:[],topics:[]}.":"",allowedActions,json.valueToTree(flow.goal()),json.valueToTree(flow.observations()),flow.remaining());
         var evidence = json.valueToTree(flow.observations());
         var proposed = askStructured(ctx,model(ctx),prompt,"WORKSPACE_NEXT_TOOL",List.of(),value -> {
-            Tool proposedTool;
-            try { proposedTool=Tool.valueOf(toolName(value)); }
+            AgentTool proposedTool;
+            try { proposedTool=AgentTool.valueOf(toolName(value)); }
             catch (IllegalArgumentException ignored) { return "FINISH".equals(toolName(value)); }
-            if (proposedTool==Tool.APPLY_CHANGES) {
+            if (proposedTool==AgentTool.APPLY_CHANGES) {
                 try {WorkspaceChanges.parse(value.path("business"),request,evidence); return true;}
                 catch (ApiException invalid) {return false;}
             }
-            if (proposedTool==Tool.CREATE_PLAN || proposedTool==Tool.CREATE_PRACTICE)
+            if (proposedTool==AgentTool.CREATE_PLAN || proposedTool==AgentTool.CREATE_PRACTICE)
                 return explicitWrite(proposedTool,request) && validPlan(value,evidence,false)
-                        && (proposedTool!=Tool.CREATE_PRACTICE || !value.path("business").path("videos").isEmpty() || explicitAllVideos(request));
+                        && (proposedTool!=AgentTool.CREATE_PRACTICE || !value.path("business").path("videos").isEmpty() || explicitAllVideos(request));
             if (RESOLVED_ACTIONS.contains(proposedTool)) {
                 return allowedActions.contains(proposedTool) && referenceId(proposedTool,value.path("resourceId").asText(),evidence)!=null;
             }
@@ -710,44 +568,9 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private ReadStep readStep(JsonNode node, JsonNode trusted) {
-        var tool = Tool.valueOf(toolName(node));
+        var tool = AgentTool.valueOf(toolName(node));
         var id = referenceId(tool,node.path("resourceId").asText(),trusted);
-        return new ReadStep(defaultPlan(tool,limit(node.path("query").asText().strip(),160)).page(node.path("page").asInt(1)),id,node.get("business"));
-    }
-
-    private static String toolName(JsonNode plan) {
-        return plan.path("tool").asText("").strip().toUpperCase(Locale.ROOT);
-    }
-
-    private boolean validPlan(JsonNode plan, JsonNode trusted, boolean followUp) {
-        String name = toolName(plan);
-        if (followUp && "FINISH".equals(name)) return true;
-        Tool tool;
-        try { tool = Tool.valueOf(name); }
-        catch (IllegalArgumentException invalid) { return false; }
-        if (tool==Tool.APPLY_CHANGES) {
-            if (followUp || !trusted.isArray() || trusted.isEmpty()) return false;
-            try {WorkspaceChanges.parse(plan.path("business"),trusted.get(trusted.size()-1).path("text").asText(""),trusted); return true;}
-            catch (ApiException invalid) {return false;}
-        }
-        if (plan.hasNonNull("page") && (!plan.path("page").isInt() || plan.path("page").asInt()<1 || plan.path("page").asInt()>2000
-                || !paged(tool) && plan.path("page").asInt()!=1)) return false;
-        if (tool == Tool.BATCH_RECOGNIZE || followUp && !readable(tool)) return false;
-        if (tool == Tool.CREATE_PRACTICE || tool == Tool.CREATE_PLAN) {
-            var business = plan.path("business");
-            return business.isObject() && business.toString().length() <= 32_000;
-        }
-        for (String key : List.of("query","language","targetLanguage","strength","source")) {
-            if (plan.hasNonNull(key) && !plan.path(key).isTextual()) return false;
-        }
-        for (String key : List.of("startMs","endMs")) {
-            if (plan.hasNonNull(key) && (number(plan.path(key)) == null || plan.path(key).asLong() < 0)) return false;
-        }
-        if (plan.hasNonNull("startMs") && plan.hasNonNull("endMs") && plan.path("endMs").asLong() <= plan.path("startMs").asLong()) return false;
-        if (!plan.hasNonNull("resourceId")) return true;
-        var resource = plan.get("resourceId");
-        return (resource.isTextual() || resource.isIntegralNumber())
-                && (resource.asText().isBlank() || referenceId(tool,resource.asText(),trusted) != null);
+        return new ReadStep(AgentPlan.of(tool,limit(node.path("query").asText().strip(),160)).page(node.path("page").asInt(1)),id,node.get("business"));
     }
 
     private Result finishReads(Context ctx, Flow flow) {
@@ -779,70 +602,6 @@ class WorkspaceAgent implements TaskHandler {
         return result("ASSISTANT",limit(warning.isBlank() ? answer : warning + "\n\n" + answer,9000),flowReferences(flow.observations()));
     }
 
-    private ObjectNode compactEvidence(JsonNode data, boolean includeCues) {
-        var compact = json.createObjectNode();
-        if (data == null) return compact;
-        for (String key : List.of("total","count","page","hasMore","sampled","videoId","videoTitle","trackId","eligibleWords","vocabularyLevels")) {
-            if (data.hasNonNull(key)) compact.set(key,data.get(key));
-        }
-        if (includeCues) for (String key : List.of("studyProgress","materials","practice")) {
-            if (data.hasNonNull(key)) compact.set(key,data.get(key));
-        }
-        for (String key : (includeCues ? List.of("videos","folders","documents","plans","tags","cues") : List.of("videos","folders","documents","plans","tags"))) {
-            var rows = data.path(key);
-            if (!rows.isArray() || rows.isEmpty()) continue;
-            var output = compact.putArray(key);
-            for (var row : rows) {
-                if (output.size() >= 8) break;
-                output.add(row);
-            }
-        }
-        return compact;
-    }
-
-    private ObjectNode flowReferences(List<Observation> observations) {
-        var result = json.createObjectNode();
-        for (String key : List.of("videos","folders","documents","plans","tags","cues")) {
-            var unique = new LinkedHashMap<String,JsonNode>();
-            for (var observation : observations) {
-                var source = observation.data();
-                for (var row : source.path(key)) {
-                    var item = row.deepCopy();
-                    if ("cues".equals(key) && item instanceof ObjectNode cue) {
-                        for (String field : List.of("videoId","videoTitle","trackId")) {
-                            if (!cue.hasNonNull(field) && source.hasNonNull(field)) cue.set(field,source.get(field));
-                        }
-                    }
-                    String identity = "cues".equals(key) ? item.path("videoId").asText() + ":" + item.path("startMs").asText() + ":" + item.path("text").asText()
-                            : item.path("id").asText();
-                    unique.putIfAbsent(identity,item);
-                }
-            }
-            if (!unique.isEmpty()) result.set(key,json.valueToTree(unique.values().stream().limit(12).toList()));
-        }
-        return result;
-    }
-
-    private static boolean folderScoped(Tool tool) {
-        return tool == Tool.FOLDER_CONTENTS || tool == Tool.LIBRARY_OVERVIEW || tool==Tool.RELINK_FOLDER;
-    }
-
-    private String referenceId(Tool tool, String id, JsonNode trusted) {
-        if (!id.matches("[0-9]{1,18}") || !(folderScoped(tool)
-                || RESOLVED_ACTIONS.contains(tool) || Set.of(Tool.VIDEO_DETAILS,Tool.STUDY_NOTES,Tool.READ_SUBTITLES,Tool.VIDEO_VOCABULARY).contains(tool))) return null;
-        String collection = folderScoped(tool) ? "folders" : "videos";
-        for (var observation : trusted) {
-            var data = observation.has("data") ? observation.path("data") : observation.path("references");
-            for (var match : data.path(collection)) if (id.equals(match.path("id").asText())) return id;
-        }
-        return null;
-    }
-
-    private static boolean direct(Plan plan) {
-        return Set.of(Tool.RELINK_FOLDER,Tool.FAVORITE_VIDEO,Tool.UNFAVORITE_VIDEO,Tool.LIBRARY_OVERVIEW,Tool.LIST_FOLDERS,Tool.RECENT_VIDEOS,Tool.FOLDER_CONTENTS,Tool.SEARCH_VIDEOS,
-                Tool.FIND_SUBTITLES,Tool.VIDEO_DETAILS,Tool.STUDY_NOTES,Tool.VIDEO_VOCABULARY).contains(plan.tool());
-    }
-
     private String learningRequest(Context ctx, String text) {
         if (WorkspaceLearningAnalysis.requested(text)) return text;
         if (!text.strip().matches("(?:那|那就|现在)?(?:请|帮我|再)?(?:继续)?(?:分析|总结|复盘)(?:一下|下吧|吧)?[。？！!?\\s]*")) return null;
@@ -856,11 +615,7 @@ class WorkspaceAgent implements TaskHandler {
         return null;
     }
 
-    static boolean batchRequest(String text) {
-        return text.matches("(?s).*(所有|全部|批量|每个|每部|一键|批次).*") && recognitionCommand(text);
-    }
-
-    private Plan batchPlan(Context ctx,String text) {
+    private AgentPlan batchPlan(Context ctx,String text) {
         var libraryTree = library.tree(ctx.user(),null);
         String normalized = text.toLowerCase(Locale.ROOT);
         String folder = "";
@@ -878,10 +633,10 @@ class WorkspaceAgent implements TaskHandler {
                 if (scoped.find()) folder = scoped.group(1).strip();
             }
         }
-        return new Plan(Tool.BATCH_RECOGNIZE,folder,"","",ctx.run().chat().strength(),null,null);
+        return new AgentPlan(AgentTool.BATCH_RECOGNIZE,folder,"","",ctx.run().chat().strength(),null,null);
     }
 
-    private Result previewBatch(Context ctx, Plan plan, long folder) {
+    private Result previewBatch(Context ctx, AgentPlan plan, long folder) {
         String vision = visionModel(ctx,plan);
         if (vision == null) return reply("请先选择支持图像输入的模型，再提交这批视频。");
         ctx.execution().checkCancelled();
@@ -923,17 +678,17 @@ class WorkspaceAgent implements TaskHandler {
         return new Result(List.of(new AgentChatStore.Output("ASSISTANT",summary,preview)),result.pending());
     }
 
-    private Result submitBatch(Context ctx, Plan plan, JsonNode batch) {
+    private Result submitBatch(Context ctx, AgentPlan plan, JsonNode batch) {
         var input = json.createObjectNode().put("resourceId",batch.path("folderId").asText())
                 .put("folderName",batch.path("folderName").asText()).put("model",batch.path("modelIdentifier").asText());
-        return traceCall(ctx,Tool.BATCH_RECOGNIZE,input,() -> {
+        return traceCall(ctx,AgentTool.BATCH_RECOGNIZE,input,() -> {
             var outcome = batchRecognition.submit(ctx.execution(),ctx.user(),ctx.chat(),batch,visionModel(ctx,plan),
                     plan.language(),plan.targetLanguage(),plan.strength());
-            return completed(Tool.BATCH_RECOGNIZE,outcome.text(),outcome.details());
+            return completed(AgentTool.BATCH_RECOGNIZE,outcome.text(),outcome.details());
         });
     }
 
-    private Result analyzeLearning(Context ctx, Plan plan) {
+    private Result analyzeLearning(Context ctx, AgentPlan plan) {
         int days = plan.query().matches("[0-9]{1,3}") ? Integer.parseInt(plan.query()) : WorkspaceLearningAnalysis.DEFAULT_DAYS;
         var report = learning.report(ctx.user(),days,(step,data) -> {
             ctx.execution().checkCancelled();
@@ -945,7 +700,7 @@ class WorkspaceAgent implements TaskHandler {
                 case PRACTICE_ROUNDS -> "已读取自测记录";
             },trace);
         });
-        return completed(Tool.LEARNING_ANALYSIS,report.answer(),report.details());
+        return completed(AgentTool.LEARNING_ANALYSIS,report.answer(),report.details());
     }
 
     private String lastRequest(Context ctx) {
@@ -953,18 +708,18 @@ class WorkspaceAgent implements TaskHandler {
                 .reduce((first, last) -> last).map(AgentChatStore.History::text).orElse("");
     }
 
-    private Result start(Context ctx, Plan plan) {
-        if (plan.tool() == Tool.RECOGNIZE_VIDEO || plan.tool() == Tool.BATCH_RECOGNIZE) {
+    private Result start(Context ctx, AgentPlan plan) {
+        if (plan.tool() == AgentTool.RECOGNIZE_VIDEO || plan.tool() == AgentTool.BATCH_RECOGNIZE) {
             plan = configureRecognition(ctx,plan,lastRequest(ctx));
         }
-        if (plan.tool()==Tool.RELINK_FOLDER) plan=plan.withRequest(lastRequest(ctx));
-        if (plan.tool() != Tool.HELP && !(plan.tool()==Tool.UPLOAD_VIDEO && hasVideo(ctx))) {
+        if (plan.tool()==AgentTool.RELINK_FOLDER) plan=plan.withRequest(lastRequest(ctx));
+        if (plan.tool() != AgentTool.HELP && !(plan.tool()==AgentTool.UPLOAD_VIDEO && hasVideo(ctx))) {
             append(ctx, "ASSISTANT", planText(plan), json.createObjectNode().put("phase","PLAN"));
         }
-        return select(ctx, plan.tool() == Tool.WRITE_DOCUMENT || plan.tool() == Tool.ANSWER ? plan.withRequest(limit(lastRequest(ctx),8000)) : plan);
+        return select(ctx, plan.tool() == AgentTool.WRITE_DOCUMENT || plan.tool() == AgentTool.ANSWER ? plan.withRequest(limit(lastRequest(ctx),8000)) : plan);
     }
 
-    private String planText(Plan plan) {
+    private String planText(AgentPlan plan) {
         return switch (plan.tool()) {
             case LIST_DOCUMENTS,READ_DOCUMENT,LIST_PLANS,PLAN_DETAILS,LIST_WORDS,LIST_FAVORITES,SEARCH_NOTES,LIST_TASKS,LIST_TAGS,LIST_FILES,READ_FILE,APPLY_CHANGES -> "我会"+plan.tool().label+"。";
             case LIBRARY_OVERVIEW -> "我会查看资料库，统计所有目录下的视频。";
@@ -989,11 +744,11 @@ class WorkspaceAgent implements TaskHandler {
         };
     }
 
-    private Result select(Context ctx, Plan plan) {
-        if (plan.tool() == Tool.HELP) return reply(HELP);
-        if (WorkspaceResources.READS.contains(plan.tool())) return authorize(ctx,plan,null,null);
-        boolean folderTarget=folderScoped(plan.tool()) || plan.tool()==Tool.BATCH_RECOGNIZE || plan.tool()==Tool.UPLOAD_VIDEO;
-        boolean videoTarget=RESOLVED_ACTIONS.contains(plan.tool()) || Set.of(Tool.READ_SUBTITLES,Tool.VIDEO_DETAILS,Tool.STUDY_NOTES,Tool.VIDEO_VOCABULARY).contains(plan.tool());
+    private Result select(Context ctx, AgentPlan plan) {
+        if (plan.tool() == AgentTool.HELP) return reply(HELP);
+        if (plan.tool().resourceLookup()) return authorize(ctx,plan,null,null);
+        boolean folderTarget=plan.tool().target == AgentTool.Target.FOLDER || plan.tool()==AgentTool.BATCH_RECOGNIZE || plan.tool()==AgentTool.UPLOAD_VIDEO;
+        boolean videoTarget = plan.tool().target == AgentTool.Target.VIDEO;
         if ((folderTarget || videoTarget) && plan.query().matches("(?:它|这里|这个|当前|刚才的|上一个)(?:视频|音频|文件夹|目录|资源)?")) {
             String key=folderTarget?"folders":"videos";
             var history=ctx.run().history();
@@ -1013,18 +768,18 @@ class WorkspaceAgent implements TaskHandler {
         if (favoriteTool(plan.tool()) && plan.query().isBlank() && !VIDEO_LINK.matcher(lastRequest(ctx)).find()) {
             return pending("QUESTION",plan.tool(),"要处理哪个视频？","请输入视频标题。",List.of(),action("VIDEO_QUERY",plan,null));
         }
-        if (plan.tool() == Tool.BATCH_RECOGNIZE && visionModel(ctx,plan) == null) {
+        if (plan.tool() == AgentTool.BATCH_RECOGNIZE && visionModel(ctx,plan) == null) {
             return reply("智能识别需要视觉模型。请在输入区选择支持图像的模型，或在学习偏好设置字幕识别基座模型，再发送原请求。");
         }
-        if ((plan.tool() == Tool.BATCH_RECOGNIZE || plan.tool()==Tool.RELINK_FOLDER) && plan.query().isBlank()) {
+        if ((plan.tool() == AgentTool.BATCH_RECOGNIZE || plan.tool()==AgentTool.RELINK_FOLDER) && plan.query().isBlank()) {
             return pending("QUESTION",plan.tool(),"要扫描哪个文件夹？","请填写完整文件夹名称，或填写「我的资料库」扫描整个资料库。",
                     List.of(),action("FOLDER_QUERY",plan,null));
         }
-        if (plan.tool()==Tool.RELINK_FOLDER || plan.tool() == Tool.UPLOAD_VIDEO || plan.tool() == Tool.FOLDER_CONTENTS || plan.tool() == Tool.BATCH_RECOGNIZE
-                || plan.tool() == Tool.LIBRARY_OVERVIEW && !plan.query().isBlank()) return pickFolder(ctx, plan);
-        if (Set.of(Tool.LIBRARY_OVERVIEW, Tool.SEARCH_VIDEOS, Tool.FIND_LOCAL_SOURCE, Tool.LIST_FOLDERS, Tool.RECENT_VIDEOS, Tool.LEARNING_ANALYSIS,
-                Tool.FIND_SUBTITLES, Tool.SUMMARIZE_ATTACHMENT, Tool.ANSWER).contains(plan.tool())
-                || plan.tool() == Tool.WRITE_DOCUMENT && plan.source() != Source.VIDEO) {
+        if (plan.tool()==AgentTool.RELINK_FOLDER || plan.tool() == AgentTool.UPLOAD_VIDEO || plan.tool() == AgentTool.FOLDER_CONTENTS || plan.tool() == AgentTool.BATCH_RECOGNIZE
+                || plan.tool() == AgentTool.LIBRARY_OVERVIEW && !plan.query().isBlank()) return pickFolder(ctx, plan);
+        if (Set.of(AgentTool.LIBRARY_OVERVIEW, AgentTool.SEARCH_VIDEOS, AgentTool.FIND_LOCAL_SOURCE, AgentTool.LIST_FOLDERS, AgentTool.RECENT_VIDEOS, AgentTool.LEARNING_ANALYSIS,
+                AgentTool.FIND_SUBTITLES, AgentTool.SUMMARIZE_ATTACHMENT, AgentTool.ANSWER).contains(plan.tool())
+                || plan.tool() == AgentTool.WRITE_DOCUMENT && plan.source() != Source.VIDEO) {
             return authorize(ctx, plan, null, null);
         }
         String explicit = lastRequest(ctx);
@@ -1048,7 +803,7 @@ class WorkspaceAgent implements TaskHandler {
         return pick(ctx,plan, matches, "VIDEO", "请选择要处理的视频");
     }
 
-    private Result pickFolder(Context ctx, Plan plan) {
+    private Result pickFolder(Context ctx, AgentPlan plan) {
         var root = library.tree(ctx.user(),null);
         var items = json.valueToTree(root.get("items"));
         if (plan.query().isBlank() || "我的资料库".equals(plan.query()) || "资料库".equals(plan.query())) {
@@ -1081,10 +836,10 @@ class WorkspaceAgent implements TaskHandler {
         var exact = matches.stream().filter(item -> item.path("name").asText().equalsIgnoreCase(plan.query())).toList();
         if (!exact.isEmpty()) matches = new ArrayList<>(exact);
         if (matches.size() == 1) return authorize(ctx,plan,matches.getFirst().path("id").asText(),matches.getFirst().path("name").asText());
-        return pick(ctx,plan, matches.stream().limit(12).toList(), "FOLDER", plan.tool() == Tool.UPLOAD_VIDEO ? "请选择上传目录" : "请选择目录");
+        return pick(ctx,plan, matches.stream().limit(12).toList(), "FOLDER", plan.tool() == AgentTool.UPLOAD_VIDEO ? "请选择上传目录" : "请选择目录");
     }
 
-    private Result pick(Context ctx, Plan plan, List<JsonNode> items, String type, String title) {
+    private Result pick(Context ctx, AgentPlan plan, List<JsonNode> items, String type, String title) {
         var options = new ArrayList<AgentChatStore.Option>();
         var payload = action(type,plan,null);
         var names = payload.putObject("names");
@@ -1108,13 +863,13 @@ class WorkspaceAgent implements TaskHandler {
         return pending("QUESTION",plan.tool(),title,"请选择一个候选继续。",options,payload);
     }
 
-    private Result authorize(Context ctx, Plan plan, String id, String title) {
+    private Result authorize(Context ctx, AgentPlan plan, String id, String title) {
         String policy = ctx.run().chat().approval();
-        if (plan.tool() == Tool.UPLOAD_VIDEO && hasVideo(ctx) && !"ASK".equals(policy)) return upload(ctx,plan,longId(id));
-        if (plan.tool()==Tool.RELINK_FOLDER && !"ASK".equals(policy)) return execute(ctx,plan,id);
-        if (plan.tool() == Tool.BATCH_RECOGNIZE) return previewBatch(ctx,plan,longId(id));
+        if (plan.tool() == AgentTool.UPLOAD_VIDEO && hasVideo(ctx) && !"ASK".equals(policy)) return upload(ctx,plan,longId(id));
+        if (plan.tool()==AgentTool.RELINK_FOLDER && !"ASK".equals(policy)) return execute(ctx,plan,id);
+        if (plan.tool() == AgentTool.BATCH_RECOGNIZE) return previewBatch(ctx,plan,longId(id));
         boolean audio = false;
-        if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
+        if (plan.tool() == AgentTool.RECOGNIZE_VIDEO) {
             var resource = library.requireVideo(ctx.user(),longId(id));
             audio = "AUDIO".equals(resource.get("mediaKind"));
             if (audio && resource.get("localFileKey") != null) return localAudioLink(resource);
@@ -1123,7 +878,7 @@ class WorkspaceAgent implements TaskHandler {
                 if (plan.recognitionModelId()==null) return reply("请先在对话或学习偏好中选择音频识别用的文本模型。");
             } else if (visionModel(ctx,plan)==null) return reply("视频字幕识别需要支持图像输入的模型，请在对话或学习偏好中选择。");
         }
-        if ("ASK".equals(policy) || !"AUTO".equals(policy) && plan.tool().writes) {
+        if ("ASK".equals(policy) || !"AUTO".equals(policy) && plan.tool().writes()) {
             return pending("APPROVAL",plan.tool(),"批准" + plan.tool().label + "？",
                     approvalDescription(plan, title, audio), approval(), action("TOOL",plan,id));
         }
@@ -1131,7 +886,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result startImport(Context ctx, String request) {
-        var plan = defaultPlan(Tool.IMPORT_SUBTITLES,"").withRequest(request);
+        var plan = AgentPlan.of(AgentTool.IMPORT_SUBTITLES,"").withRequest(request);
         if ("ASK".equals(ctx.run().chat().approval())) {
             return pending("APPROVAL",plan.tool(),"检查字幕和同名资源？",
                     "在资料库中匹配附件名称并校验字幕。写入前会展示对应关系。", approval(),action("IMPORT_CHECK",plan,null));
@@ -1139,11 +894,11 @@ class WorkspaceAgent implements TaskHandler {
         return previewImport(ctx,plan);
     }
 
-    private Result previewImport(Context ctx, Plan plan) {
+    private Result previewImport(Context ctx, AgentPlan plan) {
         return previewImport(ctx,plan,json.createObjectNode());
     }
 
-    private Result previewImport(Context ctx, Plan plan, ObjectNode targets) {
+    private Result previewImport(Context ctx, AgentPlan plan, ObjectNode targets) {
         String request = plan.request();
         String targetId = null;
         var link = VIDEO_LINK.matcher(request.replace("/study/", " /study/"));
@@ -1200,7 +955,7 @@ class WorkspaceAgent implements TaskHandler {
                         item.segments(),true,"SKIPPED","已保留原有字幕",null));
             } else selected.add(item);
         }
-        return traceCall(ctx,Tool.IMPORT_SUBTITLES,json.createObjectNode().put("attachmentCount",files.size()),()->{
+        return traceCall(ctx,AgentTool.IMPORT_SUBTITLES,json.createObjectNode().put("attachmentCount",files.size()),()->{
             var results = subtitleBatchImport.apply(ctx.user(),files,selected,ctx.execution()::cancelled);
             long imported = results.stream().filter(item -> "IMPORTED".equals(item.status())).count();
             long cues = results.stream().filter(item -> "IMPORTED".equals(item.status())).mapToLong(SubtitleBatchImport.Item::segments).sum();
@@ -1209,7 +964,7 @@ class WorkspaceAgent implements TaskHandler {
             details.set("subtitleFiles",WorkspaceSubtitleImports.publicRows(json.valueToTree(results)));
             String answer = "已导入 " + imported + " 份字幕，共 " + cues + " 条。"
                     + (imported < results.size() ? "另有 " + (results.size()-imported) + " 份未导入，详情见下方。" : "");
-            return completed(Tool.IMPORT_SUBTITLES,answer,details);
+            return completed(AgentTool.IMPORT_SUBTITLES,answer,details);
         });
     }
 
@@ -1217,7 +972,7 @@ class WorkspaceAgent implements TaskHandler {
         String decision = ctx.run().decision();
         if ("decline".equals(decision)) return reply("已跳过这一步。");
         var data = ctx.run().payload();
-        var plan = json.convertValue(data.path("plan"),Plan.class);
+        var plan = json.convertValue(data.path("plan"),AgentPlan.class);
         if ("CHANGES".equals(data.path("step").asText())) {
             if (!"approve".equals(decision)) return reply("未修改资料。");
             return commitChanges(ctx,json.convertValue(data.path("batch"),WorkspaceChanges.Batch.class));
@@ -1273,7 +1028,7 @@ class WorkspaceAgent implements TaskHandler {
         String title = limit(query.strip(), 200);
         var link = VIDEO_LINK.matcher(title);
         if (link.matches()) return practiceForVideo(ctx, draft, library.requireVideo(ctx.user(), longId(link.group(1))));
-        var plan = defaultPlan(Tool.CREATE_PRACTICE,"");
+        var plan = AgentPlan.of(AgentTool.CREATE_PRACTICE,"");
         if (!title.isEmpty()) {
             var page = library.search(ctx.user(), new LibraryService.Search(title,null,null,null,null,null,null,null,
                     null,null,null,null,null,null,"name_asc",1,100));
@@ -1309,14 +1064,14 @@ class WorkspaceAgent implements TaskHandler {
             scoped.put("title",limit(String.valueOf(video.get("title")),92) + " · 词汇自测");
         }
         scoped.putArray("videos").add("/study/" + video.get("id"));
-        return startStudyAction(ctx, Tool.CREATE_PRACTICE, scoped);
+        return startStudyAction(ctx, AgentTool.CREATE_PRACTICE, scoped);
     }
 
-    private Result startStudyAction(Context ctx, Tool tool, JsonNode draft) {
-        var plan = defaultPlan(tool,"");
+    private Result startStudyAction(Context ctx, AgentTool tool, JsonNode draft) {
+        var plan = AgentPlan.of(tool,"");
         JsonNode input;
         String preview;
-        if (tool == Tool.CREATE_PRACTICE) {
+        if (tool == AgentTool.CREATE_PRACTICE) {
             var practice = studyActions.practice(ctx.user(),draft);
             input = json.valueToTree(practice);
             preview = WorkspaceStudyActions.practicePreview(practice);
@@ -1332,13 +1087,13 @@ class WorkspaceAgent implements TaskHandler {
         return pending("APPROVAL",tool,tool.label + "？",preview,approval(),action);
     }
 
-    private Result studyAction(Context ctx, Tool tool, JsonNode input) {
+    private Result studyAction(Context ctx, AgentTool tool, JsonNode input) {
         ctx.execution().checkCancelled();
         var callId = UUID.randomUUID().toString();
         var started = trace(tool.name(),callId,"RUNNING");
         var parameters = started.putObject("input");
         Supplier<ObjectNode> write;
-        if (tool == Tool.CREATE_PRACTICE) {
+        if (tool == AgentTool.CREATE_PRACTICE) {
             var draft = json.convertValue(input,PracticeDrawService.Draw.class);
             parameters.put("title",draft.title()).put("requested",draft.requested());
             parameters.set("settings",json.valueToTree(draft.settings()));
@@ -1363,7 +1118,7 @@ class WorkspaceAgent implements TaskHandler {
             var details = write.get();
             String title = details.path("title").asText();
             String answer;
-            if (tool == Tool.CREATE_PRACTICE) {
+            if (tool == AgentTool.CREATE_PRACTICE) {
                 int actual = details.path("questionCount").asInt();
                 int requested = details.path("requested").asInt();
                 answer = "已创建「" + title + "」，共 " + actual + " 题。"
@@ -1381,18 +1136,18 @@ class WorkspaceAgent implements TaskHandler {
         }));
     }
 
-    private Result execute(Context ctx, Plan plan, String id) {
+    private Result execute(Context ctx, AgentPlan plan, String id) {
         return execute(ctx,plan,id,null);
     }
 
-    private Result execute(Context ctx, Plan plan, String id, JsonNode replacement) {
+    private Result execute(Context ctx, AgentPlan plan, String id, JsonNode replacement) {
         ctx.execution().checkCancelled();
         var input = json.createObjectNode();
         if (!plan.query().isBlank()) input.put("query", plan.query());
         if (id != null) input.put("resourceId", id);
         if (plan.page()>1) input.put("page",plan.page());
         if (plan.source() != null) input.put("source", plan.source().name());
-        if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
+        if (plan.tool() == AgentTool.RECOGNIZE_VIDEO) {
             input.put("language", plan.language()).put("strength", plan.strength());
             boolean audio = "AUDIO".equals(library.requireVideo(ctx.user(),longId(id)).get("mediaKind"));
             String modelId = audio ? audioModel(ctx,plan) : visionModel(ctx,plan);
@@ -1402,7 +1157,7 @@ class WorkspaceAgent implements TaskHandler {
             if (plan.endMs() != null) input.put("endMs", plan.endMs());
             if (replacement != null) input.set("trackId",replacement.path("trackId"));
         }
-        if (Set.of(Tool.UPLOAD_VIDEO, Tool.WRITE_DOCUMENT, Tool.SUMMARIZE_ATTACHMENT, Tool.ANSWER).contains(plan.tool())
+        if (Set.of(AgentTool.UPLOAD_VIDEO, AgentTool.WRITE_DOCUMENT, AgentTool.SUMMARIZE_ATTACHMENT, AgentTool.ANSWER).contains(plan.tool())
                 && !ctx.run().attachments().isEmpty()) input.put("attachmentCount", ctx.run().attachments().size());
         return traceCall(ctx,plan.tool(),input,() -> switch (plan.tool()) {
             case APPLY_CHANGES -> throw ApiException.badRequest("AGENT_ACTION_INVALID","缺少待修改的项目。");
@@ -1416,7 +1171,7 @@ class WorkspaceAgent implements TaskHandler {
             case FAVORITE_VIDEO, UNFAVORITE_VIDEO -> {
                 long videoId=longId(id);
                 var video=library.requireVideo(ctx.user(),videoId);
-                boolean favorite=plan.tool()==Tool.FAVORITE_VIDEO;
+                boolean favorite=plan.tool()==AgentTool.FAVORITE_VIDEO;
                 library.setVideoFavorite(ctx.user(),videoId,favorite);
                 var details=json.createObjectNode();
                 details.putArray("videos").add(videoLink(json.valueToTree(video)));
@@ -1445,7 +1200,7 @@ class WorkspaceAgent implements TaskHandler {
         });
     }
 
-    private Result traceCall(Context ctx, Tool tool, ObjectNode input, Supplier<Result> operation) {
+    private Result traceCall(Context ctx, AgentTool tool, ObjectNode input, Supplier<Result> operation) {
         String callId = UUID.randomUUID().toString();
         var started = trace(tool.name(),callId,"RUNNING");
         if (!input.isEmpty()) started.set("input",input);
@@ -1493,11 +1248,11 @@ class WorkspaceAgent implements TaskHandler {
         var matches = videos(ctx.user(),"",folderId == 0 ? null : folderId);
         String scope = id == null || folderId == library.rootId(ctx.user()) ? "你的资料库"
                 : "「" + library.requireFolder(ctx.user(),folderId).get("name") + "」";
-        return completed(Tool.LIBRARY_OVERVIEW, scope + "共有 **" + matches.total() + "** 个视频，包含子目录中的视频。",
+        return completed(AgentTool.LIBRARY_OVERVIEW, scope + "共有 **" + matches.total() + "** 个视频，包含子目录中的视频。",
                 json.createObjectNode().put("total",matches.total()));
     }
 
-    private Result relinkFolder(Context ctx, Plan plan, long folderId) {
+    private Result relinkFolder(Context ctx, AgentPlan plan, long folderId) {
         var folder=library.requireFolder(ctx.user(),folderId);
         var files=jdbc.sql("""
                 SELECT local_file_key,original_filename,size_bytes FROM video
@@ -1514,20 +1269,6 @@ class WorkspaceAgent implements TaskHandler {
                 "「"+folder.get("name")+"」有 "+files.size()+" 个本地视频。桌面版会按原文件名和字节数匹配所选目录中的文件。",List.of(),data);
     }
 
-    static String localDirectory(String request) {
-        var quoted=Pattern.compile("[‘'\"“「【`](/[^\\r\\n]+?)[’'\"”」】`]").matcher(request);
-        String found="";
-        while (quoted.find()) {
-            String path=quoted.group(1);
-            if (path.startsWith("/library/") || path.startsWith("/study/")) continue;
-            if (!found.isEmpty() && !found.equals(path)) return "";
-            found=path;
-        }
-        if (!found.isEmpty()) return found;
-        var plain=Pattern.compile("(?:^|[\\s到为在：:])(/(?!library/|study/)[^\\r\\n，。；]+?)[。]?\\s*$").matcher(request);
-        return plain.find()?plain.group(1).strip():"";
-    }
-
     private Result relinkResult(JsonNode data,String decision) {
         int total=data.path("files").size();
         var values=decision.split(",");
@@ -1536,28 +1277,28 @@ class WorkspaceAgent implements TaskHandler {
         for (int i=1;i<values.length;i++) skipped.add(data.path("files").path(Integer.parseInt(values[i])).path("filename").asText());
         String report="桌面端已重新链接 "+linked+" 个视频，"+(total-linked)+" 个未匹配或未能保存。";
         if (!skipped.isEmpty()) report+="\n请核对以下文件的原名、大小和所在目录："+String.join("、",skipped)+(skipped.size()<total-linked?"等。":"。");
-        return completed(Tool.RELINK_FOLDER,report,
+        return completed(AgentTool.RELINK_FOLDER,report,
                 json.createObjectNode().put("count",linked).put("total",total));
     }
 
-    private Result localSourceResult(Context ctx, Plan plan) {
+    private Result localSourceResult(Context ctx, AgentPlan plan) {
         var matches = library.localFiles(ctx.user(),plan.query());
         var details = json.createObjectNode().put("total",matches.size());
         var videos = details.putArray("videos");
         for (var row : matches) videos.add(videoLink(json.valueToTree(row)).put("locateLocal",true));
-        return completed(Tool.FIND_LOCAL_SOURCE,matches.isEmpty() ? "没有找到匹配的本地链接资源。"
+        return completed(AgentTool.FIND_LOCAL_SOURCE,matches.isEmpty() ? "没有找到匹配的本地链接资源。"
                 : "请选择对应资源，在桌面版查找源文件或手动重新定位。",details);
     }
 
-    private Result searchResult(Context ctx, Plan plan) {
+    private Result searchResult(Context ctx, AgentPlan plan) {
         int page=Math.max(1,plan.page());
         var matches = videos(ctx.user(),plan.query(),null,page);
         String answer = matches.total() == 0 ? "资料库中没有匹配的视频。"
                 : "找到 **" + matches.total() + "** 个视频。" + (matches.total()>8?"第 "+page+" 页。":"");
-        return completed(Tool.SEARCH_VIDEOS, answer, videoSources(matches).put("page",page).put("hasMore",matches.total()>8*page));
+        return completed(AgentTool.SEARCH_VIDEOS, answer, videoSources(matches).put("page",page).put("hasMore",matches.total()>8*page));
     }
 
-    private Result folders(Context ctx, Plan plan) {
+    private Result folders(Context ctx, AgentPlan plan) {
         var root = library.tree(ctx.user(),null);
         String query = plan.query().toLowerCase(Locale.ROOT);
         var matches = new ArrayList<JsonNode>();
@@ -1568,7 +1309,7 @@ class WorkspaceAgent implements TaskHandler {
             if (total>(plan.page()-1)*8 && matches.size()<8) matches.add(folderLink(row));
         }
         var details = json.createObjectNode().put("total",total).put("page",plan.page()).put("hasMore",total>8*plan.page()).set("folders",json.valueToTree(matches));
-        return completed(Tool.LIST_FOLDERS,total == 0 ? "没有找到符合条件的文件夹。"
+        return completed(AgentTool.LIST_FOLDERS,total == 0 ? "没有找到符合条件的文件夹。"
                 : "找到 **" + total + "** 个文件夹。" + (total>8?"第 "+plan.page()+" 页。":""),details);
     }
 
@@ -1586,7 +1327,7 @@ class WorkspaceAgent implements TaskHandler {
         }
         var folder = library.requireFolder(ctx.user(),id);
         String title = "「" + folder.get("name") + "」";
-        return completed(Tool.FOLDER_CONTENTS,title + "有 **" + total + "** 个直接子项目。" + (total>8?"第 "+page+" 页。":""),details);
+        return completed(AgentTool.FOLDER_CONTENTS,title + "有 **" + total + "** 个直接子项目。" + (total>8?"第 "+page+" 页。":""),details);
     }
 
     private Result recent(Context ctx) {
@@ -1599,7 +1340,7 @@ class WorkspaceAgent implements TaskHandler {
         }
         String answer = list.total() == 0 ? "目前还没有学习记录。"
                 : "最近学习记录有 **" + list.total() + "** 个视频。" + shown(list.total(),list.items().size());
-        return completed(Tool.RECENT_VIDEOS,answer,details);
+        return completed(AgentTool.RECENT_VIDEOS,answer,details);
     }
 
     private Result videoDetails(Context ctx,long id) {
@@ -1616,7 +1357,7 @@ class WorkspaceAgent implements TaskHandler {
                     default -> "暂无可用字幕";
                 } + "。";
         if (!video.path("note").asText("").isBlank()) description += "\n\n视频备注：" + limit(video.path("note").asText(),1000);
-        return completed(Tool.VIDEO_DETAILS,description,data);
+        return completed(AgentTool.VIDEO_DETAILS,description,data);
     }
 
     private Result studyNotes(Context ctx,long id) {
@@ -1629,10 +1370,10 @@ class WorkspaceAgent implements TaskHandler {
         }
         String answer = notes.isEmpty() ? "这个视频还没有学习笔记。"
                 : "「" + video.get("title") + "」有 **" + notes.size() + "** 条学习笔记。" + shown(notes.size(),cues.size());
-        return completed(Tool.STUDY_NOTES,answer,details);
+        return completed(AgentTool.STUDY_NOTES,answer,details);
     }
 
-    private Result findSubtitles(Context ctx,Plan plan) {
+    private Result findSubtitles(Context ctx,AgentPlan plan) {
         if (plan.query().isBlank()) {
             return pending("QUESTION",plan.tool(),"要查找哪句台词？","请输入要查找的词或短语。",
                     List.of(),action("TOOL_QUERY",plan,null));
@@ -1646,7 +1387,7 @@ class WorkspaceAgent implements TaskHandler {
         }
         String answer = matches.total() == 0 ? "资料库字幕里没有找到匹配的台词。"
                 : "找到 **" + matches.total() + "** 条匹配的台词。" + shown(matches.total(),cues.size());
-        return completed(Tool.FIND_SUBTITLES,answer,details);
+        return completed(AgentTool.FIND_SUBTITLES,answer,details);
     }
 
     private VideoMatches videos(long user,String query,Long folderId) {
@@ -1686,21 +1427,21 @@ class WorkspaceAgent implements TaskHandler {
         return String.format(Locale.ROOT,"%d:%02d:%02d",seconds / 3600,seconds / 60 % 60,seconds % 60);
     }
 
-    private Result subtitles(Context ctx, Plan plan, long id) {
+    private Result subtitles(Context ctx, AgentPlan plan, long id) {
         var video = library.requireVideo(ctx.user(),id);
         var track = sourceTrack(ctx,id);
         if (track == null) return offerRecognition(ctx,plan,id,"这个视频还没有可读取的字幕。");
         var first = subtitles.segments(ctx.user(),longId(track.id()),null,null,Math.max(1,plan.page()),
-                plan.tool() == Tool.READ_SUBTITLES ? 8 : MAX_SUMMARY_LINES);
+                plan.tool() == AgentTool.READ_SUBTITLES ? 8 : MAX_SUMMARY_LINES);
         if (first.total() == 0) return offerRecognition(ctx,plan,id,"这个视频的字幕轨道为空。");
         var details = json.createObjectNode().put("tool",plan.tool().name()).put("videoId",id+"")
                 .put("trackId",track.id()).put("videoTitle",String.valueOf(video.get("title"))).put("total",first.total());
         details.putArray("videos").add(videoLink(json.valueToTree(video)));
-        if (plan.tool() == Tool.READ_SUBTITLES) {
+        if (plan.tool() == AgentTool.READ_SUBTITLES) {
             details.put("page",plan.page()).put("hasMore",first.total()>8*plan.page());
             details.set("cues",json.valueToTree(first.items().stream()
                     .map(item -> Map.of("startMs",item.startMs(),"text",limit(item.learningText(),600),"translation",limit(item.nativeText(),600))).toList()));
-            return completed(Tool.READ_SUBTITLES,"这个视频共有 **" + first.total() + "** 条可用字幕。" + (first.total()>8?"第 "+plan.page()+" 页。":""),details);
+            return completed(AgentTool.READ_SUBTITLES,"这个视频共有 **" + first.total() + "** 条可用字幕。" + (first.total()>8?"第 "+plan.page()+" 页。":""),details);
         }
         var model = model(ctx);
         if (model == null) return reply("总结需要文本模型。请在输入区选择模型，或前往 AI 供应商配置。");
@@ -1712,7 +1453,7 @@ class WorkspaceAgent implements TaskHandler {
         }
         String answer = summarize(ctx,model,excerpt.toString(),"视频字幕",rows.size() < first.total());
         details.put("sampled",rows.size());
-        return completed(Tool.SUMMARIZE_VIDEO,answer,details);
+        return completed(AgentTool.SUMMARIZE_VIDEO,answer,details);
     }
 
     private Result videoVocabulary(Context ctx, long id) {
@@ -1735,7 +1476,7 @@ class WorkspaceAgent implements TaskHandler {
             answer += "\n\n" + String.join("、", levels.entrySet().stream()
                     .map(entry -> entry.getKey() + " " + entry.getValue() + " 个").toList()) + "。同一个词可能属于多个词表。";
         }
-        return completed(Tool.VIDEO_VOCABULARY,answer,details);
+        return completed(AgentTool.VIDEO_VOCABULARY,answer,details);
     }
 
     private SubtitleService.TrackView sourceTrack(Context ctx,long id) {
@@ -1758,14 +1499,14 @@ class WorkspaceAgent implements TaskHandler {
         return sample;
     }
 
-    private Result offerRecognition(Context ctx,Plan plan,long id,String prompt) {
-        var next = configureRecognition(ctx,new Plan(Tool.RECOGNIZE_VIDEO,plan.query(),"","",plan.strength(),null,null),"");
+    private Result offerRecognition(Context ctx,AgentPlan plan,long id,String prompt) {
+        var next = configureRecognition(ctx,new AgentPlan(AgentTool.RECOGNIZE_VIDEO,plan.query(),"","",plan.strength(),null,null),"");
         var resource = library.requireVideo(ctx.user(),id);
         if ("AUDIO".equals(resource.get("mediaKind"))) {
             if (resource.get("localFileKey") != null) return localAudioLink(resource);
             next = audioPlan(ctx,next);
         }
-        return pending("APPROVAL",Tool.RECOGNIZE_VIDEO,"先生成字幕？",prompt + " 可以先启动字幕识别，完成后再请求总结。",
+        return pending("APPROVAL",AgentTool.RECOGNIZE_VIDEO,"先生成字幕？",prompt + " 可以先启动字幕识别，完成后再请求总结。",
                 approval(),action("TOOL",next,id+""));
     }
 
@@ -1777,8 +1518,8 @@ class WorkspaceAgent implements TaskHandler {
         if (model == null) return reply("请选择用于总结的文本模型。");
         String answer = images.isEmpty() ? summarize(ctx,model,excerpt,"学习资料",false)
                 : ask(ctx,model,learningPrompt(ctx,"请总结附件并整理学习要点。",excerpt),"WORKSPACE_SUMMARY",images);
-        return completed(Tool.SUMMARIZE_ATTACHMENT,limit(answer.strip(),9000),
-                json.createObjectNode().put("tool",Tool.SUMMARIZE_ATTACHMENT.name()));
+        return completed(AgentTool.SUMMARIZE_ATTACHMENT,limit(answer.strip(),9000),
+                json.createObjectNode().put("tool",AgentTool.SUMMARIZE_ATTACHMENT.name()));
     }
 
     private String attachmentExcerpt(Context ctx) {
@@ -1799,12 +1540,12 @@ class WorkspaceAgent implements TaskHandler {
                 .map(item -> new OpenAiClient.ChatImage(limit(item.name(),200),Base64.getDecoder().decode(item.content()))).toList();
     }
 
-    private Result answer(Context ctx,Plan plan) {
+    private Result answer(Context ctx,AgentPlan plan) {
         var model = model(ctx);
         if (model == null) return reply("生成学习回答需要文本模型，请在输入区选择已配置的模型。");
         String answer = ask(ctx,model,learningPrompt(ctx,plan.request(),attachmentExcerpt(ctx)),"WORKSPACE_ANSWER",attachmentImages(ctx));
         if (answer.isBlank()) return reply("模型没有返回学习回答，请重试。");
-        return completed(Tool.ANSWER,limit(answer.strip(),9000),json.createObjectNode().put("tool",Tool.ANSWER.name()));
+        return completed(AgentTool.ANSWER,limit(answer.strip(),9000),json.createObjectNode().put("tool",AgentTool.ANSWER.name()));
     }
 
     private String learningPrompt(Context ctx,String goal,String materials) {
@@ -1829,9 +1570,9 @@ class WorkspaceAgent implements TaskHandler {
                 .map(item -> Map.of("role",item.role(),"text",limit(item.text(),1000))).toList());
     }
 
-    private Result writeDocument(Context ctx,Plan plan,Long id) {
+    private Result writeDocument(Context ctx,AgentPlan plan,Long id) {
         Source source = plan.source() == null ? Source.BRIEF : plan.source();
-        var details = json.createObjectNode().put("tool",Tool.WRITE_DOCUMENT.name());
+        var details = json.createObjectNode().put("tool",AgentTool.WRITE_DOCUMENT.name());
         String title = "学习资料";
         String materials = "";
         var images = List.<OpenAiClient.ChatImage>of();
@@ -1893,7 +1634,7 @@ class WorkspaceAgent implements TaskHandler {
         title = limit(title.replaceAll("[\\p{Cc}/\\\\:*?\"<>|]+"," ").strip(),100);
         if (title.isBlank()) title = "学习资料";
         details.putObject("document").put("title",title).put("markdown",limit(markdown,45000));
-        return completed(Tool.WRITE_DOCUMENT,"已整理《" + title + "》，可以下载为 Word 或 Markdown。",details);
+        return completed(AgentTool.WRITE_DOCUMENT,"已整理《" + title + "》，可以下载为 Word 或 Markdown。",details);
     }
 
     private String summarize(Context ctx, ProviderService.ModelSnapshot model, String content, String source, boolean sampled) {
@@ -1908,7 +1649,7 @@ class WorkspaceAgent implements TaskHandler {
         return sampled ? "以下总结基于分段抽样字幕。\n\n" + answer : answer;
     }
 
-    private Result recognize(Context ctx, Plan plan, long id, String trackId, String revision) {
+    private Result recognize(Context ctx, AgentPlan plan, long id, String trackId, String revision) {
         var video = library.requireVideo(ctx.user(),id);
         boolean audio = "AUDIO".equals(video.get("mediaKind"));
         if (audio && video.get("localFileKey") != null) return localAudioLink(video);
@@ -1932,25 +1673,25 @@ class WorkspaceAgent implements TaskHandler {
             ctx.execution().atomic(() -> accepted.set(recognition.start(ctx.user(),id,
                     "workspace-" + ctx.chat() + "-" + ctx.run().token(),request)));
             var started = accepted.get();
-            var data = json.createObjectNode().put("tool",Tool.RECOGNIZE_VIDEO.name()).put("taskId",started.taskId())
+            var data = json.createObjectNode().put("tool",AgentTool.RECOGNIZE_VIDEO.name()).put("taskId",started.taskId())
                     .put("videoId",id+"").put("videoTitle",String.valueOf(video.get("title"))).put("trackId",started.trackId());
             data.putArray("videos").add(videoLink(json.valueToTree(video)));
-            return completed(Tool.RECOGNIZE_VIDEO,"已提交「" + video.get("title") + "」的字幕识别，可以在任务中心查看进度。",data);
+            return completed(AgentTool.RECOGNIZE_VIDEO,"已提交「" + video.get("title") + "」的字幕识别，可以在任务中心查看进度。",data);
         } catch (ApiException expected) {
             if (!"RECOGNITION_REPLACE_REQUIRED".equals(expected.code())) throw expected;
             var track = subtitles.list(ctx.user(),id).stream().findFirst().orElseThrow(() -> expected);
-            return pending("APPROVAL",Tool.RECOGNIZE_VIDEO,"覆盖已有字幕？",
+            return pending("APPROVAL",AgentTool.RECOGNIZE_VIDEO,"覆盖已有字幕？",
                     "识别成功后会替换「" + video.get("title") + "」的整条字幕轨道。",
                     approval(),action("REPLACE",plan,id+"").put("trackId",track.id()).put("revision",Long.toString(track.revision())));
         }
     }
 
-    private Result upload(Context ctx,Plan plan,long folder) {
+    private Result upload(Context ctx,AgentPlan plan,long folder) {
         var destination = library.requireFolder(ctx.user(),folder);
         var data = action("UPLOAD",plan,null).put("folderId",Long.toString(folder)).put("folderName",String.valueOf(destination.get("name")));
         data.set("videoNames",json.valueToTree(ctx.run().attachments().stream()
                 .filter(item -> "VIDEO".equals(item.kind())).map(AgentChatStore.AttachmentInput::name).toList()));
-        return pending("CLIENT_UPLOAD",Tool.UPLOAD_VIDEO,"选择视频并上传","目标目录为「" + destination.get("name") + "」。",
+        return pending("CLIENT_UPLOAD",AgentTool.UPLOAD_VIDEO,"选择视频并上传","目标目录为「" + destination.get("name") + "」。",
                 List.of(new AgentChatStore.Option("uploaded","上传完成"),new AgentChatStore.Option("decline","取消上传")),data);
     }
 
@@ -1966,37 +1707,11 @@ class WorkspaceAgent implements TaskHandler {
                 settings.path("audioRecognitionModelId").asText(settings.path("recognitionModelId").asText()));
     }
 
-    private Plan configureRecognition(Context ctx, Plan plan, String text) {
+    private AgentPlan configureRecognition(Context ctx, AgentPlan plan, String text) {
         var preferences = subtitlePreferences(ctx.user());
         var configured = recognitionLanguages(text,plan.language(),plan.targetLanguage(),preferences.source(),preferences.target());
-        return new Plan(plan.tool(),plan.query(),configured.source(),configured.target(),plan.strength(),plan.startMs(),plan.endMs(),
+        return new AgentPlan(plan.tool(),plan.query(),configured.source(),configured.target(),plan.strength(),plan.startMs(),plan.endMs(),
                 plan.source(),plan.request(),selectedRecognitionModel(ctx,preferences.modelId(),false));
-    }
-
-    static RecognitionLanguages recognitionLanguages(String text, String plannedSource, String plannedTarget, String preferredSource, String preferredTarget) {
-        String intent = text.replaceAll("「[^」]*」|『[^』]*』|“[^”]*”|\\\"[^\\\"]*\\\"","");
-        String sourceFallback = intent.matches("(?is).*(源语言|原声|原文|source language|\\bfrom\\b).*")
-                ? language(plannedSource,preferredSource) : preferredSource;
-        String source = language(languageIn(text,SOURCE_LANGUAGE),sourceFallback);
-        boolean translates = !negates(intent,"翻译|翻成|译成|双语")
-                && !intent.matches("(?is).*(不翻译|不译|无需翻译|不生成译文|仅原文|do not translate|don't translate|without translation).*")
-                && intent.matches("(?is).*(翻译|翻成|翻为|译成|译为|译文|双语|目标语言|\\btranslate\\b|\\bbilingual\\b).*");
-        String target = "";
-        if (translates) {
-            String explicit = intent.matches("(?s).*(中英双语|英中双语|中文译文).*") ? "zh-CN" : languageIn(text,TARGET_LANGUAGE);
-            String targetFallback = Pattern.compile("(?i)" + TARGET_LANGUAGE).matcher(intent).find()
-                    ? language(plannedTarget,preferredTarget) : preferredTarget;
-            target = language(explicit,targetFallback);
-        }
-        return new RecognitionLanguages(source,source.equals(target) ? "" : target);
-    }
-
-    private static String languageIn(String text, String prefix) {
-        for (var names : LANGUAGE_NAMES.entrySet()) {
-            String tag = names.getValue();
-            if (Pattern.compile("(?i)" + prefix + "\\s*[「『“\\\"]?(?:" + names.getKey() + "|" + tag + ")(?![a-z-])").matcher(text).find()) return tag;
-        }
-        return "";
     }
 
     private Result localAudioLink(Map<String,Object> resource) {
@@ -2005,18 +1720,18 @@ class WorkspaceAgent implements TaskHandler {
         return result("ASSISTANT","这是本地链接。请在桌面版打开下方音频，确认识别范围和模型后再开始转写。",data);
     }
 
-    private Plan audioPlan(Context ctx, Plan plan) {
+    private AgentPlan audioPlan(Context ctx, AgentPlan plan) {
         var selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).audioModelId(),true);
-        return new Plan(plan.tool(),plan.query(),plan.language(),plan.targetLanguage(),plan.strength(),plan.startMs(),
+        return new AgentPlan(plan.tool(),plan.query(),plan.language(),plan.targetLanguage(),plan.strength(),plan.startMs(),
                 plan.endMs(),plan.source(),plan.request(),selected);
     }
 
-    private String audioModel(Context ctx, Plan plan) {
+    private String audioModel(Context ctx, AgentPlan plan) {
         String selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).audioModelId(),true);
         return selected != null && selected.equals(plan.recognitionModelId()) ? selected : null;
     }
 
-    private String visionModel(Context ctx, Plan plan) {
+    private String visionModel(Context ctx, AgentPlan plan) {
         String selected = selectedRecognitionModel(ctx,subtitlePreferences(ctx.user()).modelId(),false);
         return plan.recognitionModelId() == null || plan.recognitionModelId().equals(selected) ? selected : null;
     }
@@ -2130,7 +1845,7 @@ class WorkspaceAgent implements TaskHandler {
         });
     }
 
-    private ObjectNode action(String step,Plan plan,String id) {
+    private ObjectNode action(String step,AgentPlan plan,String id) {
         var node = json.createObjectNode().put("step",step).put("id",id);
         node.set("plan",json.valueToTree(plan));
         return node;
@@ -2140,7 +1855,7 @@ class WorkspaceAgent implements TaskHandler {
         return List.of(new AgentChatStore.Option("approve","批准"),new AgentChatStore.Option("decline","跳过"));
     }
 
-    private static Result pending(String kind,Tool tool,String title,String description,List<AgentChatStore.Option> options,JsonNode payload) {
+    private static Result pending(String kind,AgentTool tool,String title,String description,List<AgentChatStore.Option> options,JsonNode payload) {
         return new Result(List.of(),new AgentChatStore.PendingInput(kind,tool.name(),title,description,options,payload));
     }
 
@@ -2149,7 +1864,7 @@ class WorkspaceAgent implements TaskHandler {
         return new Result(List.of(new AgentChatStore.Output(role,text,details)),null);
     }
 
-    private Result completed(Tool tool,String answer,JsonNode details) {
+    private Result completed(AgentTool tool,String answer,JsonNode details) {
         if (details instanceof ObjectNode object) object.put("tool",tool.name());
         var trace = json.createObjectNode().put("tool",tool.name()).put("stage","COMPLETE");
         var output = trace.putObject("output");
@@ -2177,7 +1892,7 @@ class WorkspaceAgent implements TaskHandler {
                 new AgentChatStore.Output("ASSISTANT",answer,details)),null);
     }
 
-    private static String approvalDescription(Plan plan,String title,boolean audio) {
+    private static String approvalDescription(AgentPlan plan,String title,boolean audio) {
         return switch (plan.tool()) {
             case FAVORITE_VIDEO, UNFAVORITE_VIDEO -> plan.tool().label+"「"+title+"」。";
             case RELINK_FOLDER -> "查看「"+title+"」的本地链接视频，准备匹配本机目录。";
@@ -2198,63 +1913,6 @@ class WorkspaceAgent implements TaskHandler {
         };
     }
 
-    static Plan simple(String text) {
-        String request = text.strip().replaceFirst("^(?:(?:请问|请帮我|帮我|我想|请|能否|可以)(?:一下)?\\s*)+", "")
-                .replaceFirst("^[，,：:\\s]+", "").replaceFirst("[？?。！!]+$", "").strip();
-        if (localWrite(text,"重新(?:链接|连接|定位)|重连|恢复链接|relink") && request.matches("(?is).*(文件夹|目录|folder).*")) {
-            var named=Pattern.compile("(?:重新(?:链接|连接|定位)|重连|恢复链接|把|将)\\s*(?:一下)?[「“']?([^，。]+?)[」”']?(?:文件夹|目录)").matcher(request);
-            return defaultPlan(Tool.RELINK_FOLDER,named.find()?named.group(1).strip():"");
-        }
-        var favorite=Pattern.compile("^(取消收藏|收藏)(?:视频)?[：:\\s]*[「“]?(.+?)[」”]?$").matcher(request);
-        if (favorite.matches() && localWrite(text,favorite.group(1)) && !request.startsWith("收藏单词") && !request.startsWith("收藏夹") && !request.startsWith("收藏的")) {
-            return defaultPlan(favorite.group(1).equals("收藏")?Tool.FAVORITE_VIDEO:Tool.UNFAVORITE_VIDEO,favorite.group(2).strip());
-        }
-        String count = request.replaceFirst("^(?:目前|现在|当前|一共|总共)\\s*", "");
-        if (LIBRARY_COUNT.matcher(count).matches()) return defaultPlan(Tool.LIBRARY_OVERVIEW,"");
-        if (LIBRARY_BROWSE.matcher(request).matches()) return defaultPlan(Tool.SEARCH_VIDEOS,"");
-        if (request.matches("^(?:我的?|资料库)?(?:里|中|内)?(?:有)?(?:哪些|什么)文件夹$|^(?:查看|列出)(?:所有)?(?:文件夹|目录)$")) {
-            return defaultPlan(Tool.LIST_FOLDERS,"");
-        }
-        if (request.matches("^(?:我)?最近(?:看过|学过|学习过|学习)(?:的)?(?:有哪些|哪些)?视频$|^查看最近学习$")) {
-            return defaultPlan(Tool.RECENT_VIDEOS,"");
-        }
-        if (request.matches("(?i)^(?:导出|生成|整理)(?:我的)?资料库(?:视频)?(?:清单|列表)(?:为|成|到)?\\s*(?:word|docx|markdown|md|文档)$")) {
-            return new Plan(Tool.WRITE_DOCUMENT,"","en","","BALANCED",null,null,Source.LIBRARY,null);
-        }
-        Matcher matcher = SIMPLE_REQUEST.matcher(request);
-        if (!matcher.matches()) return defaultPlan(Tool.HELP,"");
-        Tool tool = switch (matcher.group(1)) {
-            case "查找视频","搜索视频" -> Tool.SEARCH_VIDEOS;
-            case "查找字幕","搜索字幕","在台词中搜索","在个人语料中查找" -> Tool.FIND_SUBTITLES;
-            case "查看字幕" -> Tool.READ_SUBTITLES;
-            case "查看视频词汇","视频词汇统计" -> Tool.VIDEO_VOCABULARY;
-            case "列出文件夹","列出目录" -> Tool.LIST_FOLDERS;
-            case "查看文件夹","浏览目录" -> Tool.FOLDER_CONTENTS;
-            case "视频详情","查看视频详情" -> Tool.VIDEO_DETAILS;
-            case "查看笔记","学习笔记" -> Tool.STUDY_NOTES;
-            case "总结视频","总结字幕" -> Tool.SUMMARIZE_VIDEO;
-            case "识别字幕","智能识别字幕","识别音频字幕","转写音频","识别音频" -> Tool.RECOGNIZE_VIDEO;
-            case "总结附件" -> Tool.SUMMARIZE_ATTACHMENT;
-            case "上传视频","上传附件中的视频","上传这个视频" -> Tool.UPLOAD_VIDEO;
-            default -> Tool.HELP;
-        };
-        String query = matcher.group(2).strip();
-        if (tool == Tool.RECOGNIZE_VIDEO) {
-            query = query.split("(?i)(?:[，,；;]\\s*(?:" + SOURCE_LANGUAGE + "|" + TARGET_LANGUAGE + "|并(?:翻译|生成译文)|翻译)|并(?:翻译|生成译文))",2)[0].strip();
-            return new Plan(tool,limit(query,160),"","","BALANCED",null,null);
-        }
-        return defaultPlan(tool,limit(query,160));
-    }
-
-    private static Plan defaultPlan(Tool tool,String query) { return new Plan(tool,query,"en","","BALANCED",null,null); }
     private static boolean hasVideo(Context ctx) { return ctx.run().attachments().stream().anyMatch(item -> "VIDEO".equals(item.kind())); }
-    private static String language(String value,String otherwise) { return LANGUAGES.contains(value) ? value : otherwise; }
     private static long longId(String id) { return ProviderService.numericId(id); }
-    private static Long number(JsonNode value) { return value.isIntegralNumber() && value.canConvertToLong() ? value.longValue() : null; }
-    private static String limit(String text,int max) {
-        if (text == null) return "";
-        if (text.length() <= max) return text;
-        int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
-        return text.substring(0,end);
-    }
 }

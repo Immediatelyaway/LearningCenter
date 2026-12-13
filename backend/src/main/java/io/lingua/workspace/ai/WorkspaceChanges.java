@@ -61,12 +61,7 @@ class WorkspaceChanges {
     private static ApiException invalid(String reason) {return ApiException.badRequest("AGENT_ACTION_INVALID",reason);}
     private static long id(JsonNode node,String field,String group,JsonNode refs) {
         String value=node.path(field).asText("");
-        if (value.matches("[1-9][0-9]{0,17}")) {
-            for (var ref:refs) {
-                var data=ref.has("data")?ref.path("data"):ref.path("references");
-                for (var item:data.path(group)) if (value.equals(item.path("id").asText())) return Long.parseLong(value);
-            }
-        }
+        if (AgentEvidence.contains(refs, group, value)) return Long.parseLong(value);
         throw invalid("没有查到可核对的目标，请先查找对应的资源。");
     }
 

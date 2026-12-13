@@ -18,38 +18,38 @@ class WorkspaceAgentRoutingTest {
     @Test
     void distinguishesPagesFromSearchTermsAndTitles() {
         for (String request:List.of("列出文档 第2页","请列出文档第 2 页","列出文档 第 2 页。")) {
-            var page=WorkspaceAgent.shortcut(request);
-            assertThat(page.tool()).isEqualTo(WorkspaceAgent.Tool.LIST_DOCUMENTS);
+            var page=AgentIntent.shortcut(request);
+            assertThat(page.tool()).isEqualTo(AgentTool.LIST_DOCUMENTS);
             assertThat(page.query()).isEmpty();
             assertThat(page.page()).isEqualTo(2);
         }
-        var filtered=WorkspaceAgent.shortcut("搜索笔记：make progress 第 3 页");
+        var filtered=AgentIntent.shortcut("搜索笔记：make progress 第 3 页");
         assertThat(filtered.query()).isEqualTo("make progress");
         assertThat(filtered.page()).isEqualTo(3);
-        assertThat(WorkspaceAgent.shortcut("阅读文档：第2页").query()).isEqualTo("第2页");
-        assertThat(WorkspaceAgent.shortcut("第2页")).isNull();
+        assertThat(AgentIntent.shortcut("阅读文档：第2页").query()).isEqualTo("第2页");
+        assertThat(AgentIntent.shortcut("第2页")).isNull();
     }
 
     @Test
     void routesLocalFolderAndFavoriteOperationsWithoutAModel() {
-        var plan=WorkspaceAgent.simple("请重新链接赛博朋克文件夹中的视频为'/Volumes/Study Drive/赛博朋克双语视频'");
-        assertThat(plan.tool()).isEqualTo(WorkspaceAgent.Tool.RELINK_FOLDER);
+        var plan=AgentIntent.simple("请重新链接赛博朋克文件夹中的视频为'/Volumes/Study Drive/赛博朋克双语视频'");
+        assertThat(plan.tool()).isEqualTo(AgentTool.RELINK_FOLDER);
         assertThat(plan.query()).isEqualTo("赛博朋克");
-        assertThat(WorkspaceAgent.simple("请收藏视频：公司狗").query()).isEqualTo("公司狗");
-        assertThat(WorkspaceAgent.simple("取消收藏视频：公司狗").tool()).isEqualTo(WorkspaceAgent.Tool.UNFAVORITE_VIDEO);
-        assertThat(WorkspaceAgent.simple("不要重新链接赛博朋克文件夹").tool()).isEqualTo(WorkspaceAgent.Tool.HELP);
+        assertThat(AgentIntent.simple("请收藏视频：公司狗").query()).isEqualTo("公司狗");
+        assertThat(AgentIntent.simple("取消收藏视频：公司狗").tool()).isEqualTo(AgentTool.UNFAVORITE_VIDEO);
+        assertThat(AgentIntent.simple("不要重新链接赛博朋克文件夹").tool()).isEqualTo(AgentTool.HELP);
     }
 
     @Test
     void routesNaturalLibraryQueriesAndLeavesUnrelatedRequestsOutOfTheToolchain() {
         for (String phrase : List.of("目前我有多少视频？","请问我一共有几个视频？","我上传了多少部视频？","我的资料库有多少个视频？")) {
-            assertThat(WorkspaceAgent.simple(phrase).tool()).isEqualTo(WorkspaceAgent.Tool.LIBRARY_OVERVIEW);
+            assertThat(AgentIntent.simple(phrase).tool()).isEqualTo(AgentTool.LIBRARY_OVERVIEW);
         }
-        assertThat(WorkspaceAgent.simple("查看我的资料库").tool()).isEqualTo(WorkspaceAgent.Tool.SEARCH_VIDEOS);
-        assertThat(WorkspaceAgent.simple("在台词中搜索 make progress").query()).isEqualTo("make progress");
-        assertThat(WorkspaceAgent.simple("导出资料库视频清单为 Word").source()).isEqualTo(WorkspaceAgent.Source.LIBRARY);
-        assertThat(WorkspaceAgent.simple("不要说目前我有多少视频").tool()).isEqualTo(WorkspaceAgent.Tool.HELP);
-        assertThat(WorkspaceAgent.simple("运行终端").tool()).isEqualTo(WorkspaceAgent.Tool.HELP);
+        assertThat(AgentIntent.simple("查看我的资料库").tool()).isEqualTo(AgentTool.SEARCH_VIDEOS);
+        assertThat(AgentIntent.simple("在台词中搜索 make progress").query()).isEqualTo("make progress");
+        assertThat(AgentIntent.simple("导出资料库视频清单为 Word").source()).isEqualTo(AgentPlan.Source.LIBRARY);
+        assertThat(AgentIntent.simple("不要说目前我有多少视频").tool()).isEqualTo(AgentTool.HELP);
+        assertThat(AgentIntent.simple("运行终端").tool()).isEqualTo(AgentTool.HELP);
     }
 
     @Test
@@ -100,30 +100,30 @@ class WorkspaceAgentRoutingTest {
         assertThat(listening.draft().modes()).containsExactly("listen-line");
         assertThat(listening.target()).isEqualTo("公司狗");
         assertThat(actions.videoPractice("不要用这个视频生成雅思词汇自测")).isNull();
-        assertThat(WorkspaceAgent.simple("查看视频词汇：公司狗").tool()).isEqualTo(WorkspaceAgent.Tool.VIDEO_VOCABULARY);
+        assertThat(AgentIntent.simple("查看视频词汇：公司狗").tool()).isEqualTo(AgentTool.VIDEO_VOCABULARY);
     }
 
     @Test
     void distinguishesUnrecognizedSubtitlesFromAnInstructionNotToRecognizeThem() {
-        assertThat(WorkspaceAgent.batchRequest("跟赛博朋克的所有未识别字幕的视频智能识别字幕")).isTrue();
-        assertThat(WorkspaceAgent.batchRequest("别为赛博朋克里所有未识别字幕的视频识别字幕")).isFalse();
-        assertThat(WorkspaceAgent.batchRequest("列出赛博朋克里所有尚未识别过字幕的视频")).isFalse();
-        assertThat(WorkspaceAgent.batchRequest("给拿货识别字幕")).isFalse();
+        assertThat(AgentIntent.batchRequest("跟赛博朋克的所有未识别字幕的视频智能识别字幕")).isTrue();
+        assertThat(AgentIntent.batchRequest("别为赛博朋克里所有未识别字幕的视频识别字幕")).isFalse();
+        assertThat(AgentIntent.batchRequest("列出赛博朋克里所有尚未识别过字幕的视频")).isFalse();
+        assertThat(AgentIntent.batchRequest("给拿货识别字幕")).isFalse();
     }
 
     @Test
     void usesPreferredSubtitleLanguagesWhenUnspecifiedAndKeepsExplicitChoices() {
-        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶","en","en","ja","zh-CN"))
-                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja",""));
-        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶并翻译","en","en","ja","zh-CN"))
-                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja","zh-CN"));
-        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶，源语言为韩语，翻译成法语","en","","ja","zh-CN"))
-                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ko","fr"));
-        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：「怎样翻译短语」，不用翻译","en","en","ja","zh-CN"))
-                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja",""));
-        assertThat(WorkspaceAgent.simple("识别字幕：山顶，源语言为韩语，翻译成法语").query()).isEqualTo("山顶");
-        assertThat(WorkspaceAgent.simple("帮我转写音频：英语播客").query()).isEqualTo("英语播客");
-        assertThat(WorkspaceAgent.simple("识别音频字幕：访谈").tool()).isEqualTo(WorkspaceAgent.Tool.RECOGNIZE_VIDEO);
+        assertThat(AgentIntent.recognitionLanguages("识别字幕：山顶","en","en","ja","zh-CN"))
+                .isEqualTo(new AgentIntent.RecognitionLanguages("ja",""));
+        assertThat(AgentIntent.recognitionLanguages("识别字幕：山顶并翻译","en","en","ja","zh-CN"))
+                .isEqualTo(new AgentIntent.RecognitionLanguages("ja","zh-CN"));
+        assertThat(AgentIntent.recognitionLanguages("识别字幕：山顶，源语言为韩语，翻译成法语","en","","ja","zh-CN"))
+                .isEqualTo(new AgentIntent.RecognitionLanguages("ko","fr"));
+        assertThat(AgentIntent.recognitionLanguages("识别字幕：「怎样翻译短语」，不用翻译","en","en","ja","zh-CN"))
+                .isEqualTo(new AgentIntent.RecognitionLanguages("ja",""));
+        assertThat(AgentIntent.simple("识别字幕：山顶，源语言为韩语，翻译成法语").query()).isEqualTo("山顶");
+        assertThat(AgentIntent.simple("帮我转写音频：英语播客").query()).isEqualTo("英语播客");
+        assertThat(AgentIntent.simple("识别音频字幕：访谈").tool()).isEqualTo(AgentTool.RECOGNIZE_VIDEO);
     }
 
     @Test
