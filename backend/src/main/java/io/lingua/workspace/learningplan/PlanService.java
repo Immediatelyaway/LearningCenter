@@ -12,6 +12,7 @@ import java.util.Objects;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -21,6 +22,7 @@ public class PlanService {
     public record Plan(String id, String parentId, String title, String notes, LocalDate startDate, LocalDate dueDate,
                        Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {}
     public record Video(String id, String title, Long durationMs, boolean available) {}
+    public record Detail(Plan plan, List<Plan> children, Plan parent, boolean cancelledAncestor, boolean canAddChild) {}
 
     private static final int MAX_PLAN_DEPTH = 8;
     private static final String PLAN_DETAILS = """
@@ -54,6 +56,22 @@ public class PlanService {
                 JOIN ancestors a ON a.id=p.id
                 WHERE p.user_id=:user
                 """ + PLAN_ORDER, Map.of("user", user, "from", from, "to", to));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Detail detail(long user, long id) {
+        var plan = find(user, id);
+        var children = views(PLAN_DETAILS + " WHERE p.user_id=:user AND p.parent_id=:id " + PLAN_ORDER,
+                Map.of("user", user, "id", id));
+        boolean active = plan.status() != Status.CANCELLED;
+        if (plan.parentId() == null) return new Detail(plan, children, null, false, active);
+
+        long parentId = id(plan.parentId());
+        var parent = find(user, parentId);
+        var statuses = ancestorStatuses(user, parentId);
+        boolean cancelledAncestor = statuses.contains(Status.CANCELLED);
+        boolean canAddChild = active && !cancelledAncestor && statuses.size() + 1 < MAX_PLAN_DEPTH;
+        return new Detail(plan, children, parent, cancelledAncestor, canAddChild);
     }
 
     @Transactional

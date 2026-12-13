@@ -33,6 +33,11 @@ public class PlanController {
         return plans.calendar(Auth.userId(principal), from, to);
     }
 
+    @GetMapping("/{id}")
+    PlanService.Detail detail(Principal principal, @PathVariable long id) {
+        return plans.detail(Auth.userId(principal), id);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     PlanService.Plan create(Principal principal, @Valid @RequestBody Create input) {

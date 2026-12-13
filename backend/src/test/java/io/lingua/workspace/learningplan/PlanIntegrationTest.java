@@ -66,6 +66,49 @@ class PlanIntegrationTest {
     }
 
     @Test
+    void detailsIncludeOnlyDirectChildrenAcrossDatesAndIndicateCancelledAncestors() {
+        user(786);
+        user(787);
+        var root = create(786, "长期目标", DECEMBER, null);
+        var first = create(786, "第一阶段", DECEMBER, root.id());
+        var later = create(786, "第二阶段", JANUARY.plusMonths(5), root.id());
+        var grandchild = create(786, "阶段练习", JANUARY.plusMonths(7), later.id());
+        var rootId = Long.parseLong(root.id());
+        var laterId = Long.parseLong(later.id());
+        var grandchildId = Long.parseLong(grandchild.id());
+
+        var detail = plans.detail(786, rootId);
+        assertThat(detail.plan()).isEqualTo(root);
+        assertThat(detail.parent()).isNull();
+        assertThat(detail.cancelledAncestor()).isFalse();
+        assertThat(detail.canAddChild()).isTrue();
+        assertThat(detail.children()).containsExactly(first, later);
+        assertThat(plans.detail(786, laterId).parent()).isEqualTo(root);
+        assertThat(plans.detail(786, laterId).children()).containsExactly(grandchild);
+        assertThatThrownBy(() -> plans.detail(787, rootId))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+
+        plans.update(786, laterId, status(COMPLETED));
+        plans.update(786, grandchildId, status(COMPLETED));
+        plans.update(786, rootId, status(CANCELLED));
+        var completedGrandchild = plans.detail(786, grandchildId);
+        assertThat(completedGrandchild.plan().status()).isEqualTo(COMPLETED);
+        assertThat(completedGrandchild.parent().status()).isEqualTo(COMPLETED);
+        assertThat(completedGrandchild.cancelledAncestor()).isTrue();
+        assertThat(completedGrandchild.canAddChild()).isFalse();
+        var cancelledRoot = plans.detail(786, rootId);
+        assertThat(cancelledRoot.cancelledAncestor()).isFalse();
+        assertThat(cancelledRoot.canAddChild()).isFalse();
+
+        var deepest = create(786, "另一项目", JANUARY, null);
+        for (int depth = 1; depth < 8; depth++) {
+            assertThat(plans.detail(786, Long.parseLong(deepest.id())).canAddChild()).isTrue();
+            deepest = create(786, "第 " + (depth + 1) + " 层", JANUARY, deepest.id());
+        }
+        assertThat(plans.detail(786, Long.parseLong(deepest.id())).canAddChild()).isFalse();
+    }
+
+    @Test
     void keepsOrderedVideoSnapshotsAfterPurgeAndRejectsForeignVideos() {
         user(783);
         user(784);
