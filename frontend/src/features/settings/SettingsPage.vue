@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { Globe2, Monitor, Moon, Sun, UserRound } from 'lucide-vue-next'
 import { api } from '../../api/http'
 import { useNotices } from '../../stores/notices'
-import { useSession } from '../../stores/session'
+import { defaultFontSize, useSession } from '../../stores/session'
 import type { Preferences, User } from '../../types/model'
 import AccountMailDialog from '../../components/AccountMailDialog.vue'
 import UiButton from '../../components/UiButton.vue'
@@ -33,7 +33,7 @@ const newPassword = ref('')
 const passwordOpen = ref(false)
 const emailOpen = ref(false)
 const emailAllowed = ref(false)
-const fontSize = ref(Number(session.preferences.preferences.fontSize || 14))
+const fontSize = ref(Number(session.preferences.preferences.fontSize ?? defaultFontSize))
 const subtitleFontSize = ref(Number(session.preferences.preferences.subtitleFontSize || 15))
 const learningLanguage = ref(String(session.preferences.preferences.learningLanguage || 'en'))
 const nativeLanguage = ref(String(session.preferences.preferences.nativeLanguage || 'zh-CN'))
@@ -70,8 +70,8 @@ function updateEmail(user: User) {
   notices.show('邮箱已更新')
 }
 async function resetAppearance() {
-  await save({ theme:'system', accentColor:defaultAccent, density:'standard', layout:{}, layoutVersion:1, preferences:{fontSize:14,subtitleFontSize:15} }, true)
-  fontSize.value=14;subtitleFontSize.value=15
+  await save({ theme:'system', accentColor:defaultAccent, density:'standard', layout:{}, layoutVersion:1, preferences:{fontSize:defaultFontSize,subtitleFontSize:15} }, true)
+  fontSize.value=defaultFontSize;subtitleFontSize.value=15
 }
 onMounted(() => { void api<{accountEmail:boolean}>('/auth/capabilities').then(result=>{emailAllowed.value=result.accountEmail}).catch(()=>{}) })
 </script>

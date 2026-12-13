@@ -4,6 +4,7 @@ import { api, ApiError, resetCsrf } from '../api/http'
 import { accentPalette, defaultAccent } from '../app/accent'
 import type { Preferences, User } from '../types/model'
 
+export const defaultFontSize = 16
 const defaults = (): Preferences => ({ theme: 'system', accentColor: defaultAccent, density: 'standard', locale: 'zh-CN', preferences: {}, layout: {}, layoutVersion: 1 })
 const scheme = matchMedia('(prefers-color-scheme: dark)')
 
@@ -27,7 +28,7 @@ export const useSession = defineStore('session', () => {
     root.style.setProperty('--accent-ink', tones.ink)
     root.style.setProperty('--on-accent', tones.on)
     root.style.setProperty('--accent-hover-toward', tones.hoverToward)
-    root.style.setProperty('--font-size', `${Number(values.fontSize ?? 14)}px`)
+    root.style.setProperty('--font-size', `${Number(values.fontSize ?? defaultFontSize)}px`)
     root.style.setProperty('--caption-size', `${Number(values.subtitleFontSize ?? 15)}px`)
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e0e0e' : '#f7f8fb')
   }
