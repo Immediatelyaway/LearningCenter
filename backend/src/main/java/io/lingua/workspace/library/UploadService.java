@@ -82,7 +82,7 @@ public class UploadService {
             """).param("user",user).param("folder",target).param("filename",filename).param("size",size)
             .param("fingerprint",fingerprint).query(this::map).optional();
         if (previous.isPresent()) return view(previous.get());
-        long videoBytes = db.sql("SELECT COALESCE(SUM(size_bytes),0) FROM video WHERE user_id=:user")
+        long videoBytes = db.sql("SELECT COALESCE(SUM(size_bytes),0) FROM video WHERE user_id=:user AND local_file_key IS NULL")
             .param("user",user).query(Long.class).single();
         long reserved = db.sql("""
             SELECT COALESCE(SUM(expected_size),0) FROM upload_session

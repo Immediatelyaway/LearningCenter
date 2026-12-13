@@ -123,6 +123,80 @@ class AgentChatStoreIntegrationTest {
     }
 
     @Test
+    void importsPriorBatchWithoutAModelAndNeverRoutesSubtitleFilesToVideoUpload() throws Exception {
+        long owner = 811;
+        long video = library.insertVideo(owner,library.rootId(owner),"2. 救人（The Rescue）.mp4",500);
+        jdbc.sql("UPDATE video SET duration_ms=3000,media_status='READY' WHERE id=?").param(video).update();
+        String content = """
+                {"schemaVersion":"1.0","track":{"title":"原声字幕","learningLanguage":"en","nativeLanguage":"zh-CN"},
+                 "segments":[{"startMs":0,"endMs":800,"learningText":"Hello.","nativeText":"你好。"}]}
+                """;
+        long chat = Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        var files = new java.util.ArrayList<AgentChatStore.AttachmentInput>();
+        files.add(new AgentChatStore.AttachmentInput("2. 救人 (The Rescue) .json", content));
+        for(int i = 1; i < 200; i++) files.add(new AgentChatStore.AttachmentInput("unmatched-" + i + ".json",content + " ".repeat(1600)));
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("帮我导入字幕",files));
+        var preview = awaitTurn(owner,chat);
+        assertThat(preview.pending().tool()).isEqualTo("IMPORT_SUBTITLES");
+        assertThat(preview.pending().data().path("subtitleFiles")).hasSize(200);
+        assertThat(preview.pending().data().toString()).doesNotContain("fingerprint","Hello.");
+        assertThat(preview.pending().data().path("subtitleFiles").get(0).path("status").asText()).isEqualTo("READY");
+        assertThat(store.attachment(owner,chat,Long.parseLong(preview.messages().getFirst().id()),199,true).contents()).hasSizeGreaterThan(1600);
+        workspace.resolve(owner,chat,new WorkspaceAgentController.Decision(preview.pending().id(),"decline"));
+        awaitTurn(owner,chat);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM subtitle_track WHERE video_id=?").param(video).query(Integer.class).single()).isZero();
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("上传文件，这些文件对应着资源库的视频名称，然后请你帮我导入",List.of()));
+        var followUp = awaitTurn(owner,chat);
+        assertThat(followUp.pending().tool()).isEqualTo("IMPORT_SUBTITLES");
+        workspace.resolve(owner,chat,new WorkspaceAgentController.Decision(followUp.pending().id(),"approve"));
+        var done = awaitTurn(owner,chat);
+        assertThat(done.messages().getLast().text()).contains("已导入 1 份字幕","199 份未导入");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM subtitle_track WHERE video_id=?").param(video).query(Integer.class).single()).isOne();
+        store.patch(owner,chat,json.createObjectNode().put("approval","AUTO"));
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("只预览字幕匹配，不要导入",List.of()));
+        var readOnly = awaitTurn(owner,chat);
+        assertThat(readOnly.pending()).isNull();
+        assertThat(readOnly.messages().getLast().text()).contains("未写入");
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("导入这些字幕",List.of()));
+        assertThat(awaitTurn(owner,chat).pending().description()).contains("替换已有字幕");
+        long other = Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        workspace.turn(owner,other,new WorkspaceAgentController.Turn("帮我导入字幕",List.of()));
+        var noFiles = awaitTurn(owner,other);
+        assertThat(noFiles.pending()).isNull();
+        assertThat(noFiles.messages().getLast().text()).contains("请添加 JSON");
+    }
+
+    @Test
+    void manualMatchingRequiresANewConfirmationEvenInAutoMode() throws Exception {
+        long owner = 811;
+        long video = library.insertVideo(owner,library.rootId(owner),"Episode 5.mp4",500);
+        jdbc.sql("UPDATE video SET duration_ms=3000,media_status='READY' WHERE id=?").param(video).update();
+        long chat = Long.parseLong(store.create(owner,json.createObjectNode().put("approval","AUTO")).id());
+        var file = new AgentChatStore.AttachmentInput("different.srt","1\n00:00:00,000 --> 00:00:00,800\nHello.\n");
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("帮我导入字幕",List.of(file)));
+        var preview = awaitTurn(owner,chat).pending();
+        assertThat(preview.options()).extracting(AgentChatStore.Option::value).containsExactly("decline");
+        assertThatThrownBy(() -> store.claim(owner,chat,preview.id(),"rematch:17:" + video)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> store.claim(owner,chat,preview.id(),"approve")).isInstanceOf(ApiException.class);
+        workspace.resolve(owner,chat,new WorkspaceAgentController.Decision(preview.id(),"rematch:0:" + video));
+        var updated = awaitTurn(owner,chat).pending();
+        assertThat(updated.data().path("subtitleFiles").get(0).path("videoId").asText()).isEqualTo(Long.toString(video));
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM subtitle_track WHERE video_id=?").param(video).query(Integer.class).single()).isZero();
+        workspace.resolve(owner,chat,new WorkspaceAgentController.Decision(updated.id(),"approve"));
+        assertThat(awaitTurn(owner,chat).messages().getLast().text()).contains("已导入 1 份字幕");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM subtitle_track WHERE video_id=?").param(video).query(Integer.class).single()).isOne();
+    }
+
+    @Autowired io.lingua.workspace.library.UploadService uploads;
+
+    @Test
+    void localMediaDoesNotConsumeRemoteUploadQuota() {
+        long video = library.insertVideo(812,library.rootId(812),"local-large.mp4",60_000_000_000L);
+        jdbc.sql("UPDATE video SET local_file_key=? WHERE id=?").params(java.util.UUID.randomUUID().toString(),video).update();
+        assertThat(uploads.start(812,null,"small.mp4",123L,"test-small")).isNotEmpty();
+    }
+
+    @Test
     void closingAnExecutionFinishesOnlyItsOpenToolCalls() {
         long id = Long.parseLong(store.create(811,json.createObjectNode()).id());
         var run = store.begin(811,id,"检查学习记录",List.of());

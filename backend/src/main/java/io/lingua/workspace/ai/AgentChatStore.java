@@ -34,9 +34,11 @@ public class AgentChatStore {
             """;
     private static final Set<String> APPROVALS = Set.of("ASK", "CHANGES", "AUTO");
     private static final Set<String> STRENGTHS = Set.of("FAST", "BALANCED", "PRECISE");
-    private static final Set<String> VIDEO_EXTENSIONS = Set.of("mp4", "mov", "mkv", "webm");
-    private static final int MAX_TEXT_BYTES = 256 * 1024;
-    private static final int MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+    private static final Set<String> VIDEO_EXTENSIONS = Set.of("mp4", "mov", "mkv", "webm", "m4v",
+            "mp3", "m4a", "wav", "ogg", "flac", "aac", "opus");
+    static final int MAX_FILES = 200;
+    private static final int MAX_FILE_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024;
     private static final int MAX_PROMPT_LENGTH = 20_000;
     private static final int MAX_OUTPUT_LENGTH = 100_000;
 
@@ -204,8 +206,20 @@ public class AgentChatStore {
                     """).params(title.substring(0, title.offsetByCodePoints(0, Math.min(34, title.codePointCount(0, title.length())))),
                              id, user, id).update();
         }
+        Long source = null;
+        // Resolve references only inside this chat. A newer batch always supersedes the previous one.
+        if (attached.isEmpty() && WorkspaceSubtitleImports.mayReferToFiles(message)) {
+            source = jdbc.sql("""
+                    SELECT id FROM (
+                        SELECT id, role, JSON_LENGTH(attachments) AS file_count FROM agent_chat_message
+                        WHERE chat_id=? ORDER BY id DESC LIMIT 18
+                    ) recent WHERE role='USER' AND file_count>0 ORDER BY id DESC LIMIT 1
+                    """).param(id).query(Long.class).optional().orElse(null);
+            if (source != null && !WorkspaceSubtitleImports.requested(message, filesForRun(id, source))) source = null;
+        }
         long written = insertMessage(id, "USER", message, null, attached);
-        var state = new RunState(chat.modelId(), chat.approval(), chat.strength(), attached.isEmpty() ? null : written, null, null);
+        if (!attached.isEmpty()) source = written;
+        var state = new RunState(chat.modelId(), chat.approval(), chat.strength(), source, null, null);
         String token = reserve(user, id, state);
         return run(token, owned(user, id, false), id, state, attached);
     }
@@ -220,7 +234,15 @@ public class AgentChatStore {
         }
         String answer = nonblank(decision, 4_000, "请输入回答");
         String displayed = answer;
-        if (!item.view().options().isEmpty()) {
+        if ("IMPORT_SUBMIT".equals(item.payload().path("step").asText()) && answer.matches("rematch:(?:0|[1-9][0-9]{0,2}):[1-9][0-9]{0,18}")) {
+            int index = Integer.parseInt(answer.split(":")[1]);
+            String name = null;
+            for (var file : item.payload().path("items")) {
+                if (file.path("index").asInt(-1) == index) name = file.path("name").asText();
+            }
+            if (name == null) throw ApiException.badRequest("AGENT_INVALID_DECISION", "请选择本批次中的字幕");
+            displayed = "为「" + name + "」重新指定资源";
+        } else if (!item.view().options().isEmpty()) {
             displayed = item.view().options().stream().filter(option -> option.value().equals(answer))
                     .findFirst().orElseThrow(() -> ApiException.badRequest("AGENT_INVALID_DECISION", "请选择有效选项")).label();
         }
@@ -308,15 +330,16 @@ public class AgentChatStore {
         if (message == null) return List.of();
         var files = jdbc.sql("SELECT attachments FROM agent_chat_message WHERE id=? AND chat_id=?")
                 .params(message, chat).query(String.class).optional().map(this::attachments).orElseGet(List::of);
-        if (files.stream().noneMatch(AgentChatStore::binary)) return files;
+        if (files.stream().noneMatch(file -> file.content() == null && !"VIDEO".equals(file.kind()))) return files;
         var restored = new ArrayList<>(files);
         jdbc.sql("SELECT file_index,contents FROM agent_chat_attachment WHERE message_id=?")
                 .param(message).query(rs -> {
                     while (rs.next()) {
                         int index = rs.getInt("file_index");
                         var file = files.get(index);
-                        restored.set(index, new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(rs.getBytes("contents")),
-                                file.kind(), file.size()));
+                        byte[] content = rs.getBytes("contents");
+                        String value = binary(file) ? Base64.getEncoder().encodeToString(content) : new String(content, StandardCharsets.UTF_8);
+                        restored.set(index, new AttachmentInput(file.name(), value, file.kind(), file.size()));
                     }
                     return restored;
                 });
@@ -365,6 +388,10 @@ public class AgentChatStore {
                             if (item.isTextual()) names.add(item.asText());
                         }
                     }
+                    if ("IMPORT_SUBMIT".equals(payload.path("step").asText())) {
+                        data = json.createObjectNode();
+                        data.set("subtitleFiles", WorkspaceSubtitleImports.publicRows(payload.path("items")));
+                    }
                     if ("BATCH_SUBMIT".equals(payload.path("step").asText())) {
                         data = json.createObjectNode();
                         var videos = data.putArray("batchVideos");
@@ -403,16 +430,17 @@ public class AgentChatStore {
 
     private long insertMessage(long id, String role, String text, JsonNode details, List<AttachmentInput> attached) {
         var key = new GeneratedKeyHolder();
-        var metadata = attached.stream().map(file -> binary(file)
-                ? new AttachmentInput(file.name(), null, file.kind(), file.size()) : file).toList();
+        // Keep large texts out of the conversation query. Old inline text remains readable.
+        var metadata = attached.stream().map(file -> new Attachment(file.name(), file.size(), file.kind())).toList();
         jdbc.sql("INSERT INTO agent_chat_message(chat_id,role,text,details,attachments) VALUES (?,?,?,?,?)")
                 .params(id, role, text, details == null ? null : encode(details), encode(metadata)).update(key, "id");
         long message = Objects.requireNonNull(key.getKey()).longValue();
         for (int i = 0; i < attached.size(); i++) {
             var file = attached.get(i);
-            if (binary(file)) {
+            if (file.content() != null) {
+                byte[] bytes = binary(file) ? Base64.getDecoder().decode(file.content()) : file.content().getBytes(StandardCharsets.UTF_8);
                 jdbc.sql("INSERT INTO agent_chat_attachment(message_id,file_index,contents) VALUES (?,?,?)")
-                        .params(message, i, Base64.getDecoder().decode(file.content())).update();
+                        .params(message, i, bytes).update();
             }
         }
         return message;
@@ -463,9 +491,8 @@ public class AgentChatStore {
 
     private static List<AttachmentInput> validateAttachments(List<AttachmentInput> submitted) {
         if (submitted == null) return List.of();
-        if (submitted.size() > 5) throw invalidAttachments();
+        if (submitted.size() > MAX_FILES) throw invalidAttachments();
         int totalBytes = 0;
-        int textBytes = 0;
         var normalized = new ArrayList<AttachmentInput>();
         for (var file : submitted) {
             if (file == null || file.name() == null || file.name().isBlank() || file.name().length() > 240
@@ -483,15 +510,14 @@ public class AgentChatStore {
             }
             if (file.content() == null || file.content().isEmpty()) throw invalidAttachments();
             if ("TEXT".equals(kind)) {
-                if (file.content().length() > MAX_TEXT_BYTES || file.content().indexOf(0) >= 0) throw invalidAttachments();
+                if (file.content().length() > MAX_FILE_BYTES || file.content().indexOf(0) >= 0) throw invalidAttachments();
                 int size = bytes(file.content());
-                textBytes += size;
                 totalBytes += size;
-                if (textBytes > MAX_TEXT_BYTES || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
+                if (size > MAX_FILE_BYTES || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
                 normalized.add(new AttachmentInput(file.name(), file.content(), "TEXT", (long) size));
                 continue;
             }
-            if (!binary(file) || file.content().length() > (MAX_ATTACHMENT_BYTES + 2) / 3 * 4) throw invalidAttachments();
+            if (!binary(file) || file.content().length() > (MAX_FILE_BYTES + 2) / 3 * 4) throw invalidAttachments();
             byte[] data;
             try {
                 data = Base64.getDecoder().decode(file.content());
@@ -499,7 +525,7 @@ public class AgentChatStore {
                 throw invalidAttachments();
             }
             totalBytes += data.length;
-            if (data.length == 0 || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
+            if (data.length == 0 || data.length > MAX_FILE_BYTES || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
             String normalizedKind = AgentDocuments.mediaType(data).startsWith("image/") ? "IMAGE" : "FILE";
             normalized.add(new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(data), normalizedKind, (long) data.length));
         }
@@ -520,10 +546,11 @@ public class AgentChatStore {
                 .orElseThrow(ApiException::notFound);
         if (index < 0 || index >= files.size()) throw ApiException.notFound();
         var file = files.get(index);
-        if ("TEXT".equals(file.kind())) return new AttachmentData(file.name(), "text/plain;charset=UTF-8",
+        if ("TEXT".equals(file.kind()) && file.content() != null) return new AttachmentData(file.name(), "text/plain;charset=UTF-8",
                 file.content().getBytes(StandardCharsets.UTF_8));
         byte[] data = jdbc.sql("SELECT contents FROM agent_chat_attachment WHERE message_id=? AND file_index=?")
                 .params(message, index).query((row, i) -> row.getBytes(1)).optional().orElseThrow(ApiException::notFound);
+        if ("TEXT".equals(file.kind())) return new AttachmentData(file.name(), "text/plain;charset=UTF-8", data);
         if (preview && file.name().toLowerCase(Locale.ROOT).endsWith(".docx")) {
             String sample = AgentDocuments.attachmentText(new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(data),
                     file.kind(), file.size()));
@@ -548,7 +575,7 @@ public class AgentChatStore {
     }
 
     private static ApiException invalidAttachments() {
-        return ApiException.badRequest("AGENT_INVALID_ATTACHMENTS", "最多选择 5 个附件。普通附件合计最多 2 MiB，其中纯文本合计最多 256 KiB。视频通过资料库上传。");
+        return ApiException.badRequest("AGENT_INVALID_ATTACHMENTS", "每条消息可附加 200 个文件。非音视频附件单个不超过 4 MiB，合计不超过 12 MiB。请检查文件名、格式和大小。");
     }
 
     private static int bytes(String value) {

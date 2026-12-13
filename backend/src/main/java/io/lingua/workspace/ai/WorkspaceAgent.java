@@ -8,6 +8,7 @@ import io.lingua.workspace.learning.VideoVocabularyService;
 import io.lingua.workspace.library.LibraryService;
 import io.lingua.workspace.practice.PracticeDrawService;
 import io.lingua.workspace.study.StudyService;
+import io.lingua.workspace.subtitle.SubtitleBatchImport;
 import io.lingua.workspace.subtitle.SubtitleDocument;
 import io.lingua.workspace.subtitle.SubtitleSearchService;
 import io.lingua.workspace.subtitle.SubtitleService;
@@ -36,7 +37,8 @@ import org.springframework.transaction.annotation.Transactional;
 class WorkspaceAgent implements TaskHandler {
     static final String TYPE = "WORKSPACE_AGENT";
     private static final int MAX_SUMMARY_LINES = 140;
-    private static final String HELP = "我可以在映语中查找视频或台词、浏览和统计资料库、读取学习笔记、整理学习资料、启动字幕识别，并创建自测和学习计划。你可以试试「我有多少视频？」或「在台词中搜索 make progress」。";
+    private static final String IMPORT_HINT = "请添加 JSON、SRT 或 VTT 字幕文件。我会按文件名匹配资料库中的同名视频或音频。也可以附上一份字幕并指定学习页链接。";
+    private static final String HELP = "我可以在映语中查找视频或台词、浏览和统计资料库、读取学习笔记、整理学习资料、按文件名批量导入字幕、启动字幕识别，并创建自测和学习计划。你可以试试「我有多少视频？」或「在台词中搜索 make progress」。";
     private static final Pattern VIDEO_LINK = Pattern.compile("(?:^|\\s)(?:https?://[^/\\s]+)?/study/([0-9]{1,18})(?=[\\s?#，。]|$)");
     private static final Pattern LIBRARY_COUNT = Pattern.compile(
             "^(?:(?:统计|查一下|查看)(?:一下)?(?:我的)?(?:资料库(?:里|中|内|的)?)?视频(?:的)?(?:总数|数量)"
@@ -69,6 +71,7 @@ class WorkspaceAgent implements TaskHandler {
         FIND_SUBTITLES("检索字幕", false), READ_SUBTITLES("查看字幕", false), VIDEO_VOCABULARY("查看视频词汇", false),
         SUMMARIZE_VIDEO("总结视频", false), SUMMARIZE_ATTACHMENT("总结附件", false),
         RECOGNIZE_VIDEO("识别字幕", true), BATCH_RECOGNIZE("批量识别字幕", true), UPLOAD_VIDEO("上传视频", true),
+        IMPORT_SUBTITLES("导入字幕",true),
         CREATE_PRACTICE("创建自测", true), CREATE_PLAN("创建学习计划", true),
         WRITE_DOCUMENT("整理文档", false), ANSWER("整理学习回答", false), HELP("使用帮助", false);
 
@@ -124,6 +127,7 @@ class WorkspaceAgent implements TaskHandler {
     private final TaskService tasks;
     private final LibraryService library;
     private final SubtitleService subtitles;
+    private final SubtitleBatchImport subtitleBatchImport;
     private final SubtitleSearchService corpus;
     private final StudyService study;
     private final RecognitionService recognition;
@@ -137,13 +141,14 @@ class WorkspaceAgent implements TaskHandler {
     WorkspaceAgent(AgentChatStore store, ObjectMapper json, JdbcClient jdbc, TaskService tasks, LibraryService library,
                    SubtitleService subtitles, SubtitleSearchService corpus, StudyService study, RecognitionService recognition,
                    ProviderService providers, OpenAiClient ai, WorkspaceLearningAnalysis learning, WorkspaceBatchRecognition batchRecognition,
-                   WorkspaceStudyActions studyActions, VideoVocabularyService videoVocabulary) {
+                   WorkspaceStudyActions studyActions, VideoVocabularyService videoVocabulary, SubtitleBatchImport subtitleBatchImport) {
         this.store = store;
         this.json = json;
         this.jdbc = jdbc;
         this.tasks = tasks;
         this.library = library;
         this.subtitles = subtitles;
+        this.subtitleBatchImport = subtitleBatchImport;
         this.corpus = corpus;
         this.study = study;
         this.recognition = recognition;
@@ -193,7 +198,7 @@ class WorkspaceAgent implements TaskHandler {
 
     @Transactional
     public AgentChatStore.Conversation uploaded(long user, long chat, WorkspaceAgentController.UploadResult result) {
-        if (result.videoIds() == null || result.videoIds().isEmpty() || result.videoIds().size() > 10) {
+        if (result.videoIds() == null || result.videoIds().isEmpty() || result.videoIds().size() > AgentChatStore.MAX_FILES) {
             throw ApiException.badRequest("AGENT_UPLOAD_EXPECTED", "上传完成后请选择对应的视频");
         }
         var view = store.conversation(user, chat);
@@ -204,14 +209,16 @@ class WorkspaceAgent implements TaskHandler {
         var details = json.createObjectNode().put("tool", Tool.UPLOAD_VIDEO.name());
         var items = details.putArray("videos");
         var folder = pending.data().path("folderId").asText();
+        boolean local = true;
         for (String id : result.videoIds().stream().distinct().toList()) {
             var video = library.requireVideo(user, ProviderService.numericId(id));
+            local &= video.get("localFileKey") != null;
             if (!folder.equals(video.get("folderId"))) throw ApiException.badRequest("AGENT_UPLOAD_FOLDER", "视频没有上传到选定的目录");
             items.add(videoLink(json.valueToTree(video)));
         }
         var run = store.claim(user, chat, result.pendingId(), "uploaded");
         return store.finish(user, chat, run.token(), completed(Tool.UPLOAD_VIDEO,
-                "已上传到资料库，可在视频处理完成后打开。", details).messages(), null);
+                local ? "已在资料库链接 " + items.size() + " 个本地文件。" : "已上传到资料库，可在视频处理完成后打开。", details).messages(), null);
     }
 
     @Override public Set<String> types() { return Set.of(TYPE); }
@@ -255,6 +262,10 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result plan(Context ctx) {
         String text = lastRequest(ctx);
+        if (WorkspaceSubtitleImports.requested(text,ctx.run().attachments())) return startImport(ctx,text);
+        if (WorkspaceSubtitleImports.needsFiles(text)) return reply(IMPORT_HINT);
+        if (hasVideo(ctx) && text.length() <= 150 && text.strip().matches("^(?:请|帮我|把|将|这些|选中的|本地|附件|文件|音频|视频|资源|全部|批量|资料库|到|上传|加入|链接|添加|导入|保存|一下|[，。！! ])++$")
+                && text.matches("(?s).*(?:上传|添加|链接|导入|加入|保存).*")) return start(ctx,defaultPlan(Tool.UPLOAD_VIDEO,""));
         var locate = Pattern.compile("^(?:(?:请|帮我)\\s*)?(?:查找|寻找|找回|定位)本地(?:源)?文件(?:[：:\\s]+(.*))?[。！？]?$").matcher(text.strip());
         if (locate.matches()) {
             return start(ctx,defaultPlan(Tool.FIND_LOCAL_SOURCE,limit(locate.group(1) == null ? "" : locate.group(1).strip(),160)));
@@ -306,7 +317,10 @@ class WorkspaceAgent implements TaskHandler {
                 VIDEO_DETAILS for a video's metadata; STUDY_NOTES for a video's notes; FIND_SUBTITLES for a phrase within all subtitles;
                 READ_SUBTITLES previews the first 8 cues of one video;
                 VIDEO_VOCABULARY reports the number of eligible English lemmas and actual dictionary level memberships
-                across the entire indexed subtitle track of one video; SUMMARIZE_VIDEO; SUMMARIZE_ATTACHMENT; UPLOAD_VIDEO;
+                across the entire indexed subtitle track of one video; SUMMARIZE_VIDEO; SUMMARIZE_ATTACHMENT;
+                UPLOAD_VIDEO only adds actual media files to the library. Never use it for subtitle files.
+                IMPORT_SUBTITLES checks attached JSON, SRT or VTT subtitle files against existing library media by name.
+                Import is distinct from transcription. Never turn a request to attach existing subtitles into recognition.
                 RECOGNIZE_VIDEO for an explicit request to transcribe one audio recording, podcast, or video into timed
                 subtitles. query is only the resource title. Do not generate the transcript yourself.
                 CREATE_PRACTICE creates a saved, answerable test. Use it as the first action when a practice round is requested.
@@ -361,6 +375,11 @@ class WorkspaceAgent implements TaskHandler {
             throw invalid;
         }
         Tool tool = Tool.valueOf(toolName(response));
+        if (tool == Tool.IMPORT_SUBTITLES) {
+            if (ctx.run().attachments().stream().noneMatch(WorkspaceSubtitleImports::subtitleFile)) return reply(IMPORT_HINT);
+            // A model suggestion alone can inspect attachments, but never authorize a write.
+            return startImport(ctx,"只预览字幕匹配");
+        }
         if (tool == Tool.HELP && fallback.tool() != Tool.HELP) return start(ctx, fallback);
         if (tool == Tool.CREATE_PRACTICE || tool == Tool.CREATE_PLAN) {
             if (!explicitWrite(tool,text)) return reply("请明确说明要在映语中创建自测或保存学习计划。");
@@ -772,7 +791,7 @@ class WorkspaceAgent implements TaskHandler {
         if (plan.tool() == Tool.RECOGNIZE_VIDEO || plan.tool() == Tool.BATCH_RECOGNIZE) {
             plan = configureRecognition(ctx,plan,lastRequest(ctx));
         }
-        if (plan.tool() != Tool.HELP) {
+        if (plan.tool() != Tool.HELP && !(plan.tool()==Tool.UPLOAD_VIDEO && hasVideo(ctx))) {
             append(ctx, "ASSISTANT", planText(plan), json.createObjectNode().put("phase","PLAN"));
         }
         return select(ctx, plan.tool() == Tool.WRITE_DOCUMENT || plan.tool() == Tool.ANSWER ? plan.withRequest(limit(lastRequest(ctx),8000)) : plan);
@@ -788,7 +807,8 @@ class WorkspaceAgent implements TaskHandler {
                     "我会找到对应的视频，再" + plan.tool().label + "。";
             case SUMMARIZE_VIDEO -> "我会找到对应的视频，读取字幕并整理要点。";
             case SUMMARIZE_ATTACHMENT -> "我会读取这次附上的材料，再整理要点。";
-            case UPLOAD_VIDEO -> "我会确认保存目录，然后把选中的视频交给上传队列。";
+            case IMPORT_SUBTITLES -> "我会检查字幕格式，并按文件名匹配资料库里的资源。";
+            case UPLOAD_VIDEO -> "我会检查要添加的音视频和目标目录。";
             case RECOGNIZE_VIDEO -> "我会确认对应的资源和识别设置，再提交字幕任务。";
             case BATCH_RECOGNIZE -> "我会定位目录，检查它和子目录里的视频与字幕状态，再按符合条件的视频提交任务。";
             case CREATE_PRACTICE -> "我会从指定题源抽题，并把练习保存到自测记录。";
@@ -870,6 +890,7 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result authorize(Context ctx, Plan plan, String id, String title) {
         String policy = ctx.run().chat().approval();
+        if (plan.tool() == Tool.UPLOAD_VIDEO && hasVideo(ctx) && !"ASK".equals(policy)) return upload(ctx,plan,longId(id));
         if (plan.tool() == Tool.BATCH_RECOGNIZE) return previewBatch(ctx,plan,longId(id));
         boolean audio = false;
         if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
@@ -888,11 +909,105 @@ class WorkspaceAgent implements TaskHandler {
         return execute(ctx,plan,id);
     }
 
+    private Result startImport(Context ctx, String request) {
+        var plan = defaultPlan(Tool.IMPORT_SUBTITLES,"").withRequest(request);
+        if ("ASK".equals(ctx.run().chat().approval())) {
+            return pending("APPROVAL",plan.tool(),"检查字幕和同名资源？",
+                    "在资料库中匹配附件名称并校验字幕。写入前会展示对应关系。", approval(),action("IMPORT_CHECK",plan,null));
+        }
+        return previewImport(ctx,plan);
+    }
+
+    private Result previewImport(Context ctx, Plan plan) {
+        return previewImport(ctx,plan,json.createObjectNode());
+    }
+
+    private Result previewImport(Context ctx, Plan plan, ObjectNode targets) {
+        String request = plan.request();
+        String targetId = null;
+        var link = VIDEO_LINK.matcher(request.replace("/study/", " /study/"));
+        var title = Pattern.compile("(?:导入到|导入至|给|添加到|挂载到|关联到|字幕到)\\s*(?:视频|音频|资源)?\\s*[「《“\"]([^」》”\"]{1,240})[」》”\"]").matcher(request);
+        if (link.find()) {
+            targetId = link.group(1);
+            if (link.find()) return reply("一次只能指定一个资源链接。批量导入时请按同名匹配。");
+        } else if (title.find()) {
+            var matches = jdbc.sql("""
+                    SELECT id FROM video WHERE user_id=? AND deleted_at IS NULL AND (title=? OR original_filename=?) LIMIT 2
+                    """).params(ctx.user(),title.group(1),title.group(1)).query(String.class).list();
+            if (matches.size()!=1) return reply("无法唯一确定指定的资源。请复制学习页链接，发送「导入字幕到 /study/资源编号」。");
+            targetId = matches.getFirst();
+        }
+        var sources = WorkspaceSubtitleImports.sources(ctx.run().attachments(),targetId,targets);
+        if (sources.isEmpty()) return reply(IMPORT_HINT);
+        if (sources.size()>1 && targetId!=null) return reply("每个资源只能保留一条字幕。请只附上一份字幕，或去掉指定的资源，让我按文件名逐一匹配。");
+        var items = subtitleBatchImport.preview(ctx.user(),sources);
+        long ready = items.stream().filter(SubtitleBatchImport.Item::ready).count();
+        long replace = WorkspaceSubtitleImports.replacements(items);
+        var payload = action("IMPORT_SUBMIT",plan,targetId);
+        payload.set("targets",targets);
+        payload.set("items",json.valueToTree(items));
+        String summary = WorkspaceSubtitleImports.summary(items,ctx.run().attachments().size()-sources.size());
+        boolean canRematch = items.stream().anyMatch(item -> switch (item.status()) {
+            case "UNMATCHED", "AMBIGUOUS", "DUPLICATE" -> true;
+            default -> false;
+        });
+        if ((ready == 0 && !canRematch) || WorkspaceSubtitleImports.previewOnly(request)) {
+            var details = json.createObjectNode().put("total",items.size()).put("count",ready);
+            details.set("subtitleFiles",WorkspaceSubtitleImports.publicRows(payload.path("items")));
+            return completed(plan.tool(),summary + " 未写入字幕。" + (ready > 0 ? "确认后可发送「导入这些字幕」。"
+                    : "请检查文件名、格式和视频时长。单个文件也可以指定学习页链接。"),details);
+        }
+        if (canRematch) summary += "可为未匹配或有冲突的字幕指定资源。";
+        if (replace == 0 && ready == items.size() && targets.isEmpty() && "AUTO".equals(ctx.run().chat().approval())) {
+            return submitImport(ctx,payload,false);
+        }
+        var options = new ArrayList<AgentChatStore.Option>();
+        if (replace > 0 && ready > replace) options.add(new AgentChatStore.Option("new_only","仅导入无字幕的 " + (ready-replace) + " 份"));
+        if (ready > 0) options.add(new AgentChatStore.Option("approve",replace == 0 ? "导入 " + ready + " 份字幕" :
+                "导入 " + ready + " 份并替换其中 " + replace + " 份"));
+        options.add(new AgentChatStore.Option("decline","取消"));
+        return pending("APPROVAL",plan.tool(),"确认字幕对应关系",summary,options,payload);
+    }
+
+    private Result submitImport(Context ctx, JsonNode data, boolean newOnly) {
+        var files = WorkspaceSubtitleImports.sources(ctx.run().attachments(),data.path("id").asText(null),data.path("targets"));
+        var checked = json.convertValue(data.path("items"),SubtitleBatchImport.Item[].class);
+        var selected = new ArrayList<SubtitleBatchImport.Item>();
+        for (var item : checked) {
+            if (newOnly && item.ready() && item.overwrite()) {
+                selected.add(new SubtitleBatchImport.Item(item.index(),item.name(),item.videoId(),item.videoTitle(),
+                        item.segments(),true,"SKIPPED","已保留原有字幕",null));
+            } else selected.add(item);
+        }
+        return traceCall(ctx,Tool.IMPORT_SUBTITLES,json.createObjectNode().put("attachmentCount",files.size()),()->{
+            var results = subtitleBatchImport.apply(ctx.user(),files,selected,ctx.execution()::cancelled);
+            long imported = results.stream().filter(item -> "IMPORTED".equals(item.status())).count();
+            long cues = results.stream().filter(item -> "IMPORTED".equals(item.status())).mapToLong(SubtitleBatchImport.Item::segments).sum();
+            var details = json.createObjectNode().put("total",results.size()).put("count",imported)
+                    .put("skippedCount",results.size()-imported);
+            details.set("subtitleFiles",WorkspaceSubtitleImports.publicRows(json.valueToTree(results)));
+            String answer = "已导入 " + imported + " 份字幕，共 " + cues + " 条。"
+                    + (imported < results.size() ? "另有 " + (results.size()-imported) + " 份未导入，详情见下方。" : "");
+            return completed(Tool.IMPORT_SUBTITLES,answer,details);
+        });
+    }
+
     private Result resume(Context ctx) {
         String decision = ctx.run().decision();
         if ("decline".equals(decision)) return reply("已跳过这一步。");
         var data = ctx.run().payload();
         var plan = json.convertValue(data.path("plan"),Plan.class);
+        if ("IMPORT_CHECK".equals(data.path("step").asText())) return previewImport(ctx,plan);
+        if ("IMPORT_SUBMIT".equals(data.path("step").asText())) {
+            if (decision.startsWith("rematch:")) {
+                var parts = decision.split(":");
+                var targets = data.path("targets") instanceof ObjectNode previous ? previous.deepCopy() : json.createObjectNode();
+                targets.put(parts[1], parts[2]);
+                return previewImport(ctx,plan,targets);
+            }
+            if (!"approve".equals(decision) && !"new_only".equals(decision)) return reply("未写入字幕。");
+            return submitImport(ctx,data,"new_only".equals(decision));
+        }
         if ("PRACTICE_VIDEO_QUERY".equals(data.path("step").asText())) {
             return findPracticeVideo(ctx, data.path("input"), decision);
         }
@@ -1079,6 +1194,7 @@ class WorkspaceAgent implements TaskHandler {
             case RECOGNIZE_VIDEO -> recognize(ctx,plan,longId(id),replacement == null ? null : replacement.path("trackId").asText(),
                     replacement == null ? null : replacement.path("revision").asText());
             case BATCH_RECOGNIZE -> previewBatch(ctx,plan,longId(id));
+            case IMPORT_SUBTITLES -> reply(IMPORT_HINT);
             case UPLOAD_VIDEO -> upload(ctx,plan,longId(id));
             case WRITE_DOCUMENT -> writeDocument(ctx,plan,id == null ? null : longId(id));
             case CREATE_PRACTICE, CREATE_PLAN -> throw ApiException.badRequest("STUDY_ACTION_INVALID","缺少自测或学习计划的设置。");
@@ -1385,7 +1501,9 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private List<OpenAiClient.ChatImage> attachmentImages(Context ctx) {
-        return ctx.run().attachments().stream().filter(item -> "IMAGE".equals(item.kind()) && item.content() != null)
+        var images = ctx.run().attachments().stream().filter(item -> "IMAGE".equals(item.kind()) && item.content() != null).toList();
+        if (images.size()>5) throw ApiException.badRequest("AGENT_IMAGE_LIMIT","单次模型分析最多支持 5 张图片，请分批发送。");
+        return images.stream()
                 .map(item -> new OpenAiClient.ChatImage(limit(item.name(),200),Base64.getDecoder().decode(item.content()))).toList();
     }
 
@@ -1539,7 +1657,7 @@ class WorkspaceAgent implements TaskHandler {
         var destination = library.requireFolder(ctx.user(),folder);
         var data = action("UPLOAD",plan,null).put("folderId",Long.toString(folder)).put("folderName",String.valueOf(destination.get("name")));
         data.set("videoNames",json.valueToTree(ctx.run().attachments().stream()
-                .filter(item -> "VIDEO".equals(item.kind())).map(AgentChatStore.AttachmentInput::name).distinct().toList()));
+                .filter(item -> "VIDEO".equals(item.kind())).map(AgentChatStore.AttachmentInput::name).toList()));
         return pending("CLIENT_UPLOAD",Tool.UPLOAD_VIDEO,"选择视频并上传","目标目录为「" + destination.get("name") + "」。",
                 List.of(new AgentChatStore.Option("uploaded","上传完成"),new AgentChatStore.Option("decline","取消上传")),data);
     }
