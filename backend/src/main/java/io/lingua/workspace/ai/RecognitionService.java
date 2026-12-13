@@ -80,6 +80,7 @@ public class RecognitionService {
             return accepted(task);
         }
         var media = library.requireVideo(user, video);
+        boolean audioOnly = "AUDIO".equals(media.get("mediaKind"));
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
         boolean localSpeech = WhisperAsrAdapter.ENGINE.equals(engine);
         boolean remoteSpeech = WhisperAsrAdapter.PROVIDER_ENGINE.equals(engine);
@@ -95,13 +96,21 @@ public class RecognitionService {
         if (!(agent || "TEST".equals(engine) && testEnabled || localSpeech && whisper.configured() || remoteSpeech || picture && ocr.configured())) {
             throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "所选识别引擎未配置");
         }
+        if (audioOnly && (picture || request.mode() == RecognitionEngine.Mode.OCR)) {
+            throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "音频支持语音识别，请选择语音识别方式");
+        }
         if (conventional && (request.mode() != (picture ? RecognitionEngine.Mode.OCR : RecognitionEngine.Mode.ASR)
                 || !remoteSpeech && request.asrModelId() != null || request.ocrModelId() != null)
                 || proofreadModel != null && !(localSpeech || remoteSpeech)) {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "所选引擎不支持此识别方式");
         }
         if (agent) {
-            if (request.mode() != RecognitionEngine.Mode.ASR_OCR || request.asrModelId() != null
+            if (audioOnly && !whisper.configured()) {
+                throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "音频智能体识别需要本地 Whisper");
+            }
+            boolean supportedMode = request.mode() == RecognitionEngine.Mode.ASR_OCR
+                    || audioOnly && request.mode() == RecognitionEngine.Mode.ASR;
+            if (!supportedMode || request.asrModelId() != null
                     || request.ocrModelId() != null || request.translationModelId() != null
                     || request.options().containsKey("translationSource")) {
                 throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "智能体由基座模型负责画面识别和翻译");
@@ -125,11 +134,11 @@ public class RecognitionService {
         var active = tasks.active(user, video, TYPE);
         if (active.isPresent()) return accepted(active.get());
         if (!"READY".equals(media.get("mediaStatus")) || !(media.get("durationMs") instanceof Number duration)) {
-            throw ApiException.conflict("MEDIA_NOT_READY", "请等待视频处理完成");
+            throw ApiException.conflict("MEDIA_NOT_READY", "请等待媒体处理完成");
         }
         long end = request.endMs() == null ? duration.longValue() : request.endMs();
         if (end > duration.longValue() || end <= request.startMs()) {
-            throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出视频时长或无有效区间");
+            throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出媒体时长或无有效区间");
         }
         ObjectNode modelConfig = json.createObjectNode();
         boolean requestedFree = MyMemoryTranslationClient.PROTOCOL.equals(request.options().get("translationSource"));
@@ -143,7 +152,8 @@ public class RecognitionService {
         if (localSpeech || agent && whisper.configured()) modelConfig.put("whisperModel", whisper.model());
         if (agent) {
             var strength = AgentRecognitionEngine.profile(request.options().getOrDefault("agentStrength", "BALANCED"));
-            modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate);
+            modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
+                    .put("audioOnly", audioOnly);
         }
         if (picture) {
             var scan = TesseractSubtitleAdapter.Scan.parse(request.options().getOrDefault("ocrRegion", "BOTTOM"),
@@ -178,7 +188,8 @@ public class RecognitionService {
         String label = agent ? "智能体识别" : picture ? "画面文字识别" : !real ? "测试识别" : proofreadModel != null ? "智能校对"
                 : remoteSpeech ? "供应商语音识别" : "语音识别";
         ObjectNode input = json.createObjectNode().put("title", label + " · " + media.get("title"))
-                .put("engine", engine).put("endMs", end).put("segmentNamespace", true);
+                .put("engine", engine).put("endMs", end).put("segmentNamespace", true)
+                .put("mediaKind", audioOnly ? "AUDIO" : "VIDEO");
         input.set("request", submitted);
         var task = tasks.enqueue(user, video, TYPE, input, key);
         long track = subtitles.prepareRecognition(user, video, task.id(), label,

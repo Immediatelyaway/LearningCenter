@@ -1,6 +1,7 @@
 package io.lingua.workspace.library;
 
 import io.lingua.workspace.media.MediaAccessService;
+import io.lingua.workspace.media.MediaKind;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.storage.StorageCleanup;
 import java.sql.ResultSet;
@@ -35,7 +36,10 @@ public class LibraryService {
              WHERE child.parent_id=f.id AND child.deleted_at IS NULL) AS has_children FROM library_folder f
         """;
     private static final String VIDEO = """
-        SELECT v.*,m.id AS cover_id,m.storage_key AS cover_key,s.position_ms, s.completed, s.last_studied_at,
+        SELECT v.id,v.title,v.folder_id,v.original_filename,v.mime_type,v.duration_ms,v.width,v.height,
+             v.media_kind,v.audio_sample_rate,v.audio_channels,v.size_bytes,v.media_status,v.note,v.favorited,
+             v.updated_at,v.created_at,v.deleted_at,m.id AS cover_id,m.storage_key AS cover_key,
+             s.position_ms,s.completed,s.last_studied_at,
              CASE WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY') THEN 'READY'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='PARTIAL') THEN 'PARTIAL'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='DRAFT') THEN 'DRAFT'
@@ -317,10 +321,10 @@ public class LibraryService {
         String unique = availableName("video", user, folder, name);
         var holder = new GeneratedKeyHolder();
         db.sql("""
-            INSERT INTO video(user_id,folder_id,title,original_filename,size_bytes)
-            VALUES (:user,:folder,:title,:filename,:size)
+            INSERT INTO video(user_id,folder_id,title,original_filename,size_bytes,media_kind)
+            VALUES (:user,:folder,:title,:filename,:size,:kind)
             """).param("user",user).param("folder",folder).param("title",unique).param("filename",filename)
-            .param("size",size).update(holder);
+            .param("size",size).param("kind",MediaKind.fromFilename(filename).name()).update(holder);
         return holder.getKey().longValue();
     }
 
@@ -632,6 +636,8 @@ public class LibraryService {
         result.put("name",row.getString("title")); result.put("title",row.getString("title"));
         result.put("folderId",row.getString("folder_id")); result.put("originalFilename",row.getString("original_filename"));
         result.put("mimeType",row.getString("mime_type")); result.put("durationMs",row.getObject("duration_ms",Long.class));
+        result.put("mediaKind",row.getString("media_kind"));
+        result.put("audioSampleRate",row.getObject("audio_sample_rate",Integer.class)); result.put("audioChannels",row.getObject("audio_channels",Integer.class));
         result.put("width",row.getObject("width",Integer.class)); result.put("height",row.getObject("height",Integer.class));
         result.put("sizeBytes",row.getLong("size_bytes")); result.put("mediaStatus",row.getString("media_status"));
         result.put("subtitleStatus",row.getString("subtitle_status")); result.put("note",row.getString("note"));

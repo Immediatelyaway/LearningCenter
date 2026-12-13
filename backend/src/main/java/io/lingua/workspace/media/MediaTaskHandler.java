@@ -32,7 +32,11 @@ public class MediaTaskHandler implements TaskHandler {
     private final String ffmpeg;
     private final String ffprobe;
     private final int timeoutSeconds;
-    static final List<String> INPUT_LIMITS=List.of("-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm");
+    private static final List<String> INPUT_LIMITS=List.of("-protocol_whitelist","file,pipe",
+            "-format_whitelist","mov,matroska,webm,mp3,wav,ogg,flac,aac");
+    private static final String PEAK_KEY="lavfi.astats.Overall.Peak_level";
+    private static final int WAVEFORM_SAMPLE_RATE=16_000;
+    private static final int MAX_PEAKS=4_000;
 
     public MediaTaskHandler(JdbcClient db,ObjectMapper json,StorageService storage,MediaAccessService media,
             UploadService uploads,@Value("${workspace.media.ffmpeg:ffmpeg}") String ffmpeg,
@@ -53,8 +57,9 @@ public class MediaTaskHandler implements TaskHandler {
         long video=task.resourceId();
         var upload=uploads.require(user,uploadId,false);
         if (upload.videoId()==null || upload.videoId()!=video) throw ApiException.notFound();
+        MediaKind declaredKind=MediaKind.fromFilename(upload.filename());
         Path assembled=stage(".media");
-        Path playback=stage(".mp4");
+        Path playback=stage(".playback");
         Path cover=stage(".jpg");
         try {
             execution.atomic(() -> db.sql("UPDATE video SET media_status='PROCESSING' WHERE id=:id AND user_id=:user")
@@ -69,7 +74,8 @@ public class MediaTaskHandler implements TaskHandler {
                 input=assembled;
             }
             execution.emit("STAGE_CHANGED","PROBING",null,null,null,null,null);
-            Metadata info=inspect(execution,input);
+            Metadata info=inspect(execution,input,declaredKind);
+            boolean audioOnly=info.kind()==MediaKind.AUDIO;
             if (existing.isEmpty()) {
                 String key="assets/"+user+"/"+video+"/original."+info.extension();
                 String hash=checksum;
@@ -81,11 +87,18 @@ public class MediaTaskHandler implements TaskHandler {
             }
             if (!info.direct() && media.findType(user,video,"PLAYBACK").isEmpty()) {
                 execution.emit("STAGE_CHANGED","TRANSCODING",null,null,info.duration(),null,null);
-                run(execution,ffmpeg,List.of("-i",input.toString(),"-map","0:v:0","-map","0:a:0?",
-                    "-c:v","libx264","-preset","fast","-threads","2","-pix_fmt","yuv420p","-c:a","aac",
-                    "-movflags","+faststart","-y",playback.toString()));
+                if (audioOnly) {
+                    run(execution,ffmpeg,List.of("-i",input.toString(),"-map","0:a:0","-vn",
+                            "-c:a","aac","-profile:a","aac_low","-b:a","160k","-ar","48000",
+                            "-ac",Integer.toString(Math.min(info.audioChannels(),2)),
+                            "-movflags","+faststart","-f","ipod","-y",playback.toString()));
+                } else {
+                    run(execution,ffmpeg,List.of("-i",input.toString(),"-map","0:v:0","-map","0:a:0?",
+                            "-c:v","libx264","-preset","fast","-threads","2","-pix_fmt","yuv420p","-c:a","aac",
+                            "-movflags","+faststart","-f","mp4","-y",playback.toString()));
+                }
             }
-            if (media.findType(user,video,"COVER").isEmpty()) {
+            if (!audioOnly && media.findType(user,video,"COVER").isEmpty()) {
                 execution.emit("STAGE_CHANGED","COVER",null,null,info.duration(),null,null);
                 double sample = Math.min(30, info.duration() * 0.12 / 1000);
                 for (double position : new double[]{sample, 0}) {
@@ -96,18 +109,30 @@ public class MediaTaskHandler implements TaskHandler {
                     Files.deleteIfExists(cover);
                 }
             }
+            String audioWaveform=null;
+            if (audioOnly) {
+                execution.emit("STAGE_CHANGED","WAVEFORM",null,null,info.duration(),null,null);
+                audioWaveform=json.writeValueAsString(waveform(execution,input,info.duration()));
+            }
+            String peaks=audioWaveform;
             execution.atomic(() -> {
-                if (Files.isRegularFile(playback)) save(user,video,"PLAYBACK",playback,"playback.mp4","video/mp4");
+                if (Files.isRegularFile(playback)) {
+                    save(user,video,"PLAYBACK",playback,audioOnly ? "playback.m4a" : "playback.mp4",
+                            audioOnly ? "audio/mp4" : "video/mp4");
+                }
                 if (Files.isRegularFile(cover) && media.findType(user,video,"COVER").isEmpty()) {
                     save(user,video,"COVER",cover,"cover.jpg","image/jpeg");
                 }
                 db.sql("""
-                    UPDATE video SET mime_type=:mime,duration_ms=:duration,width=:width,height=:height
+                    UPDATE video SET mime_type=:mime,duration_ms=:duration,width=:width,height=:height,
+                        media_kind=:kind,audio_sample_rate=:sampleRate,audio_channels=:channels,audio_waveform=:waveform
                     WHERE user_id=:user AND id=:id
                     """).param("mime",info.mimeType()).param("duration",info.duration()).param("width",info.width())
-                    .param("height",info.height()).param("user",user).param("id",video).update();
+                    .param("height",info.height()).param("kind",info.kind().name()).param("sampleRate",info.audioSampleRate())
+                    .param("channels",info.audioChannels()).param("waveform",peaks).param("user",user).param("id",video).update();
             });
-            return json.createObjectNode().put("videoId",Long.toString(video)).put("durationMs",info.duration());
+            return json.createObjectNode().put("videoId",Long.toString(video)).put("durationMs",info.duration())
+                    .put("mediaKind",info.kind().name());
         } finally {
             Files.deleteIfExists(assembled);
             Files.deleteIfExists(playback);
@@ -151,7 +176,7 @@ public class MediaTaskHandler implements TaskHandler {
                 }
                 execution.checkCancelled();
                 if (partBytes!=part.size() || !HexFormat.of().formatHex(partDigest.digest()).equals(part.checksum())) {
-                    throw ApiException.badRequest("MEDIA_CHECKSUM_MISMATCH","视频分片校验失败");
+                    throw ApiException.badRequest("MEDIA_CHECKSUM_MISMATCH","文件分片校验失败");
                 }
                 total+=partBytes;
             }
@@ -160,28 +185,83 @@ public class MediaTaskHandler implements TaskHandler {
         return HexFormat.of().formatHex(checksum.digest());
     }
 
-    private Metadata inspect(TaskExecution execution,Path file) throws Exception {
+    private Metadata inspect(TaskExecution execution,Path file,MediaKind declaredKind) throws Exception {
         String output=run(execution,ffprobe,List.of("-show_streams","-show_format","-of","json","-i",file.toString()));
         JsonNode info=json.readTree(output);
-        var video=java.util.stream.StreamSupport.stream(info.path("streams").spliterator(),false).filter(stream -> stream.path("codec_type").asText().equals("video")
-            && stream.path("disposition").path("attached_pic").asInt()==0).findFirst()
-            .orElseThrow(() -> ApiException.badRequest("NO_VIDEO_STREAM","文件没有可用的视频轨道"));
-        var audio=java.util.stream.StreamSupport.stream(info.path("streams").spliterator(),false).filter(stream -> stream.path("codec_type").asText().equals("audio")).findFirst();
+        var streams=new ArrayList<JsonNode>();
+        info.path("streams").forEach(streams::add);
+        var video=streams.stream().filter(stream -> stream.path("codec_type").asText().equals("video")
+                && stream.path("disposition").path("attached_pic").asInt()==0).findFirst();
+        var audio=streams.stream().filter(stream -> stream.path("codec_type").asText().equals("audio")).findFirst();
         var format=info.path("format");
         double seconds=format.path("duration").asDouble(0);
-        int width=video.path("width").asInt();
-        int height=video.path("height").asInt();
-        if (!(seconds>0) || !Double.isFinite(seconds) || width<=0 || height<=0 || (long)width*height>67108864L) {
-            throw ApiException.badRequest("INVALID_MEDIA_METADATA","无法读取有效的视频时长或分辨率");
+        if (!(seconds>0) || !Double.isFinite(seconds) || Math.round(seconds*1000)<1) {
+            throw ApiException.badRequest("INVALID_MEDIA_METADATA","无法读取有效的媒体时长");
         }
-        boolean mp4Container=format.path("format_name").asText().contains("mp4");
+        long duration=Math.round(seconds*1000);
+        String container=format.path("format_name").asText();
+        if (video.isEmpty()) {
+            if (audio.isEmpty()) throw ApiException.badRequest("NO_MEDIA_STREAM","文件没有可用的音频或视频轨道");
+            return inspectAudio(audio.get(),container,duration);
+        }
+        if (declaredKind==MediaKind.AUDIO) {
+            throw ApiException.badRequest("INVALID_AUDIO_FORMAT","请选择纯音频文件，或使用与文件匹配的视频格式上传");
+        }
+        JsonNode picture=video.get();
+        int width=picture.path("width").asInt();
+        int height=picture.path("height").asInt();
+        if (width<=0 || height<=0 || (long)width*height>67108864L) {
+            throw ApiException.badRequest("INVALID_MEDIA_METADATA","无法读取有效的视频分辨率");
+        }
+        boolean mp4Container=container.contains("mp4");
         boolean mov=mp4Container && format.path("tags").path("major_brand").asText().strip().equals("qt");
         boolean mp4=mp4Container && !mov;
-        boolean direct=mp4 && video.path("codec_name").asText().equals("h264") &&
-            Set.of("yuv420p","yuvj420p").contains(video.path("pix_fmt").asText()) &&
+        boolean direct=mp4 && picture.path("codec_name").asText().equals("h264") &&
+            Set.of("yuv420p","yuvj420p").contains(picture.path("pix_fmt").asText()) &&
             audio.map(stream -> stream.path("codec_name").asText().equals("aac")).orElse(true);
-        return new Metadata(Math.round(seconds*1000),width,height,direct,mp4 ? "mp4" : mov ? "mov" : "mkv",
-            mp4 ? "video/mp4" : mov ? "video/quicktime" : "video/x-matroska");
+        return new Metadata(MediaKind.VIDEO,duration,width,height,null,null,direct,mp4 ? "mp4" : mov ? "mov" : "mkv",
+                mp4 ? "video/mp4" : mov ? "video/quicktime" : "video/x-matroska");
+    }
+
+    private Metadata inspectAudio(JsonNode stream,String container,long duration) {
+        int sampleRate=stream.path("sample_rate").asInt();
+        int channels=stream.path("channels").asInt();
+        if (sampleRate<=0 || channels<=0) {
+            throw ApiException.badRequest("INVALID_MEDIA_METADATA","无法读取有效的音频采样率或声道数");
+        }
+        var original=switch (container) {
+            case "mp3" -> new AudioFile("mp3","audio/mpeg");
+            case "wav" -> new AudioFile("wav","audio/wav");
+            case "ogg" -> new AudioFile("ogg","audio/ogg");
+            case "flac" -> new AudioFile("flac","audio/flac");
+            case "aac" -> new AudioFile("aac","audio/aac");
+            case "matroska,webm" -> new AudioFile("webm","audio/webm");
+            default -> container.contains("m4a") ? new AudioFile("m4a","audio/mp4") : null;
+        };
+        if (original==null) throw ApiException.badRequest("INVALID_AUDIO_FORMAT","不支持此音频格式");
+        return new Metadata(MediaKind.AUDIO,duration,null,null,sampleRate,channels,false,original.extension(),original.mimeType());
+    }
+
+    private List<Double> waveform(TaskExecution execution,Path input,long duration) throws Exception {
+        // Each bin measures the maximum amplitude across all channels in an equal-duration time window.
+        double frameSize=Math.ceil(duration/1000.0 * WAVEFORM_SAMPLE_RATE / MAX_PEAKS);
+        if (frameSize>60 * WAVEFORM_SAMPLE_RATE) return List.of();
+        int samples=Math.max(WAVEFORM_SAMPLE_RATE/40,(int)frameSize);
+        String filters="aresample="+WAVEFORM_SAMPLE_RATE+",asetnsamples=n="+samples+":p=0"
+                +",astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level"
+                +",ametadata=mode=print:key="+PEAK_KEY+":file=-";
+        String output=run(execution,ffmpeg,List.of("-i",input.toString(),"-map","0:a:0","-vn","-af",filters,
+                "-frames:a",Integer.toString(MAX_PEAKS),"-f","null","-"));
+        String prefix=PEAK_KEY+"=";
+        return output.lines().filter(line -> line.startsWith(prefix)).limit(MAX_PEAKS)
+                .map(line -> linearPeak(line.substring(prefix.length()))).toList();
+    }
+
+    private double linearPeak(String decibels) {
+        // FFmpeg reports an exact silent interval as -inf dB.
+        if (decibels.equals("-inf")) return 0;
+        double value=Math.pow(10,Double.parseDouble(decibels)/20);
+        return Double.isFinite(value) ? Math.round(Math.min(1,value)*1000)/1000.0 : 0;
     }
 
     private String run(TaskExecution execution,String tool,List<String> arguments) throws Exception {
@@ -227,5 +307,7 @@ public class MediaTaskHandler implements TaskHandler {
         } catch(IOException ex) { throw new IllegalStateException("Unable to save processed media",ex); }
     }
 
-    private record Metadata(long duration,int width,int height,boolean direct,String extension,String mimeType) {}
+    private record Metadata(MediaKind kind,long duration,Integer width,Integer height,Integer audioSampleRate,
+                            Integer audioChannels,boolean direct,String extension,String mimeType) {}
+    private record AudioFile(String extension,String mimeType) {}
 }

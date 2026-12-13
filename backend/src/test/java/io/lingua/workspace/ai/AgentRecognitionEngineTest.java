@@ -120,4 +120,47 @@ class AgentRecognitionEngineTest {
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_REVIEW"),
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_TRANSLATION"));
     }
+    @Test
+    void audioUsesSpeechWithoutOcrOrFrameExtractionEvenInPreciseMode() throws Exception {
+        var whisper = new WhisperAsrAdapter(json, null, "", "fixture-whisper", "ffmpeg", 10) {
+            @Override boolean configured() { return true; }
+
+            @Override
+            List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String language, Runnable cancel) {
+                return List.of(new RecognitionEngine.RawSegment("1", 1000, 2500, "Listen carefully.", "ASR", null));
+            }
+        };
+        var provider = new OpenAiClient(json, null) {
+            @Override
+            String structured(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
+                              UsageContext usage, Runnable cancel, boolean jsonMode) {
+                assertThat(images).isEmpty();
+                assertThat(jsonMode).isTrue();
+                assertThat(prompt).contains("audio interval", "Listen carefully.");
+                return """
+                    {"cues":[{"startMs":1000,"endMs":2500,"text":"Listen carefully.","translation":"请仔细听。",
+                              "evidence":["a1"],"uncertain":false}]}
+                    """;
+            }
+        };
+        var snapshot = json.createObjectNode().put("whisperModel", "fixture-whisper");
+        snapshot.putObject("agent").put("audioOnly", true);
+        snapshot.putObject("AGENT").put("providerId", 42).put("providerName", "Fixture");
+        // Both visual adapters are absent, so this also detects any accidental visual work.
+        var engine = new AgentRecognitionEngine(json, whisper, null, null, provider);
+        var connection = new ProviderService.Connection("https://example.com/v1", null, 5000, 0);
+        var context = new RecognitionEngine.Context("9", Path.of("fixture.mp3"), 0, 5000, () -> {}, snapshot);
+        var request = new RecognitionEngine.Request("zh-CN", "en", RecognitionEngine.Mode.ASR,
+                null, null, null, 0, 5000L, null, Map.of());
+        var stages = new ArrayList<String>();
+        var rows = engine.recognizeWindow(request, context, 0, 5000, AgentRecognitionEngine.Profile.PRECISE,
+                connection, "speech-editor", true, 3, 9, stages::add);
+        assertThat(stages).containsExactly("AGENT_EVIDENCE", "AGENT_RECOGNITION");
+        assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.learningText()).isEqualTo("Listen carefully.");
+            assertThat(row.nativeText()).isEqualTo("请仔细听。");
+            assertThat(row.sources()).containsExactly("ASR");
+        });
+    }
+
 }

@@ -1,5 +1,8 @@
 package io.lingua.workspace.media;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.library.LibraryService;
 import io.lingua.workspace.storage.StorageCleanup;
@@ -27,6 +30,7 @@ public class MediaAccessService {
     private final StorageService storage;
     private final StorageCleanup cleanup;
     private final TransactionTemplate tx;
+    private final ObjectMapper json;
 
     public static String coverUrl(String id, String storageKey) {
         if (id == null) return null;
@@ -39,8 +43,8 @@ public class MediaAccessService {
     }
 
     public MediaAccessService(JdbcClient db, LibraryService library, StorageService storage,
-                              StorageCleanup cleanup, TransactionTemplate tx) {
-        this.db=db; this.library=library; this.storage=storage; this.cleanup=cleanup; this.tx=tx;
+                              StorageCleanup cleanup, TransactionTemplate tx,ObjectMapper json) {
+        this.db=db; this.library=library; this.storage=storage; this.cleanup=cleanup; this.tx=tx; this.json=json;
     }
 
     public Path original(long user,long video) {
@@ -79,10 +83,24 @@ public class MediaAccessService {
         result.put("mediaStatus",row.get("mediaStatus"));
         result.put("status",row.get("mediaStatus"));
         result.put("durationMs",row.get("durationMs"));
-        result.put("url","READY".equals(row.get("mediaStatus")) ? playback.map(Asset::url).orElse(null) : null);
+        result.put("mediaKind",row.get("mediaKind"));
+        boolean ready="READY".equals(row.get("mediaStatus"));
+        result.put("url",ready ? playback.map(Asset::url).orElse(null) : null);
+        if ("AUDIO".equals(row.get("mediaKind"))) {
+            result.put("waveform",ready ? waveform(user,video) : json.createArrayNode());
+            result.put("audioSampleRate",row.get("audioSampleRate"));
+            result.put("audioChannels",row.get("audioChannels"));
+        }
         result.put("downloadUrl",original.map(asset -> asset.url()+"?download=true").orElse(null));
         result.put("coverUrl",row.get("coverUrl"));
         return result;
+    }
+
+    private JsonNode waveform(long user,long video) {
+        String peaks=db.sql("SELECT audio_waveform FROM video WHERE id=:id AND user_id=:user AND deleted_at IS NULL")
+                .param("id",video).param("user",user).query(String.class).optional().orElse("[]");
+        try { return json.readTree(peaks); }
+        catch(JsonProcessingException error) { throw new IllegalStateException("Stored audio waveform is invalid",error); }
     }
 
     public Map<String,Object> cover(long user,long video,MultipartFile file) throws IOException {

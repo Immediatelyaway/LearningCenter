@@ -2,6 +2,7 @@ package io.lingua.workspace.library;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.media.MediaKind;
 import io.lingua.workspace.storage.StorageCleanup;
 import io.lingua.workspace.storage.StorageService;
 import io.lingua.workspace.task.TaskService;
@@ -101,11 +102,12 @@ public class UploadService {
 
     private void validateFile(String filename,Long size,String fingerprint) {
         if (filename == null || filename.length()>255 || filename.indexOf('/')>=0 || filename.indexOf('\\')>=0 ||
-                filename.chars().anyMatch(Character::isISOControl) || !filename.toLowerCase(Locale.ROOT).matches(".+\\.(mp4|mov|mkv|webm|m4v)")) {
-            throw ApiException.badRequest("INVALID_VIDEO_FORMAT","请选择 MP4、MOV、MKV 或 WebM 视频");
+                filename.chars().anyMatch(Character::isISOControl)) {
+            throw ApiException.badRequest("INVALID_MEDIA_FILENAME","文件名无效");
         }
+        MediaKind.fromFilename(filename);
         if (size == null || size<1 || size>maxFile) {
-            throw ApiException.badRequest("INVALID_VIDEO_SIZE","视频大小超出上传限制");
+            throw ApiException.badRequest("INVALID_VIDEO_SIZE","文件大小超出上传限制");
         }
         if (fingerprint == null || fingerprint.isBlank() || fingerprint.length()>200) {
             throw ApiException.badRequest("INVALID_FINGERPRINT","缺少文件指纹");
