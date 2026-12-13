@@ -70,6 +70,10 @@ class DictionarySearchIntegrationTest {
         var categorized = wordbook.list(810, new WordbookService.Filters(null, "CET6", null, null, null, null, null), 1, 24);
         assertThat(queried.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
         assertThat(categorized.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
+        assertThat(wordbook.readingIndex(810)).singleElement().satisfies(row -> {
+            assertThat(row.lemma()).isEqualTo("evidence");
+            assertThat(row.definition()).isNotBlank();
+        });
     }
 
     @Test
@@ -87,10 +91,17 @@ class DictionarySearchIntegrationTest {
         assertThat(wordbook.favoriteId(811, "1", null, null)).contains(saved.id());
         assertThat(wordbook.favoriteId(812, "1", null, null)).isEmpty();
         assertThat(wordbook.highlights(811).get("en")).contains("challenge", "challenges");
+        assertThat(wordbook.readingIndex(811)).singleElement().satisfies(row -> {
+            assertThat(row.id()).isEqualTo(saved.id());
+            assertThat(row.definition()).isEqualTo("自定义释义");
+            assertThat(row.forms()).contains("challenges", "challenged");
+        });
+        assertThat(wordbook.readingIndex(812)).isEmpty();
         wordbook.delete(811, Long.parseLong(saved.id()));
         assertThat(wordbook.favoriteId(811, "1", null, null)).isEmpty();
         assertThat(wordbook.favorites(811, java.util.List.of("1"))).isEmpty();
         assertThat(wordbook.highlights(811)).isEmpty();
+        assertThat(wordbook.readingIndex(811)).isEmpty();
         var filters = new WordbookService.Filters(null, null, null, null, null, null, null);
         assertThat(wordbook.list(811, filters, 1, 24).items()).isEmpty();
         var restored = wordbook.add(811, new WordbookService.Save("1", null, null, null, null));

@@ -242,6 +242,15 @@ public class AgentChatStore {
             }
             if (name == null) throw ApiException.badRequest("AGENT_INVALID_DECISION", "请选择本批次中的字幕");
             displayed = "为「" + name + "」重新指定资源";
+        } else if ("RELINK_RESULT".equals(item.payload().path("step").asText()) && !"decline".equals(answer)) {
+            if (!answer.matches("[0-9]{1,9}(?:,[0-9]{1,9}){0,10}")) throw ApiException.badRequest("AGENT_INVALID_DECISION","桌面端匹配结果无效");
+            var values=java.util.Arrays.stream(answer.split(",")).map(Integer::parseInt).toList();
+            int total=item.payload().path("files").size();
+            if (values.getFirst()>total || values.size()-1>total-values.getFirst()
+                    || values.stream().skip(1).anyMatch(index->index>=total) || values.stream().skip(1).distinct().count()!=values.size()-1) {
+                throw ApiException.badRequest("AGENT_INVALID_DECISION","桌面端匹配数量无效");
+            }
+            displayed="已选择本地目录并完成匹配";
         } else if (!item.view().options().isEmpty()) {
             displayed = item.view().options().stream().filter(option -> option.value().equals(answer))
                     .findFirst().orElseThrow(() -> ApiException.badRequest("AGENT_INVALID_DECISION", "请选择有效选项")).label();
@@ -387,6 +396,10 @@ public class AgentChatStore {
                         for (var item : payload.path("videoNames")) {
                             if (item.isTextual()) names.add(item.asText());
                         }
+                    }
+                    if ("RELINK_RESULT".equals(payload.path("step").asText())) {
+                        data=json.createObjectNode().put("directory",payload.path("directory").asText(""));
+                        data.set("files",payload.path("files"));
                     }
                     if ("IMPORT_SUBMIT".equals(payload.path("step").asText())) {
                         data = json.createObjectNode();

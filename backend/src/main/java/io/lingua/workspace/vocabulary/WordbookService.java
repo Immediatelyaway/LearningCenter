@@ -48,6 +48,7 @@ public class WordbookService {
                        String customDefinition, String note, Instant createdAt, Instant lastReviewedAt,
                        List<String> tagIds, List<Context> contexts, DictionaryService.Entry entry) {}
     public record Page(List<Word> items, long total) {}
+    public record ReadingTerm(String id, String language, String lemma, String definition, List<String> forms) {}
     private record Criteria(String sql, Map<String, Object> params) {}
     private record DateBound(Instant instant, boolean exclusive) {}
     private record Captured(Long resourceId, long startMs, String learningText, String nativeText) {}
@@ -114,6 +115,22 @@ public class WordbookService {
                     return terms;
                 });
         return terms;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReadingTerm> readingIndex(long user) {
+        // Match in the reader, without uploading the document or loading all saved contexts and notes.
+        var forms = group(jdbc.sql("""
+                SELECT DISTINCT w.id,f.normalized_form FROM user_word w JOIN dictionary_form f ON f.entry_id=w.entry_id
+                WHERE w.user_id=:user AND w.unfavorited_at IS NULL
+                """).param("user", user).query((rs, row) -> new Ref<>(rs.getString(1), rs.getString(2))).list());
+        return jdbc.sql("""
+                SELECT w.id,w.language,w.lemma,LEFT(COALESCE(NULLIF(w.custom_definition,''),
+                    (SELECT COALESCE(NULLIF(s.definition_native,''),s.definition_learning)
+                     FROM dictionary_sense s WHERE s.entry_id=w.entry_id ORDER BY s.sort_order,s.id LIMIT 1),'') ,160) AS definition
+                """ + OWNED + CHRONOLOGY).param("user", user)
+                .query((rs, row) -> new ReadingTerm(rs.getString("id"), rs.getString("language"), rs.getString("lemma"),
+                        rs.getString("definition"), forms.getOrDefault(rs.getString("id"), List.of()))).list();
     }
 
     @Transactional(readOnly = true)

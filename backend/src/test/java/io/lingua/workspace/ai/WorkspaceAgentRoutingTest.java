@@ -16,6 +16,16 @@ import org.junit.jupiter.api.Test;
 
 class WorkspaceAgentRoutingTest {
     @Test
+    void routesLocalFolderAndFavoriteOperationsWithoutAModel() {
+        var plan=WorkspaceAgent.simple("请重新链接赛博朋克文件夹中的视频为'/Volumes/Study Drive/赛博朋克双语视频'");
+        assertThat(plan.tool()).isEqualTo(WorkspaceAgent.Tool.RELINK_FOLDER);
+        assertThat(plan.query()).isEqualTo("赛博朋克");
+        assertThat(WorkspaceAgent.simple("请收藏视频：公司狗").query()).isEqualTo("公司狗");
+        assertThat(WorkspaceAgent.simple("取消收藏视频：公司狗").tool()).isEqualTo(WorkspaceAgent.Tool.UNFAVORITE_VIDEO);
+        assertThat(WorkspaceAgent.simple("不要重新链接赛博朋克文件夹").tool()).isEqualTo(WorkspaceAgent.Tool.HELP);
+    }
+
+    @Test
     void routesNaturalLibraryQueriesAndLeavesUnrelatedRequestsOutOfTheToolchain() {
         for (String phrase : List.of("目前我有多少视频？","请问我一共有几个视频？","我上传了多少部视频？","我的资料库有多少个视频？")) {
             assertThat(WorkspaceAgent.simple(phrase).tool()).isEqualTo(WorkspaceAgent.Tool.LIBRARY_OVERVIEW);

@@ -68,7 +68,10 @@ public class ReadingAssistant {
     public JsonNode recognizePage(long user, JsonNode request) {
         ReadingImport.validatePage(request);
         var model = model(user,request.path("modelId").textValue(),"DOCUMENT_VISION");
-        var connection = providers.checkedConnection(user,model,"DOCUMENT_VISION");
+        var configured = providers.checkedConnection(user,model,"DOCUMENT_VISION");
+        // Like organize(), the import queue owns transport retries, so cancellation can
+        // interrupt backoff. ModelCalls still repairs malformed JSON within one request.
+        var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),configured.timeoutMs(),0);
         var page = new OpenAiClient.VisionImage("PDF page " + request.path("page").intValue(),request.path("image").textValue());
         return ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
                 ModelCalls.object(json,ai.documentPage(connection,model.modelIdentifier(),attempt.prompt(ReadingImport.TRANSCRIBE),

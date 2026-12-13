@@ -56,6 +56,11 @@ public class WordbookController {
         return words.highlights(Auth.userId(principal));
     }
 
+    @GetMapping("/reading-index")
+    List<WordbookService.ReadingTerm> readingIndex(Principal principal) {
+        return words.readingIndex(Auth.userId(principal));
+    }
+
     @PostMapping
     WordbookService.Word add(@RequestBody WordbookService.Save input, Principal principal) {
         return words.add(Auth.userId(principal), input);
