@@ -18,10 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class ReadingDocumentStore {
-    record Summary(String id, String title, String format, long revision, Instant updatedAt) {}
+    record Summary(String id, String title, String format, long revision, Instant updatedAt, String folderId) {}
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Document(String id, String title, String format, long revision, Instant updatedAt, JsonNode content) {}
-    record Create(String title, String format, JsonNode content) {}
+    record Document(String id, String title, String format, long revision, Instant updatedAt, String folderId, JsonNode content) {}
+    record Create(Long folderId, String title, String format, JsonNode content) {}
     record Update(String title, long revision, JsonNode content) {}
 
     private static final Set<String> FORMATS = Set.of("DOCX", "PDF", "MD", "TXT", "BLANK");
@@ -38,18 +38,18 @@ class ReadingDocumentStore {
 
     List<Summary> list(long user) {
         return jdbc.sql("""
-                SELECT id,title,source_format,revision,updated_at FROM reading_document
+                SELECT id,title,source_format,revision,updated_at,folder_id FROM reading_document
                 WHERE user_id=? ORDER BY updated_at DESC,id DESC
                 """).param(user).query((rs,n) -> new Summary(rs.getString(1), rs.getString(2),
-                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant())).list();
+                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6))).list();
     }
 
     Document read(long user, long id) {
         return jdbc.sql("""
-                SELECT id,title,source_format,revision,updated_at,content_json FROM reading_document
+                SELECT id,title,source_format,revision,updated_at,folder_id,content_json FROM reading_document
                 WHERE user_id=? AND id=?
                 """).params(user,id).query((rs,n) -> new Document(rs.getString(1), rs.getString(2),
-                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), decode(rs.getString(6))))
+                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6), decode(rs.getString(7))))
                 .optional().orElseThrow(ApiException::notFound);
     }
 
@@ -62,10 +62,10 @@ class ReadingDocumentStore {
     // 16 MiB of JSON (including image data) back through JDBC on every autosave.
     private Document saved(long user, long id, JsonNode content) {
         return jdbc.sql("""
-                SELECT id,title,source_format,revision,updated_at FROM reading_document
+                SELECT id,title,source_format,revision,updated_at,folder_id FROM reading_document
                 WHERE user_id=? AND id=?
                 """).params(user,id).query((rs,n) -> new Document(rs.getString(1), rs.getString(2),
-                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), content)).single();
+                    rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6), content)).single();
     }
 
     @Transactional
@@ -73,9 +73,12 @@ class ReadingDocumentStore {
         if (input.format() == null || !FORMATS.contains(input.format())) {
             throw ApiException.badRequest("DOCUMENT_FORMAT", "请选择 Word、PDF、Markdown 或纯文本文档");
         }
+        if (input.folderId() != null && jdbc.sql("""
+                SELECT id FROM library_folder WHERE id=? AND user_id=? AND deleted_at IS NULL FOR SHARE
+                """).params(input.folderId(), user).query(Long.class).optional().isEmpty()) throw ApiException.notFound();
         var key = new GeneratedKeyHolder();
-        jdbc.sql("INSERT INTO reading_document(user_id,title,source_format,content_json) VALUES(?,?,?,?)")
-                .params(user, title(input.title()), input.format(), encode(input.content())).update(key, "id");
+        jdbc.sql("INSERT INTO reading_document(user_id,title,source_format,content_json,folder_id) VALUES(?,?,?,?,?)")
+                .params(user, title(input.title()), input.format(), encode(input.content()), input.folderId()).update(key, "id");
         return saved(user, key.getKey().longValue(), summary ? null : input.content());
     }
 
