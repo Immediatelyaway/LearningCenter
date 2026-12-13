@@ -322,7 +322,9 @@ class WorkspaceAgent implements TaskHandler {
                 For CREATE_PRACTICE set business to {"title":"英语自测","count":10,"sources":["DICTIONARY"],
                 "modes":["en-zh"],"judgeMode":"IMMEDIATE","levels":[],"topics":[],"videos":[],"favoritesOnly":false}.
                 Allowed practice sources are DICTIONARY (default for vocabulary or exam word lists), VIDEO_WORDS,
-                FAVORITE_WORDS, FAVORITE_LINES. Allowed modes are en-zh, zh-en, fill, self. AFTER_SUBMIT is the other judge mode.
+                FAVORITE_WORDS, FAVORITE_LINES, VIDEO_LINES. Allowed modes are en-zh, zh-en, fill, self, listen-word, listen-line.
+                Use listen-word with word sources for spelling from audio. Use listen-line with VIDEO_LINES or FAVORITE_LINES
+                for transcription from original audio. Limit videos to the requested resources. AFTER_SUBMIT is the other judge mode.
                 For a quiz based on specified videos, use sources ["VIDEO_WORDS"] and put the user-provided video titles
                 or /study links in videos. This draws across each video's full indexed English subtitles, including later cues.
                 An empty videos array for VIDEO_WORDS searches the entire library. Use that scope only if explicitly requested.

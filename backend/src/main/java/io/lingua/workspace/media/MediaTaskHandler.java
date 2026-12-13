@@ -219,7 +219,8 @@ public class MediaTaskHandler implements TaskHandler {
         boolean direct=mp4 && picture.path("codec_name").asText().equals("h264") &&
             Set.of("yuv420p","yuvj420p").contains(picture.path("pix_fmt").asText()) &&
             audio.map(stream -> stream.path("codec_name").asText().equals("aac")).orElse(true);
-        return new Metadata(MediaKind.VIDEO,duration,width,height,null,null,direct,mp4 ? "mp4" : mov ? "mov" : "mkv",
+        int audioChannels=audio.map(stream -> Math.max(1, stream.path("channels").asInt())).orElse(0);
+        return new Metadata(MediaKind.VIDEO,duration,width,height,null,audioChannels,direct,mp4 ? "mp4" : mov ? "mov" : "mkv",
                 mp4 ? "video/mp4" : mov ? "video/quicktime" : "video/x-matroska");
     }
 

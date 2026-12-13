@@ -76,7 +76,7 @@ class PracticeRoundIntegrationTest {
         var owner = user("773");
         var other = user("774");
         var settings = new PracticeDrawService.Settings(List.of("DICTIONARY"), List.of(), List.of(),
-                List.of("IELTS"), false, List.of("en-zh"), null);
+                List.of("IELTS"), false, List.of("en-zh"), null, false);
         var saved = rounds.draw(owner, new PracticeDrawService.Draw("雅思自测", "IMMEDIATE", 100, settings));
         assertThat(saved.summary().requested()).isEqualTo(100);
         assertThat(saved.summary().questionCount()).isPositive().isLessThan(100);
@@ -95,6 +95,69 @@ class PracticeRoundIntegrationTest {
         long id = Long.parseLong(saved.summary().id());
         assertThat(rounds.get(owner, id)).isEqualTo(saved);
         assertThatThrownBy(() -> rounds.get(other, id)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void drawsListeningQuestionsFromScopedPlayableEnglishWithoutRequiringTranslation() {
+        var owner = user("775");
+        var other = user("776");
+        addListeningVideo(775, 181, "en", true, false);
+        addListeningVideo(775, 182, "en", false, false);
+        addListeningVideo(775, 183, "en-US", true, true);
+        addListeningVideo(775, 184, "fr", true, false);
+        addListeningVideo(776, 185, "en", true, false);
+
+        var settings = new PracticeDrawService.Settings(List.of("VIDEO_LINES", "DICTIONARY"), List.of(), List.of(),
+                List.of(), false, List.of("listen-word", "listen-line"), java.util.Map.of("listen-word", 2, "listen-line", 1), false);
+        var saved = rounds.draw(owner, new PracticeDrawService.Draw("听写", "AFTER_SUBMIT", 3, settings));
+        assertThat(saved.questions()).hasSize(3);
+        var wordQuestions = saved.questions().valueStream().filter(q -> q.path("mode").asText().equals("listen-word")).toList();
+        assertThat(wordQuestions).hasSize(2).allSatisfy(q -> {
+            assertThat(q.path("prompt").asText()).isEqualTo("听发音，写出单词");
+            assertThat(q.path("answer").asText()).isNotBlank();
+            assertThat(q.path("options")).isEmpty();
+        });
+        var line = saved.questions().valueStream().filter(q -> q.path("mode").asText().equals("listen-line")).findFirst().orElseThrow();
+        assertThat(line.path("answer").asText()).isEqualTo("Please listen carefully.");
+        assertThat(line.path("item").path("chinese").asText()).isEmpty();
+        assertThat(line.path("item").path("origin").path("videoId").asText()).isEqualTo("181");
+        assertThat(line.path("item").path("origin").path("endMs").asLong()).isEqualTo(2400);
+        assertThat(rounds.get(owner, Long.parseLong(saved.summary().id()))).isEqualTo(saved);
+
+        for (var unavailable : List.of("182", "183", "184", "185")) {
+            assertThatThrownBy(() -> rounds.draw(owner, lineDraw(unavailable, false))).isInstanceOf(ApiException.class);
+        }
+        var linked = rounds.draw(owner, lineDraw("183", true));
+        assertThat(linked.questions().get(0).path("item").path("origin").path("videoId").asText()).isEqualTo("183");
+        assertThatThrownBy(() -> rounds.get(other, Long.parseLong(saved.summary().id()))).isInstanceOf(ApiException.class);
+    }
+
+    private PracticeDrawService.Draw lineDraw(String video, boolean desktop) {
+        return new PracticeDrawService.Draw("原声听写", "IMMEDIATE", 1,
+                new PracticeDrawService.Settings(List.of("VIDEO_LINES"), List.of(video), List.of(), List.of(),
+                        false, List.of("listen-line"), null, desktop));
+    }
+
+    private void addListeningVideo(long user, long id, String language, boolean hasAudio, boolean local) {
+        jdbc.sql("INSERT IGNORE INTO library_folder(id,user_id,name,root_flag) VALUES (:user,:user,'资料库',TRUE)")
+                .param("user", user).update();
+        jdbc.sql("""
+                INSERT INTO video(id,user_id,folder_id,title,original_filename,size_bytes,duration_ms,media_status,audio_channels,local_file_key)
+                VALUES (:id,:user,:user,:title,'clip.mp4',100,4000,'READY',:channels,:local)
+                """).param("id", id).param("user", user).param("title", "Clip " + id)
+                .param("channels", hasAudio ? 1 : 0).param("local", local ? "fixture-local-key" : null).update();
+        if (!local) jdbc.sql("""
+                INSERT INTO media_asset(user_id,video_id,asset_type,storage_key,mime_type,size_bytes)
+                VALUES (:user,:id,'ORIGINAL',:storage,'video/mp4',100)
+                """).param("user", user).param("id", id).param("storage", "practice/" + id).update();
+        jdbc.sql("""
+                INSERT INTO subtitle_track(id,user_id,video_id,title,native_language,learning_language,source,status,metadata_json)
+                VALUES (:id,:user,:id,'听力','zh-CN',:language,'MANUAL','READY','{}')
+                """).param("id", id).param("user", user).param("language", language).update();
+        jdbc.sql("""
+                INSERT INTO subtitle_segment(track_id,external_segment_key,start_ms,end_ms,learning_text,native_text,status,revision,sources_json,metadata_json)
+                VALUES (:id,'clip',800,2400,'Please listen carefully.','','final',1,'[]','{}')
+                """).param("id", id).update();
     }
 
     private Principal user(String id) {

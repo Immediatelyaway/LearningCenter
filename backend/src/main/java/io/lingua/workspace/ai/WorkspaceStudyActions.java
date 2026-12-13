@@ -28,7 +28,7 @@ class WorkspaceStudyActions {
     private static final String PRACTICE_VERB = "(?:随机\\s*)?(?:生成|创建|新建|出|抽取|抽|做|来)";
     private static final String PLAN_VERB = "(?:新建|创建|添加|建立|新增|保存)";
     private static final String VOCABULARY_LIST = "雅思|IELTS|四级|CET\\s*-?\\s*4|六级|CET\\s*-?\\s*6|托福|TOEFL|考研|GRE";
-    private static final String MODALITY = "英文选中文|英译中|中文选英文|中译英|首字母填空|认识判断";
+    private static final String MODALITY = "英文选中文|英译中|中文选英文|中译英|首字母填空|认识判断|听单词写单词|听台词写句子";
     private static final String PUNCTUATION = "[。！!？?]?";
     private static final Pattern PRACTICE_REQUEST = Pattern.compile(PREFIX + "(?:(?:从|用|根据|基于|为|以|针对|给).{1,140}?)?" + PRACTICE_VERB
             + ".{0,200}(练习|自我检测|自测|测试|测验|习题|选择题|填空题|判断题|个题|道题|[0-9]\\s*题)");
@@ -97,6 +97,7 @@ class WorkspaceStudyActions {
         String level = match.group("level");
         var categories = level == null ? List.<String>of() : List.of(levelCode(level));
         String mode = practiceMode(match.group("mode"));
+        if (mode.equals("listen-line")) return null;
         return json.valueToTree(new PracticeDraft((level == null ? "英语" : level) + "词汇自测",
                 match.group("count") == null ? 10 : Integer.parseInt(match.group("count")),
                 List.of("DICTIONARY"), List.of(mode), "IMMEDIATE", categories, List.of(), List.of(), false));
@@ -142,8 +143,11 @@ class WorkspaceStudyActions {
         while (modeMatches.find()) modes.add(practiceMode(modeMatches.group()));
         if (modes.isEmpty()) modes.add("en-zh");
         var count = REQUESTED_COUNT.matcher(settings);
-        return new VideoPractice(new PracticeDraft("视频词汇自测", count.find() ? Integer.parseInt(count.group(1)) : 10,
-                List.of("VIDEO_WORDS"), List.copyOf(modes), settings.contains("提交后判题") ? "AFTER_SUBMIT" : "IMMEDIATE",
+        var sources = new ArrayList<String>();
+        if (modes.stream().anyMatch(mode -> !mode.equals("listen-line"))) sources.add("VIDEO_WORDS");
+        if (modes.contains("listen-line")) sources.add("VIDEO_LINES");
+        return new VideoPractice(new PracticeDraft(modes.contains("listen-line") ? "视频听写自测" : "视频词汇自测",
+                count.find() ? Integer.parseInt(count.group(1)) : 10, sources, List.copyOf(modes), settings.contains("提交后判题") ? "AFTER_SUBMIT" : "IMMEDIATE",
                 List.copyOf(levels), List.of(), List.of(), settings.matches("(?s).*只(?:选择|用|抽|看|从)?(?:已)?收藏.*")), target);
     }
 
@@ -156,6 +160,8 @@ class WorkspaceStudyActions {
             case "中文选英文", "中译英" -> "zh-en";
             case "首字母填空" -> "fill";
             case "认识判断" -> "self";
+            case "听单词写单词" -> "listen-word";
+            case "听台词写句子" -> "listen-line";
             case null, default -> "en-zh";
         };
     }
@@ -182,15 +188,18 @@ class WorkspaceStudyActions {
         String title = draft.title() == null || draft.title().isBlank() ? "英语自测" : checkedText(draft.title(), 100, "自测名称");
         int count = draft.count() == null ? 10 : draft.count();
         if (count < 1 || count > 100) throw invalid("一轮自测最多 100 题，请指定 1 至 100 题。");
-        var sources = list(draft.sources()).isEmpty() ? List.of("DICTIONARY") : list(draft.sources());
         var modes = list(draft.modes()).isEmpty() ? List.of("en-zh") : list(draft.modes());
+        var sources = list(draft.sources()).isEmpty() && !modes.contains("listen-line") ? List.of("DICTIONARY") : list(draft.sources());
+        if (modes.contains("listen-line") && !sources.contains("VIDEO_LINES") && !sources.contains("FAVORITE_LINES")) {
+            throw invalid("听台词写句子需要选择视频台词或收藏台词。");
+        }
         var judge = draft.judgeMode() == null ? "IMMEDIATE" : draft.judgeMode();
         if (!List.of("IMMEDIATE", "AFTER_SUBMIT").contains(judge)) throw invalid("请选择边做边判题或提交后判题。");
         var videos = resolveVideos(user,list(draft.videos()));
         var topics = categoryCodes(list(draft.topics()), true);
         var levels = categoryCodes(list(draft.levels()), false);
         return new PracticeDrawService.Draw(title, judge, count, new PracticeDrawService.Settings(sources,
-                videos.stream().map(Video::id).toList(), topics, levels, draft.favoritesOnly(), modes, null));
+                videos.stream().map(Video::id).toList(), topics, levels, draft.favoritesOnly(), modes, null, false));
     }
 
     PlanWrite plan(long user, JsonNode input, String request) {
@@ -253,6 +262,7 @@ class WorkspaceStudyActions {
             case "VIDEO_WORDS" -> "视频词汇";
             case "FAVORITE_WORDS" -> "收藏单词";
             case "FAVORITE_LINES" -> "收藏台词";
+            case "VIDEO_LINES" -> "视频台词";
             default -> source;
         }).toList();
         var modes = settings.modes().stream().map(mode -> switch (mode) {
@@ -260,6 +270,8 @@ class WorkspaceStudyActions {
             case "zh-en" -> "中文选英文";
             case "fill" -> "首字母填空";
             case "self" -> "认识判断";
+            case "listen-word" -> "听单词写单词";
+            case "listen-line" -> "听台词写句子";
             default -> mode;
         }).toList();
         return "「" + input.title() + "」，抽取 " + input.requested() + " 题。"

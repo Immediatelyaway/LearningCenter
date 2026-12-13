@@ -27,7 +27,6 @@ public class PracticeRoundService {
     private static final String SUMMARY = """
             id,title,judge_mode,requested,question_count,submitted,created_at,updated_at
             """;
-    private static final Set<String> MODES = Set.of("en-zh", "zh-en", "fill", "self");
     private static final Set<String> STATUSES = Set.of("correct", "incorrect", "known", "unknown", "revealed", "submitted");
     private final JdbcClient db;
     private final ObjectMapper json;
@@ -69,10 +68,13 @@ public class PracticeRoundService {
             var mode = question.path("mode").asText("");
             var item = question.path("item");
             var options = question.path("options");
-            if (id.isBlank() || id.length() > 300 || !ids.add(id) || !MODES.contains(mode)
+            boolean listening = mode.equals("listen-word") || mode.equals("listen-line");
+            if (id.isBlank() || id.length() > 300 || !ids.add(id) || !PracticeDrawService.MODES.contains(mode)
                     || !nonempty(question, "prompt") || !nonempty(question, "answer") || !nonempty(item, "english")
-                    || !nonempty(item, "chinese") || !Set.of("word", "sentence").contains(item.path("kind").asText(""))
+                    || !(listening ? item.path("chinese").isTextual() : nonempty(item, "chinese"))
+                    || !Set.of("word", "sentence").contains(item.path("kind").asText(""))
                     || !options.isArray() || options.size() > 4) throw invalid();
+            if (listening && !validListeningQuestion(mode, item, options)) throw invalid();
             for (var option : options) if (!option.isTextual() || option.asText().isBlank()) throw invalid();
         }
 
@@ -148,6 +150,18 @@ public class PracticeRoundService {
 
     private static boolean nonempty(JsonNode value, String field) {
         return value.path(field).isTextual() && !value.path(field).asText().isBlank();
+    }
+
+    private static boolean validListeningQuestion(String mode, JsonNode item, JsonNode options) {
+        if (!options.isEmpty()) return false;
+        if (mode.equals("listen-word")) return item.path("kind").asText().equals("word");
+        var origin = item.path("origin");
+        var start = origin.path("startMs");
+        var end = origin.path("endMs");
+        return item.path("kind").asText().equals("sentence") && origin.path("videoId").asText().matches("[1-9][0-9]{0,17}")
+                && start.isIntegralNumber() && start.canConvertToLong() && start.longValue() >= 0
+                && end.isIntegralNumber() && end.canConvertToLong() && end.longValue() > start.longValue()
+                && end.longValue() - start.longValue() <= 30_000;
     }
 
     private static ApiException invalid() {

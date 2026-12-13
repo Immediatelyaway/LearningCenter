@@ -70,6 +70,10 @@ class WorkspaceAgentRoutingTest {
         assertThat(actions.videoPractice("用 /study/23 生成 10 道雅思词汇自测").target()).isEqualTo("/study/23");
         assertThat(actions.videoPractice("生成 10 道雅思词汇自测")).isNull();
         assertThat(actions.videoPractice("怎么用这个视频生成雅思词汇自测")).isNull();
+        var listening = actions.videoPractice("用「公司狗」生成 10 道听台词写句子自测");
+        assertThat(listening.draft().sources()).containsExactly("VIDEO_LINES");
+        assertThat(listening.draft().modes()).containsExactly("listen-line");
+        assertThat(listening.target()).isEqualTo("公司狗");
         assertThat(actions.videoPractice("不要用这个视频生成雅思词汇自测")).isNull();
         assertThat(WorkspaceAgent.simple("查看视频词汇：公司狗").tool()).isEqualTo(WorkspaceAgent.Tool.VIDEO_VOCABULARY);
     }
