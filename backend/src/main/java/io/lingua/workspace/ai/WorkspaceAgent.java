@@ -277,7 +277,15 @@ class WorkspaceAgent implements TaskHandler {
                 number(response.path("startMs")), number(response.path("endMs")), source, null);
         if (tool.writes && !explicitWrite(tool,text)) return reply("请明确说明要上传文件，还是要为哪些视频启动字幕识别。");
         if (!READ_TOOLS.contains(tool)) return start(ctx, plan);
-        var goal = limit(text,8000);
+        String goal = limit(text,8000);
+        if (text.length() <= 45 && history.size() > 1) {
+            var prior = json.createArrayNode();
+            for (int index = Math.max(0,history.size()-6); index < history.size()-1; index++) {
+                var item = history.get(index);
+                prior.addObject().set(item.path("role").asText(),item.path("text"));
+            }
+            goal += "\nEarlier conversation for resolving references only: " + prior;
+        }
         var flow = new Flow(goal, selectedModel.id(), readBudget(ctx.run().chat().strength()), List.of());
         var resource = referenceId(tool,response.path("resourceId").asText(),history);
         append(ctx,"ASSISTANT","我会按你的问题查阅相关资料，根据查到的结果决定下一步，再给出结论。",
@@ -306,12 +314,22 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private static boolean explicitWrite(Tool tool,String text) {
-        if (text.matches("(?s).*(不要|不用|不需要|先别|暂不).{0,12}(识别|生成|上传).*")) return false;
         return switch (tool) {
-            case UPLOAD_VIDEO -> text.contains("上传");
-            case RECOGNIZE_VIDEO, BATCH_RECOGNIZE -> text.contains("字幕") && text.matches("(?s).*(识别|生成|补字幕|加字幕).*");
+            case UPLOAD_VIDEO -> text.contains("上传") && !negates(text,"上传");
+            case RECOGNIZE_VIDEO, BATCH_RECOGNIZE -> recognitionCommand(text);
             default -> false;
         };
+    }
+
+    private static boolean negates(String text, String action) {
+        return text.matches("(?s).*(不要|不用|(?<!识)别(?!的)|不需要|暂不).{0,25}(?:" + action + ").*");
+    }
+
+    private static boolean recognitionCommand(String text) {
+        // Remove status descriptions such as “未识别字幕” before deciding whether the user asked to write.
+        String action = "识别|生成|补字幕|加字幕";
+        String instruction = text.replaceAll("(?:尚未|还没有|还没|没有|不曾|未|没|已|(?<!不)需要|待)(?:经|智能|自动)*(?:识别|生成|补|加)(?:过|了)?(?:任何|的)?字幕", "字幕");
+        return instruction.contains("字幕") && instruction.matches("(?s).*(?:" + action + ").*") && !negates(instruction,action);
     }
 
     static int readBudget(String strength) {
@@ -496,9 +514,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     static boolean batchRequest(String text) {
-        return !text.matches("(?s).*(不要|不用|(?<!识)别|不需要|暂不).{0,25}(识别|生成|补字幕).*")
-                && text.matches("(?s).*(所有|全部|批量|每个|每部|一键|批次).*")
-                && text.contains("字幕") && text.matches("(?s).*(识别|生成|补字幕|加字幕).*");
+        return text.matches("(?s).*(所有|全部|批量|每个|每部|一键|批次).*") && recognitionCommand(text);
     }
 
     private Plan batchPlan(Context ctx,String text) {

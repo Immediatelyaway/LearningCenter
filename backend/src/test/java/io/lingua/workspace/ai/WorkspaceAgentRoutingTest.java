@@ -31,6 +31,7 @@ class WorkspaceAgentRoutingTest {
     void distinguishesUnrecognizedSubtitlesFromAnInstructionNotToRecognizeThem() {
         assertThat(WorkspaceAgent.batchRequest("跟赛博朋克的所有未识别字幕的视频智能识别字幕")).isTrue();
         assertThat(WorkspaceAgent.batchRequest("别为赛博朋克里所有未识别字幕的视频识别字幕")).isFalse();
+        assertThat(WorkspaceAgent.batchRequest("列出赛博朋克里所有尚未识别过字幕的视频")).isFalse();
         assertThat(WorkspaceAgent.batchRequest("给拿货识别字幕")).isFalse();
     }
 
