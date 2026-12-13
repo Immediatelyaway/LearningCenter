@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -202,8 +204,9 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     @Override public void onFailure(TaskService.Task task, String status) {
-        store.fail(task.userId(), task.resourceId(), token(task),
-                "CANCELLED".equals(status) ? "已停止这一步。你可以继续发送消息。" : "这一步未完成，可以重新发送请求。");
+        boolean stopped = "CANCELLED".equals(status);
+        store.fail(task.userId(),task.resourceId(),token(task),task.id(),stopped ? "CANCELLED" : "FAILED",
+                stopped ? "已停止这一步。你可以继续发送消息。" : "这一步未完成，可以重新发送请求。");
     }
 
     private static String token(TaskService.Task task) { return task.input().path("token").asText(); }
@@ -358,7 +361,13 @@ class WorkspaceAgent implements TaskHandler {
                 // should retain that gap as evidence, never turn it into a write approval on its own.
                 var awaiting = result.pending();
                 if (Tool.RECOGNIZE_VIDEO.name().equals(awaiting.tool())) {
-                    result = completed(step.plan().tool(),awaiting.description(),json.createObjectNode().put("total",0));
+                    for (var row : result.messages()) {
+                        if ("TOOL".equals(row.role()) && row.details() instanceof ObjectNode trace) {
+                            trace.put("stage","COMPLETE");
+                            log(ctx,row.text(),trace);
+                        }
+                    }
+                    result = result("ASSISTANT",awaiting.description(),json.createObjectNode().put("total",0));
                 } else {
                     return new Result(result.messages(),new AgentChatStore.PendingInput(awaiting.kind(),awaiting.tool(),awaiting.title(),
                             awaiting.description(),awaiting.options(),((ObjectNode) awaiting.payload().deepCopy()).set("flow",json.valueToTree(flow))));
@@ -376,8 +385,6 @@ class WorkspaceAgent implements TaskHandler {
             try {
                 result = read(ctx,step);
             } catch (ApiException unavailable) {
-                var failure = json.createObjectNode().put("tool",step.plan().tool().name()).put("stage","FAILED");
-                log(ctx,unavailable.getMessage(),failure);
                 result = reply(unavailable.getMessage());
             }
         }
@@ -543,12 +550,20 @@ class WorkspaceAgent implements TaskHandler {
         String vision = visionModel(ctx);
         if (vision == null) return reply("请先选择支持图像输入的模型，再提交这批视频。");
         ctx.execution().checkCancelled();
-        var scan = json.createObjectNode().put("tool","SCAN_RECOGNITION_FOLDER").put("stage","RUNNING");
+        String callId = UUID.randomUUID().toString();
+        var scan = trace("SCAN_RECOGNITION_FOLDER",callId,"RUNNING");
         scan.putObject("input").put("resourceId",Long.toString(folder)).put("model",vision);
         log(ctx,"正在检查目录与字幕状态",scan);
-        var batch = batchRecognition.preview(ctx.user(),folder,vision);
-        var trace = json.createObjectNode().put("tool","SCAN_RECOGNITION_FOLDER").put("stage","COMPLETE");
+        JsonNode batch;
+        try {
+            batch = batchRecognition.preview(ctx.user(),folder,vision);
+        } catch (ApiException failure) {
+            traceFailure(ctx,"SCAN_RECOGNITION_FOLDER",callId,failure);
+            throw failure;
+        }
+        var trace = trace("SCAN_RECOGNITION_FOLDER",callId,"COMPLETE");
         var output = trace.putObject("output");
+        output.set("folderName",batch.get("folderName"));
         for (String key : List.of("total","eligible","active","hasSubtitles","mediaNotReady")) output.set(key,batch.get(key));
         log(ctx,"已检查目录与字幕状态",trace);
         var preview = json.createObjectNode();
@@ -574,12 +589,13 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result submitBatch(Context ctx, Plan plan, JsonNode batch) {
-        var trace = json.createObjectNode().put("tool",Tool.BATCH_RECOGNIZE.name()).put("stage","RUNNING");
-        trace.putObject("input").put("resourceId",batch.path("folderId").asText()).put("model",batch.path("modelIdentifier").asText());
-        log(ctx,"正在提交已确认的字幕任务",trace);
-        var outcome = batchRecognition.submit(ctx.execution(),ctx.user(),ctx.chat(),batch,ctx.run().chat().modelId(),
-                plan.language(),plan.targetLanguage(),plan.strength());
-        return completed(Tool.BATCH_RECOGNIZE,outcome.text(),outcome.details());
+        var input = json.createObjectNode().put("resourceId",batch.path("folderId").asText())
+                .put("folderName",batch.path("folderName").asText()).put("model",batch.path("modelIdentifier").asText());
+        return traceCall(ctx,Tool.BATCH_RECOGNIZE,input,() -> {
+            var outcome = batchRecognition.submit(ctx.execution(),ctx.user(),ctx.chat(),batch,ctx.run().chat().modelId(),
+                    plan.language(),plan.targetLanguage(),plan.strength());
+            return completed(Tool.BATCH_RECOGNIZE,outcome.text(),outcome.details());
+        });
     }
 
     private Result analyzeLearning(Context ctx, Plan plan) {
@@ -722,8 +738,7 @@ class WorkspaceAgent implements TaskHandler {
             case "VIDEO_QUERY", "FOLDER_QUERY" -> select(ctx,plan.withQuery(limit(decision.strip(),160)));
             case "TOOL_QUERY" -> execute(ctx,plan.withQuery(limit(decision.strip(),160)),null);
             case "BATCH_SUBMIT" -> submitBatch(ctx,plan,data.path("batch"));
-            case "REPLACE" -> recognize(ctx,plan,longId(data.path("id").asText()),
-                    data.path("trackId").asText(),data.path("revision").asText());
+            case "REPLACE" -> execute(ctx,plan,data.path("id").asText(),data);
             default -> reply("这一步已结束，请发送新请求。");
         };
         if (flow == null) return result;
@@ -736,22 +751,27 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result execute(Context ctx, Plan plan, String id) {
+        return execute(ctx,plan,id,null);
+    }
+
+    private Result execute(Context ctx, Plan plan, String id, JsonNode replacement) {
         ctx.execution().checkCancelled();
-        var step = json.createObjectNode().put("tool",plan.tool().name()).put("stage","RUNNING");
-        var input = step.putObject("input");
+        var input = json.createObjectNode();
         if (!plan.query().isBlank()) input.put("query", plan.query());
         if (id != null) input.put("resourceId", id);
         if (plan.source() != null) input.put("source", plan.source().name());
         if (plan.tool() == Tool.RECOGNIZE_VIDEO) {
             input.put("language", plan.language()).put("strength", plan.strength());
+            String modelId = visionModel(ctx);
+            if (modelId != null) input.put("model",providers.snapshot(ctx.user(),longId(modelId),"AGENT").modelIdentifier());
             if (!plan.targetLanguage().isBlank()) input.put("targetLanguage", plan.targetLanguage());
             if (plan.startMs() != null) input.put("startMs", plan.startMs());
             if (plan.endMs() != null) input.put("endMs", plan.endMs());
+            if (replacement != null) input.set("trackId",replacement.path("trackId"));
         }
         if (Set.of(Tool.UPLOAD_VIDEO, Tool.WRITE_DOCUMENT, Tool.SUMMARIZE_ATTACHMENT, Tool.ANSWER).contains(plan.tool())
                 && !ctx.run().attachments().isEmpty()) input.put("attachmentCount", ctx.run().attachments().size());
-        log(ctx, "正在" + plan.tool().label, step);
-        return switch (plan.tool()) {
+        return traceCall(ctx,plan.tool(),input,() -> switch (plan.tool()) {
             case LIBRARY_OVERVIEW -> overview(ctx,id);
             case SEARCH_VIDEOS -> searchResult(ctx,plan);
             case LIST_FOLDERS -> folders(ctx,plan);
@@ -763,13 +783,55 @@ class WorkspaceAgent implements TaskHandler {
             case FIND_SUBTITLES -> findSubtitles(ctx,plan);
             case READ_SUBTITLES, SUMMARIZE_VIDEO -> subtitles(ctx,plan,longId(id));
             case SUMMARIZE_ATTACHMENT -> summarizeAttachment(ctx);
-            case RECOGNIZE_VIDEO -> recognize(ctx,plan,longId(id),null,null);
+            case RECOGNIZE_VIDEO -> recognize(ctx,plan,longId(id),replacement == null ? null : replacement.path("trackId").asText(),
+                    replacement == null ? null : replacement.path("revision").asText());
             case BATCH_RECOGNIZE -> previewBatch(ctx,plan,longId(id));
             case UPLOAD_VIDEO -> upload(ctx,plan,longId(id));
             case WRITE_DOCUMENT -> writeDocument(ctx,plan,id == null ? null : longId(id));
             case ANSWER -> answer(ctx,plan);
             case HELP -> reply(HELP);
-        };
+        });
+    }
+
+    private Result traceCall(Context ctx, Tool tool, ObjectNode input, Supplier<Result> operation) {
+        String callId = UUID.randomUUID().toString();
+        var started = trace(tool.name(),callId,"RUNNING");
+        if (!input.isEmpty()) started.set("input",input);
+        log(ctx,"正在" + tool.label,started);
+        Result result;
+        try {
+            result = operation.get();
+        } catch (ApiException failure) {
+            traceFailure(ctx,tool.name(),callId,failure);
+            throw failure;
+        }
+        var messages = new ArrayList<AgentChatStore.Output>();
+        boolean hasTrace = false;
+        for (var message : result.messages()) {
+            if ("TOOL".equals(message.role()) && message.details() instanceof ObjectNode details && tool.name().equals(details.path("tool").asText())) {
+                details.put("callId",callId);
+                hasTrace = true;
+            }
+            messages.add(message);
+        }
+        if (!hasTrace) {
+            var pending = result.pending();
+            var finished = trace(tool.name(),callId,pending == null ? "COMPLETE" : "WAITING");
+            String message = pending == null ? "" : pending.description();
+            if (!message.isBlank()) finished.putObject("output").put("message",message);
+            messages.addFirst(new AgentChatStore.Output("TOOL","",finished));
+        }
+        return new Result(messages,result.pending());
+    }
+
+    private ObjectNode trace(String tool, String callId, String stage) {
+        return json.createObjectNode().put("tool",tool).put("callId",callId).put("stage",stage);
+    }
+
+    private void traceFailure(Context ctx, String tool, String callId, ApiException failure) {
+        var trace = trace(tool,callId,"FAILED");
+        trace.putObject("output").put("message",failure.getMessage()).put("errorCode",failure.code());
+        log(ctx,"",trace);
     }
 
     private record VideoMatches(List<JsonNode> items, long total) {}
@@ -1209,6 +1271,9 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private void log(Context ctx, String text, JsonNode details) {
+        if (details instanceof ObjectNode trace && trace.hasNonNull("callId") && "RUNNING".equals(trace.path("stage").asText())) {
+            trace.put("executionId",Long.toString(ctx.execution().task().id()));
+        }
         append(ctx,"TOOL",text,details);
     }
 
@@ -1252,8 +1317,20 @@ class WorkspaceAgent implements TaskHandler {
         var trace = json.createObjectNode().put("tool",tool.name()).put("stage","COMPLETE");
         var output = trace.putObject("output");
         if (details != null) {
-            for (String key : List.of("total", "count", "sampled", "taskId", "trackId")) {
+            for (String key : List.of("total", "count", "sampled", "taskId", "trackId", "videoTitle", "submittedCount", "skippedCount", "failedCount")) {
                 if (details.hasNonNull(key)) output.set(key, details.get(key));
+            }
+            for (String key : List.of("videos","folders","cues","tasks")) {
+                var items = details.path(key);
+                if (!items.isArray() || items.isEmpty()) continue;
+                var excerpt = output.putArray(key);
+                for (var item : items) {
+                    if (excerpt.size() == 12) break;
+                    var row = excerpt.addObject();
+                    for (String field : List.of("title","name","text","translation","startMs","taskId")) {
+                        if (item.hasNonNull(field)) row.set(field,item.get(field));
+                    }
+                }
             }
             if (details.path("document").hasNonNull("title")) output.put("documentTitle", details.path("document").path("title").asText());
         }

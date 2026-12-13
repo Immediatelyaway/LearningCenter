@@ -63,8 +63,32 @@ class AgentChatStoreIntegrationTest {
         assertThat(view.messages()).extracting(AgentChatStore.Message::role)
                 .containsExactly("USER","ASSISTANT","TOOL","TOOL","ASSISTANT");
         assertThat(view.messages().get(1).details().path("phase").asText()).isEqualTo("PLAN");
+        var start = view.messages().get(2).details();
+        var end = view.messages().get(3).details();
+        assertThat(start.path("callId").asText()).isNotBlank().isEqualTo(end.path("callId").asText());
+        assertThat(start.has("input")).isFalse();
+        assertThat(end.path("output").path("total").asInt()).isEqualTo(9);
         assertThat(view.messages().getLast().details().path("total").asLong()).isEqualTo(9);
         assertThat(view.messages().getLast().text()).contains("**9** 个视频");
+    }
+
+    @Test
+    void closingAnExecutionFinishesOnlyItsOpenToolCalls() {
+        long id = Long.parseLong(store.create(811,json.createObjectNode()).id());
+        var run = store.begin(811,id,"检查学习记录",List.of());
+        for (String call : List.of("open","finished","previous")) {
+            var trace = json.createObjectNode().put("callId",call).put("tool","STUDY_NOTES").put("stage","RUNNING")
+                    .put("executionId",call.equals("previous") ? "119" : "120");
+            store.append(811,id,run.token(),new AgentChatStore.Output("TOOL","读取",trace));
+        }
+        store.append(811,id,run.token(),new AgentChatStore.Output("TOOL","完成",
+                json.createObjectNode().put("callId","finished").put("stage","COMPLETE")));
+        var result = store.fail(811,id,run.token(),120,"CANCELLED","已停止");
+        var cancelled = result.messages().stream().filter(item -> item.details() != null && "CANCELLED".equals(item.details().path("stage").asText())).toList();
+        assertThat(cancelled).singleElement().satisfies(item -> {
+            assertThat(item.details().path("callId").asText()).isEqualTo("open");
+            assertThat(item.details().path("output").path("message").asText()).isEqualTo("已停止");
+        });
     }
 
     @Test

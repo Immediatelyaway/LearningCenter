@@ -260,8 +260,25 @@ public class AgentChatStore {
     }
 
     @Transactional
-    public Conversation fail(long user, long id, String token, String publicText) {
+    public Conversation fail(long user, long id, String token, long execution, String stage, String publicText) {
         if (lockedRun(user, id, token) == null) return null;
+        var open = jdbc.sql("""
+                SELECT started.details FROM agent_chat_message started
+                WHERE started.chat_id = :chat AND started.role = 'TOOL'
+                  AND started.details->>'$.executionId' = :execution
+                  AND started.details->>'$.stage' = 'RUNNING'
+                  AND NOT EXISTS (SELECT 1 FROM agent_chat_message finished
+                    WHERE finished.chat_id = started.chat_id AND finished.id > started.id AND finished.role = 'TOOL'
+                      AND finished.details->>'$.callId' = started.details->>'$.callId')
+                ORDER BY started.id
+                """).param("chat",id).param("execution",Long.toString(execution)).query(String.class).list();
+        for (String raw : open) {
+            var started = parse(raw);
+            var terminal = json.createObjectNode().put("callId",started.path("callId").asText())
+                    .put("tool",started.path("tool").asText()).put("stage",stage);
+            terminal.putObject("output").put("message",publicText);
+            writeOutput(id,new Output("TOOL","",terminal));
+        }
         insertMessage(id, "ASSISTANT", boundedOutput(publicText), null, List.of());
         release(user, id, token);
         return conversation(user, id);
