@@ -166,14 +166,14 @@ class RecognitionTaskHandler implements TaskHandler {
                              RecognitionEngine.Request request, JsonNode model, int start, boolean proofread) {
         String stage = proofread ? "CORRECTION" : "TRANSLATION";
         execution.emit("STAGE_CHANGED", stage, start, total, total, count, json.createObjectNode());
-        int pageSize = 12;
+        int pageSize = MyMemoryTranslationClient.PROTOCOL.equals(model.path("apiProtocol").asText()) ? 1 : 12;
         for (int page = 1; (page - 1L) * pageSize < count; page++) {
             execution.checkCancelled();
             var original = subtitles.generatedSegments(user, track, page, pageSize);
             var missing = original.stream().filter(row -> proofread ? row.revision() == 1 : row.nativeText().isBlank()).toList();
             if (missing.isEmpty()) continue;
             var processed = proofread ? translation.proofread(user, model, request, missing)
-                    : translation.translate(user, model, request, missing);
+                    : translation.translate(user, model, request, missing, execution::checkCancelled);
             int progress = start + (int) (13L * Math.min(count, page * (long) pageSize) / count);
             execution.atomic(() -> {
                 for (int i = 0; i < missing.size(); i++) {

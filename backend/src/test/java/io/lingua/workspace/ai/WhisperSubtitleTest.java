@@ -42,7 +42,7 @@ class WhisperSubtitleTest {
 
     @Test
     void translationRequiresExactlyOneTextResultPerCue() {
-        var translator = new SubtitleTranslation(json, null, null);
+        var translator = new SubtitleTranslation(json, null, null, null, null);
         assertThat(translator.parse("```json\n[\"第一句\", \"第二句\"]\n```", 2)).containsExactly("第一句", "第二句");
         assertThatThrownBy(() -> translator.parse("[\"只有一句\"]", 2)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> translator.parse("[true, \"第二句\"]", 2)).isInstanceOf(ApiException.class);
@@ -61,7 +61,7 @@ class WhisperSubtitleTest {
                 null, null, null, 0, null, "NEW_TRACK", Map.of("engine", "WHISPER"));
         var lines = List.of(SubtitleDocument.Segment.recognized("1", 0, 1000, "english language lesson",
                 "", List.of("ASR"), "final", 1));
-        var translator = new SubtitleTranslation(json, providers, remote);
+        var translator = new SubtitleTranslation(json, providers, remote, null, null);
         assertThat(translator.proofread(14, model, request, lines)).containsExactly("English language lesson.");
         assertThatThrownBy(() -> translator.proofread(14, model, request, lines))
                 .isInstanceOf(ApiException.class).hasMessageContaining("已保留识别原文");

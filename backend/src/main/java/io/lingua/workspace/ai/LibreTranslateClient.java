@@ -28,8 +28,9 @@ class LibreTranslateClient {
                 .put("format", "text");
         body.set("q", json.valueToTree(lines));
         if (connection.key() != null) body.put("api_key", connection.key());
-        return http.request(withoutBearer(connection), "/translate",
+        var translated = http.request(withoutBearer(connection), "/translate",
                 new StringEntity(body.toString(), ContentType.APPLICATION_JSON)).path("translatedText");
+        return lines.size() == 1 && translated.isTextual() ? json.createArrayNode().add(translated.asText()) : translated;
     }
 
     void verifyLanguages(ProviderService.Connection connection) {

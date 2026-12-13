@@ -152,7 +152,7 @@ public class ProviderService {
     @Transactional
     public Model saveModel(long user, Long provider, Long model, JsonNode payload) {
         Model previous = model == null ? null : model(user, model);
-        if (provider != null) requireEditableModelProvider(get(user, provider));
+        if (provider != null) requireEditableModelProtocol(get(user, provider).apiProtocol());
         else requireEditableModel(user, model);
         String identifier = str(payload, "modelIdentifier", previous == null ? "" : previous.modelIdentifier(), 200);
         String name = str(payload, "displayName", previous == null ? identifier : previous.displayName(), 200);
@@ -206,15 +206,13 @@ public class ProviderService {
                 SELECT p.api_protocol FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
                 WHERE p.user_id=? AND m.id=?
                 """).params(user, model).query(String.class).optional().orElseThrow(ApiException::notFound);
-        if (LibreTranslateClient.PROTOCOL.equals(protocol)) throw managedTranslation();
+        requireEditableModelProtocol(protocol);
     }
 
-    private void requireEditableModelProvider(Provider provider) {
-        if (LibreTranslateClient.PROTOCOL.equals(provider.apiProtocol())) throw managedTranslation();
-    }
-
-    private ApiException managedTranslation() {
-        return ApiException.badRequest("TRANSLATION_MODEL_MANAGED", "LibreTranslate 由翻译服务直接提供，无需另外配置模型");
+    private void requireEditableModelProtocol(String protocol) {
+        if (LibreTranslateClient.PROTOCOL.equals(protocol)) {
+            throw ApiException.badRequest("TRANSLATION_MODEL_MANAGED", "LibreTranslate 由翻译服务直接提供，无需另外配置模型");
+        }
     }
 
     boolean hasAsrModel(long user) {

@@ -41,24 +41,32 @@ class MyMemoryTranslationClient {
 
     boolean enabled() { return enabled; }
 
-    List<String> translate(String from, String to, List<String> lines) {
+    List<String> translate(String from, String to, List<String> lines, Runnable checkCancelled) {
         requireEnabled();
         String langpair = encode(from + "|" + to);
         var output = new ArrayList<String>();
         for (String line : lines) {
             var chunks = new ArrayList<String>();
             for (String part : split(line)) {
+                checkCancelled.run();
                 consume(part.codePointCount(0, part.length()));
-                JsonNode body = http.request(PUBLIC_API, "/get?q=" + encode(part) + "&langpair=" + langpair, null);
+                JsonNode body;
+                try {
+                    body = http.request(PUBLIC_API, "/get?q=" + encode(part) + "&langpair=" + langpair, null);
+                } catch (ApiException error) {
+                    if ("AI_RATE_LIMITED".equals(error.code())) throw exhausted();
+                    throw error;
+                }
                 int status = body.path("responseStatus").asInt(-1);
                 if (status == 429 || body.path("quotaFinished").asBoolean(false)
                         || "1".equals(body.path("quotaFinished").asText())) {
                     throw exhausted();
                 }
-                String text = HtmlUtils.htmlUnescape(body.path("responseData").path("translatedText").asText("")).strip();
+                var translated = body.path("responseData").path("translatedText");
+                String text = translated.isTextual() ? HtmlUtils.htmlUnescape(translated.asText()).strip() : "";
                 if (status != 200 || text.isBlank()) {
                     throw new ApiException(HttpStatus.BAD_GATEWAY, "FREE_TRANSLATION_FAILED",
-                            "免费翻译暂不可用或不支持该语言；识别原文已保留");
+                            "免费翻译暂不可用或不支持该语言。识别原文已保留");
                 }
                 chunks.add(text);
             }
@@ -105,6 +113,6 @@ class MyMemoryTranslationClient {
 
     private static ApiException exhausted() {
         return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "FREE_TRANSLATION_QUOTA",
-                "免费翻译额度已用尽，识别原文和已完成译文已保留；额度恢复后可重试");
+                "免费翻译额度已用尽，识别原文和已完成译文已保留。额度恢复后可重试");
     }
 }
