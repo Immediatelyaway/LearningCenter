@@ -28,7 +28,7 @@ import static io.lingua.workspace.vocabulary.DictionaryService.invalid;
 @Service
 public class WordbookService {
     private static final Set<String> MASTERY = Set.of("UNLEARNED", "LEARNING", "MASTERED");
-    private static final String OWNED = " FROM user_word w WHERE w.user_id=:user";
+    private static final String OWNED = " FROM user_word w WHERE w.user_id=:user ";
     private static final String CHRONOLOGY = " ORDER BY w.created_at DESC,w.id DESC";
 
     public record ContextInput(String videoId, String trackId, String segmentId, Long startMs, String learningText,

@@ -1,0 +1,72 @@
+package io.lingua.workspace.vocabulary;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@Testcontainers(disabledWithoutDocker = true)
+class DictionarySearchIntegrationTest {
+    @Container static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", mysql::getJdbcUrl);
+        registry.add("spring.datasource.username", mysql::getUsername);
+        registry.add("spring.datasource.password", mysql::getPassword);
+    }
+
+    @Autowired DictionaryService dictionary;
+    @Autowired WordbookService wordbook;
+    @Autowired JdbcClient jdbc;
+
+    @Test
+    void findsHeadwordsAndVariantsThroughIndexedSearch() {
+        var exact = dictionary.search("ＣＨＡＬＬＥＮＧＥＳ", "en", null, "EXACT", 1, 24);
+        assertThat(exact.total()).isEqualTo(1);
+        assertThat(exact.items()).extracting(DictionaryService.Entry::lemma).containsExactly("challenge");
+        assertThat(dictionary.search("enco", "en", null, "SMART", 1, 24).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("encounter");
+        assertThat(dictionary.search("enco%", "en", null, "PREFIX", 1, 24).items()).isEmpty();
+        assertThat(dictionary.corpusLexemes("challenged", "en")).singleElement().satisfies(lexeme -> {
+            assertThat(lexeme.lemma()).isEqualTo("challenge");
+            assertThat(lexeme.forms()).contains("challenges", "challenged");
+        });
+    }
+
+    @Test
+    void findsChineseExplanationsAndKeepsCategoryAndPagination() {
+        var meaning = dictionary.search("有助于证实", "en", "CET6", "SMART", 1, 1);
+        assertThat(meaning.items()).singleElement().satisfies(entry -> {
+            assertThat(entry.lemma()).isEqualTo("evidence");
+            assertThat(entry.senses().getFirst().source().name()).isEqualTo("项目原创示例词库");
+        });
+        assertThat(meaning.total()).isEqualTo(1);
+        assertThat(dictionary.search("有助于证实", "en", "CET6", "MEANING", 2, 1).total()).isEqualTo(1);
+        assertThat(dictionary.search("有助于证实", "en", "CET6", "MEANING", 2, 1).items()).isEmpty();
+        assertThat(dictionary.search("有助于证实", "en", "PRIMARY", "SMART", 1, 24).items()).isEmpty();
+        assertThat(dictionary.search("峰", "en", null, "MEANING", 1, 24).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("summit");
+    }
+
+    @Test
+    void findsSavedDictionaryEntriesByQueryOrCategory() {
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES(810,'search-fixture','search-fixture@example.test','test-fixture-hash','Search fixture')
+                """).update();
+        var saved = wordbook.add(810, new WordbookService.Save("6", null, null, null, null));
+        var queried = wordbook.list(810, new WordbookService.Filters("evidence", null, null, null, null, null, null), 1, 24);
+        var categorized = wordbook.list(810, new WordbookService.Filters(null, "CET6", null, null, null, null, null), 1, 24);
+        assertThat(queried.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
+        assertThat(categorized.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
+    }
+}

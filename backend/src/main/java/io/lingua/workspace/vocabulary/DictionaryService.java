@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,21 +20,31 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DictionaryService {
     private static final String ENTRY_FIELDS = """
-            SELECT e.id,e.language,e.lemma,e.normalized_lemma,e.phonetic_uk,e.phonetic_us,e.audio_uk,e.audio_us,e.metadata_json,
+            SELECT e.id,e.language,e.lemma,e.normalized_lemma,e.phonetic_uk,e.phonetic_us,e.phonetic_unspecified,
+                   e.audio_uk,e.audio_us,e.metadata_json,
                    s.name AS source_name,s.version AS source_version,s.license AS source_license,s.source_url
             """;
     private static final String ENTRY_JOIN = " FROM dictionary_entry e JOIN vocabulary_source s ON s.id=e.source_id";
-    public record Category(String code, String name, String description) {}
-    public record Sense(String partOfSpeech, String definitionNative, String definitionLearning) {}
+    private static final String SOURCE_FIELDS = "s.name AS source_name,s.version AS source_version,s.license AS source_license,s.source_url";
+    private static final String CATEGORY_FILTER = """
+            AND e.id IN (SELECT ec.entry_id FROM dictionary_entry_category ec
+                JOIN vocabulary_category c ON c.id=ec.category_id WHERE c.code=:category)
+            """;
+    private static final Pattern HAN_TEXT = Pattern.compile("\\p{IsHan}+");
+
+    public record Category(String code, String name, String description, String groupName) {}
+    public record Sense(String partOfSpeech, String definitionNative, String definitionLearning, Source source) {}
     public record Form(String form, String type) {}
     public record Example(String learningText, String nativeText) {}
     public record Source(String name, String version, String license, String url) {}
     public record Entry(String id, String lemma, String language, String phoneticUk, String phoneticUs, String audioUk,
                         String audioUs, List<Sense> senses, List<Form> forms, List<Example> examples,
-                        List<Category> categories, List<String> collocations, Source source) {}
+                        List<Category> categories, List<String> collocations, Source source, String phoneticUnspecified,
+                        String entryType, List<String> spellings) {}
     public record Entries(List<Entry> items, long total) {}
     public record CorpusLexeme(String lemma, List<String> forms) {}
     private record Keyed<T>(String entryId, T item) {}
+    private record RankedHit(String id, long total) {}
     record Identity(Long id, String lemma, String language, String normalizedLemma) {}
 
     private final JdbcClient jdbc;
@@ -45,40 +56,84 @@ public class DictionaryService {
     }
 
     public List<Category> categories() {
-        return jdbc.sql("SELECT code,name,description FROM vocabulary_category ORDER BY id")
-                .query((rs, row) -> new Category(rs.getString(1), rs.getString(2), rs.getString(3))).list();
+        return jdbc.sql("SELECT code,name,description,group_name FROM vocabulary_category ORDER BY id")
+                .query((rs, row) -> new Category(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4))).list();
     }
 
     @Transactional(readOnly = true)
     public Entries search(String query, String language, String category, String match, int page, int size) {
         String q = normalize(query);
         language = SubtitleDocument.language(language, "en");
-        if (!"PREFIX".equals(match) && !"EXACT".equals(match)) throw invalid("词库查询方式无效");
-        String predicate = " WHERE e.language=:language";
+        if (!List.of("PREFIX", "EXACT", "SMART", "MEANING").contains(match)) throw invalid("词库查询方式无效");
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("language", language);
-        if (!q.isEmpty()) {
-            String lookup = match.equals("EXACT") ? "= :query" : "LIKE CONCAT(:query,'%') ESCAPE '!'";
-            predicate += " AND (e.normalized_lemma " + lookup + " OR EXISTS (SELECT 1 FROM dictionary_form f"
-                    + " WHERE f.entry_id=e.id AND f.normalized_form " + lookup + "))";
-            parameters.put("query", match.equals("EXACT") ? q : escapeLike(q));
-        }
+        String predicate = " WHERE e.language=:language";
         if (category != null && !category.isBlank()) {
-            predicate += """
-                    AND EXISTS (SELECT 1 FROM dictionary_entry_category ec JOIN vocabulary_category c
-                        ON c.id=ec.category_id WHERE ec.entry_id=e.id AND c.code=:category)
-                    """;
+            predicate += " " + CATEGORY_FILTER;
             parameters.put("category", category);
         }
         int limit = listLimit(size);
-        String sort = " ORDER BY e.normalized_lemma,e.id";
-        if (!q.isEmpty()) sort = " ORDER BY (e.normalized_lemma=:exact) DESC,e.normalized_lemma,e.id";
-        JdbcClient.StatementSpec request = jdbc.sql(ENTRY_FIELDS + ENTRY_JOIN + predicate + sort + " LIMIT :size OFFSET :offset")
-                .params(parameters).param("size", limit).param("offset", offset(page, limit));
-        if (!q.isEmpty()) request.param("exact", q);
-        List<Entry> candidates = request.query(this::mapEntry).list();
-        long total = jdbc.sql("SELECT COUNT(*) " + ENTRY_JOIN + predicate).params(parameters).query(Long.class).single();
+        long offset = offset(page, limit);
+        if (!q.isEmpty()) return searchRanked(q, match, predicate, parameters, limit, offset);
+
+        List<Entry> candidates = jdbc.sql(ENTRY_FIELDS + ENTRY_JOIN + predicate
+                + " ORDER BY e.normalized_lemma,e.id LIMIT :size OFFSET :offset")
+                .params(parameters).param("size", limit).param("offset", offset).query(this::mapEntry).list();
+        long total = jdbc.sql("SELECT COUNT(*) FROM dictionary_entry e" + predicate)
+                .params(parameters).query(Long.class).single();
         return new Entries(withDetails(candidates), total);
+    }
+
+    private Entries searchRanked(String query, String match, String predicate, Map<String, Object> parameters,
+                                 int limit, long offset) {
+        parameters.put("query", query);
+        boolean meaning = "MEANING".equals(match) || "SMART".equals(match) && HAN_TEXT.matcher(query).find();
+        boolean exact = "EXACT".equals(match);
+        if (!meaning && !exact) parameters.put("prefix", escapeLike(query) + "%");
+        String matches = meaning ? meaningMatches(query, parameters) : wordMatches(exact);
+        String from = " FROM (" + matches + ") h STRAIGHT_JOIN dictionary_entry e ON e.id=h.entry_id" + predicate;
+        // Rank and count the lightweight hit rows before loading entry metadata and related records.
+        var hits = jdbc.sql("SELECT e.id,COUNT(*) OVER() AS total" + from
+                + " ORDER BY h.relevance,e.frequency_rank IS NULL,e.frequency_rank,e.normalized_lemma,e.id LIMIT :limit OFFSET :offset")
+                .params(parameters).param("limit", limit).param("offset", offset)
+                .query((rs, row) -> new RankedHit(rs.getString(1), rs.getLong(2))).list();
+        if (hits.isEmpty()) {
+            long total = offset == 0 ? 0 : jdbc.sql("SELECT COUNT(*)" + from).params(parameters).query(Long.class).single();
+            return new Entries(List.of(), total);
+        }
+        var ids = hits.stream().map(RankedHit::id).toList();
+        Map<String, Entry> entries = new LinkedHashMap<>();
+        entries(ids).forEach(entry -> entries.put(entry.id(), entry));
+        return new Entries(ids.stream().map(entries::get).toList(), hits.getFirst().total());
+    }
+
+    private static String wordMatches(boolean exact) {
+        String operator = exact ? "= :query" : "LIKE :prefix ESCAPE '!'";
+        return """
+                SELECT entry_id, MIN(relevance) AS relevance FROM (
+                    SELECT e.id AS entry_id, IF(e.normalized_lemma=:query,0,2) AS relevance
+                    FROM dictionary_entry e WHERE e.language=:language AND e.normalized_lemma %s
+                    UNION ALL
+                    SELECT f.entry_id, IF(f.normalized_form=:query,1,3) AS relevance
+                    FROM dictionary_form f WHERE f.normalized_form %s
+                ) AS candidates GROUP BY entry_id
+                """.formatted(operator, operator);
+    }
+
+    private static String meaningMatches(String query, Map<String, Object> parameters) {
+        String han = HAN_TEXT.matcher(query).results().map(java.util.regex.MatchResult::group)
+                .max(java.util.Comparator.comparingInt(text -> text.codePointCount(0, text.length()))).orElse("");
+        String fullText = "";
+        if (han.codePointCount(0, han.length()) >= 2) {
+            parameters.put("phrase", '"' + han + '"');
+            fullText = " AND MATCH(definition_native) AGAINST (:phrase IN BOOLEAN MODE)";
+        }
+        // Confirm the literal match after ngram lookup. Short or mixed-script queries still support substrings.
+        return """
+                SELECT entry_id, MIN(CASE WHEN definition_native=:query THEN 0
+                    WHEN LOCATE(:query, definition_native)=1 THEN 1 ELSE 2 END) AS relevance
+                FROM dictionary_sense WHERE LOCATE(:query, definition_native)>0
+                """ + fullText + " GROUP BY entry_id";
     }
 
     public List<CorpusLexeme> corpusLexemes(String word, String language) {
@@ -86,11 +141,9 @@ public class DictionaryService {
         var rows = jdbc.sql("""
                 SELECT e.normalized_lemma, f.normalized_form
                 FROM dictionary_entry e LEFT JOIN dictionary_form f ON f.entry_id=e.id
-                WHERE e.language=:language AND (e.normalized_lemma=:word OR EXISTS (
-                    SELECT 1 FROM dictionary_form matched WHERE matched.entry_id=e.id AND matched.normalized_form=:word
-                ))
-                ORDER BY (e.normalized_lemma=:word) DESC,e.normalized_lemma,f.normalized_form
-                """).param("language", language).param("word", normalized)
+                JOIN (%s) h ON h.entry_id=e.id WHERE e.language=:language
+                ORDER BY h.relevance,e.normalized_lemma,f.normalized_form
+                """.formatted(wordMatches(true))).param("language", language).param("query", normalized)
                 .query((rs, row) -> new Keyed<>(rs.getString(1), rs.getString(2))).list();
         var grouped = new LinkedHashMap<String, LinkedHashSet<String>>();
         for (var row : rows) {
@@ -146,10 +199,9 @@ public class DictionaryService {
         String canonicalLanguage = SubtitleDocument.language(language, "en");
         return jdbc.sql("""
                 SELECT e.id,e.lemma,e.language,e.normalized_lemma FROM dictionary_entry e
-                WHERE e.language=:language AND (e.normalized_lemma=:lemma OR EXISTS
-                    (SELECT 1 FROM dictionary_form f WHERE f.entry_id=e.id AND f.normalized_form=:lemma))
-                ORDER BY (e.normalized_lemma=:lemma) DESC,e.id LIMIT 1
-                """).param("language", canonicalLanguage).param("lemma", normalized).query(this::mapIdentity)
+                JOIN (%s) h ON h.entry_id=e.id WHERE e.language=:language
+                ORDER BY h.relevance,e.id LIMIT 1
+                """.formatted(wordMatches(true))).param("language", canonicalLanguage).param("query", normalized).query(this::mapIdentity)
                 .optional().orElseGet(() -> new Identity(null, lemma.strip(), canonicalLanguage, normalized));
     }
 
@@ -158,33 +210,37 @@ public class DictionaryService {
     }
 
     private Entry mapEntry(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
-        return new Entry(rs.getString("id"), rs.getString("lemma"), rs.getString("language"), rs.getString("phonetic_uk"),
-                rs.getString("phonetic_us"), rs.getString("audio_uk"), rs.getString("audio_us"), List.of(), List.of(),
-                List.of(), List.of(), collocations(rs.getString("metadata_json")), new Source(rs.getString("source_name"), rs.getString("source_version"),
-                rs.getString("source_license"), rs.getString("source_url")));
-    }
-
-    private List<String> collocations(String metadata) {
         try {
-            var values = mapper.readTree(metadata).path("collocations");
-            List<String> results = new java.util.ArrayList<>();
-            values.forEach(value -> {
-                if (value.isTextual()) results.add(value.asText());
-            });
-            return results;
+            var metadata = mapper.readTree(rs.getString("metadata_json"));
+            return new Entry(rs.getString("id"), rs.getString("lemma"), rs.getString("language"), rs.getString("phonetic_uk"),
+                    rs.getString("phonetic_us"), rs.getString("audio_uk"), rs.getString("audio_us"), List.of(), List.of(),
+                    List.of(), List.of(), strings(metadata.path("collocations")), mapSource(rs), rs.getString("phonetic_unspecified"),
+                    metadata.path("entryType").asText(null), strings(metadata.path("spellings")));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Invalid dictionary metadata", e);
         }
+    }
+
+    private static List<String> strings(com.fasterxml.jackson.databind.JsonNode node) {
+        List<String> values = new ArrayList<>();
+        node.forEach(value -> { if (value.isTextual()) values.add(value.asText()); });
+        return values;
+    }
+
+    private static Source mapSource(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new Source(rs.getString("source_name"), rs.getString("source_version"),
+                rs.getString("source_license"), rs.getString("source_url"));
     }
 
     private List<Entry> withDetails(List<Entry> entries) {
         if (entries.isEmpty()) return entries;
         List<Long> ids = entries.stream().map(e -> Long.parseLong(e.id())).toList();
         var senses = group(jdbc.sql("""
-                SELECT entry_id,part_of_speech,definition_native,definition_learning
-                FROM dictionary_sense WHERE entry_id IN (:ids) ORDER BY sort_order,id
-                """).param("ids", ids)
-                .query((rs, row) -> new Keyed<>(rs.getString(1), new Sense(rs.getString(2), rs.getString(3), rs.getString(4)))).list());
+                SELECT d.entry_id,d.part_of_speech,d.definition_native,d.definition_learning,%s
+                FROM dictionary_sense d JOIN vocabulary_source s ON s.id=d.source_id
+                WHERE d.entry_id IN (:ids) ORDER BY d.sort_order,d.id
+                """.formatted(SOURCE_FIELDS)).param("ids", ids)
+                .query((rs, row) -> new Keyed<>(rs.getString(1), new Sense(rs.getString(2), rs.getString(3), rs.getString(4), mapSource(rs)))).list());
         var forms = group(jdbc.sql("""
                 SELECT DISTINCT entry_id,form,form_type FROM dictionary_form WHERE entry_id IN (:ids) ORDER BY form
                 """).param("ids", ids).query((rs, row) -> new Keyed<>(rs.getString(1), new Form(rs.getString(2), rs.getString(3)))).list());
@@ -193,13 +249,13 @@ public class DictionaryService {
                 """).param("ids", ids)
                 .query((rs, row) -> new Keyed<>(rs.getString(1), new Example(rs.getString(2), rs.getString(3)))).list());
         var categories = group(jdbc.sql("""
-                SELECT DISTINCT ec.entry_id,c.id,c.code,c.name,c.description FROM dictionary_entry_category ec
+                SELECT DISTINCT ec.entry_id,c.id,c.code,c.name,c.description,c.group_name FROM dictionary_entry_category ec
                 JOIN vocabulary_category c ON ec.category_id=c.id WHERE ec.entry_id IN (:ids) ORDER BY c.id
                 """).param("ids", ids)
-                .query((rs, row) -> new Keyed<>(rs.getString(1), new Category(rs.getString(3), rs.getString(4), rs.getString(5)))).list());
+                .query((rs, row) -> new Keyed<>(rs.getString(1), new Category(rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)))).list());
         return entries.stream().map(e -> new Entry(e.id(), e.lemma(), e.language(), e.phoneticUk(), e.phoneticUs(), e.audioUk(),
-                e.audioUs(), senses.getOrDefault(e.id(), List.of()), forms.getOrDefault(e.id(), List.of()),
-                examples.getOrDefault(e.id(), List.of()), categories.getOrDefault(e.id(), List.of()), e.collocations(), e.source())).toList();
+                e.audioUs(), senses.getOrDefault(e.id(), List.of()), forms.getOrDefault(e.id(), List.of()), examples.getOrDefault(e.id(), List.of()),
+                categories.getOrDefault(e.id(), List.of()), e.collocations(), e.source(), e.phoneticUnspecified(), e.entryType(), e.spellings())).toList();
     }
 
     private <T> Map<String, List<T>> group(List<Keyed<T>> entries) {
