@@ -28,7 +28,7 @@ public class LibraryService {
              WHERE child.parent_id=f.id AND child.deleted_at IS NULL) AS has_children FROM library_folder f
         """;
     private static final String VIDEO = """
-        SELECT v.*,m.id AS cover_id,m.storage_key AS cover_key,s.position_ms, s.completed,
+        SELECT v.*,m.id AS cover_id,m.storage_key AS cover_key,s.position_ms, s.completed, s.last_studied_at,
              CASE WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY') THEN 'READY'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='PARTIAL') THEN 'PARTIAL'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id) THEN 'DRAFT'
@@ -278,6 +278,14 @@ public class LibraryService {
                 .param("note", note == null ? video.get("note") : note).param("id", id).param("user", user).update();
         } catch (DuplicateKeyException ex) { throw nameExists(); }
         return requireVideo(user,id);
+    }
+
+    @Transactional
+    public void setVideoFavorite(long user, long id, boolean favorited) {
+        lockUser(user);
+        requireAvailableVideo(user,id);
+        db.sql("UPDATE video SET favorited=:favorited,updated_at=updated_at WHERE id=:id AND user_id=:user AND deleted_at IS NULL")
+            .param("favorited", favorited).param("id", id).param("user", user).update();
     }
 
     public long insertVideo(long user, long folder, String filename, long size) {
@@ -576,7 +584,9 @@ public class LibraryService {
         result.put("width",row.getObject("width",Integer.class)); result.put("height",row.getObject("height",Integer.class));
         result.put("sizeBytes",row.getLong("size_bytes")); result.put("mediaStatus",row.getString("media_status"));
         result.put("subtitleStatus",row.getString("subtitle_status")); result.put("note",row.getString("note"));
+        result.put("lastStudiedAt",iso(row.getTimestamp("last_studied_at")));
         result.put("positionMs",row.getLong("position_ms")); result.put("completed",row.getBoolean("completed"));
+        result.put("favorited",row.getBoolean("favorited"));
         result.put("updatedAt",iso(row.getTimestamp("updated_at"))); result.put("createdAt",iso(row.getTimestamp("created_at")));
         result.put("deletedAt",iso(row.getTimestamp("deleted_at")));
         String cover = row.getString("cover_id");

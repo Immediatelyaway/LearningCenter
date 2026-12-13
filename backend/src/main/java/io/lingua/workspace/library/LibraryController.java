@@ -1,6 +1,8 @@
 package io.lingua.workspace.library;
 
 import io.lingua.workspace.common.Auth;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +18,7 @@ public class LibraryController {
 
     public record FolderInput(String name, Long parentId) {}
     public record VideoInput(String title, String name, Long folderId, String note) {}
+    public record FavoriteInput(@NotNull Boolean favorited) {}
     public record Items(List<LibraryService.Item> items, Long folderId) {}
     public record TagInput(String name, String color) {}
     public record Tags(List<Long> tagIds, List<Long> videoIds, String operation) {}
@@ -51,6 +54,11 @@ public class LibraryController {
     @PatchMapping("/videos/{id}")
     public Map<String,Object> editVideo(Principal p,@PathVariable long id,@RequestBody VideoInput input) {
         return library.updateVideo(Auth.userId(p),id,input.title() == null ? input.name() : input.title(),input.folderId(),input.note());
+    }
+    @PutMapping("/videos/{id}/favorite")
+    public Map<String,Boolean> favoriteVideo(Principal p,@PathVariable long id,@Valid @RequestBody FavoriteInput input) {
+        library.setVideoFavorite(Auth.userId(p),id,input.favorited());
+        return Map.of("favorited", input.favorited());
     }
     @DeleteMapping("/videos/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

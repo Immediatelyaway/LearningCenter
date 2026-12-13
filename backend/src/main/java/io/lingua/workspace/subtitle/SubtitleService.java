@@ -66,7 +66,7 @@ public class SubtitleService {
 
     public List<TrackView> list(long user, long video) {
         video(user, video, false);
-        return jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video ORDER BY t.id")
+        return jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video AND t.status<>'ARCHIVED' ORDER BY t.id")
                 .param("user", user).param("video", video).query(this::mapTrack).list();
     }
 
@@ -81,11 +81,42 @@ public class SubtitleService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public long createDraft(long userId, long videoId, long taskId, String title, String nativeLanguage, String learningLanguage) {
-        Video video = video(userId, videoId, true);
-        var track = validateTrack(new SubtitleDocument.Track(title, nativeLanguage, learningLanguage, "AI", video.durationMs()),
+    public long prepareRecognition(long user, long videoId, long taskId, String title, String nativeLanguage,
+                                   String learningLanguage, String confirmedTrack, String confirmedRevision) {
+        Video video = video(user, videoId, true);
+        var input = validateTrack(new SubtitleDocument.Track(title, nativeLanguage, learningLanguage, "AI", video.durationMs()),
                 video.durationMs(), "AI");
-        return insertTrack(userId, videoId, track, "DRAFT", taskId);
+        var existing = jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video AND t.active_auto_slot=1")
+                .param("user", user).param("video", videoId).query(this::mapTrack).optional();
+        if (existing.isEmpty()) return insertTrack(user, videoId, input, "DRAFT", taskId);
+        var track = existing.get();
+        long id = Long.parseLong(track.id());
+        boolean containsGenerated = jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM subtitle_segment WHERE track_id=:track
+                AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL')))
+                """).param("track", id).query(Boolean.class).single();
+        if (containsGenerated && (!track.id().equals(confirmedTrack) || !Long.toString(track.revision()).equals(confirmedRevision))) {
+            throw ApiException.conflict("RECOGNITION_REPLACE_REQUIRED", "已有自动字幕，请确认覆盖当前版本");
+        }
+        jdbc.sql("""
+                DELETE FROM subtitle_segment WHERE track_id=:track
+                AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL'))
+                """).param("track", id).update();
+        jdbc.sql("""
+                UPDATE subtitle_track SET title=:title,native_language=:native,learning_language=:learning,
+                    status='DRAFT',task_id=:task,revision=revision+1 WHERE id=:id
+                """).param("title", input.title()).param("native", input.nativeLanguage())
+                .param("learning", input.learningLanguage()).param("task", taskId).param("id", id).update();
+        return id;
+    }
+
+    public List<SubtitleDocument.Segment> generatedSegments(long user, long trackId, int page, int size) {
+        track(user, trackId);
+        return jdbc.sql(SEGMENTS + """
+                 WHERE track_id=:track AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL'))
+                 ORDER BY start_ms,id LIMIT :limit OFFSET :offset
+                """).param("track", trackId).param("limit", size).param("offset", (page - 1L) * size)
+                .query(this::mapSegment).list();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -102,7 +133,7 @@ public class SubtitleService {
             return insertSegment(trackId, validated);
         }
         var previous = old.get();
-        if (previous.revision() >= validated.revision()) return previous;
+        if (previous.sources().contains("MANUAL") || previous.revision() >= validated.revision()) return previous;
         updateSegment(Long.parseLong(previous.resourceId()), validated);
         return segmentById(trackId, Long.parseLong(previous.resourceId()));
     }

@@ -28,7 +28,7 @@ public class ProviderService {
     record ModelSnapshot(String id, String modelIdentifier, String providerId, String protocol, String baseUrl,
                          long configVersion, int keyVersion) {}
 
-    private static final Set<String> PROTOCOLS = Set.of("OPENAI_COMPATIBLE", "ANTHROPIC_MESSAGES");
+    private static final Set<String> PROTOCOLS = Set.of("OPENAI_COMPATIBLE", "ANTHROPIC_MESSAGES", LibreTranslateClient.PROTOCOL);
     private static final Set<String> CAPABILITIES = Set.of("TEXT", "TRANSLATION", "ASR", "OCR", "VISION", "TTS");
     private static final Map<String, Set<String>> PURPOSES = Map.of(
             "TRANSLATION", Set.of("TEXT", "TRANSLATION"), "ASR", Set.of("ASR"), "OCR", Set.of("OCR", "VISION"),
@@ -39,13 +39,15 @@ public class ProviderService {
     private final CredentialCipher keys;
     private final ProviderAddress addresses;
     private final OpenAiClient remote;
+    private final LibreTranslateClient libre;
 
-    ProviderService(JdbcClient jdbc, ObjectMapper json, CredentialCipher keys, ProviderAddress addresses, OpenAiClient remote) {
+    ProviderService(JdbcClient jdbc, ObjectMapper json, CredentialCipher keys, ProviderAddress addresses, OpenAiClient remote, LibreTranslateClient libre) {
         this.jdbc = jdbc;
         this.json = json;
         this.keys = keys;
         this.addresses = addresses;
         this.remote = remote;
+        this.libre = libre;
     }
 
     List<Provider> list(long user) {
@@ -110,6 +112,21 @@ public class ProviderService {
                             """).params(user, provider).update();
                 }
             }
+            if (LibreTranslateClient.PROTOCOL.equals(protocol)) {
+                jdbc.sql("""
+                        INSERT INTO ai_model(provider_id,model_identifier,display_name,capabilities_json,enabled)
+                        VALUES (?, ?, 'LibreTranslate', JSON_ARRAY('TRANSLATION'), TRUE)
+                        ON DUPLICATE KEY UPDATE capabilities_json=JSON_ARRAY('TRANSLATION'),enabled=TRUE
+                        """).params(provider, LibreTranslateClient.MODEL_ID).update();
+                jdbc.sql("""
+                        DELETE b FROM ai_model_binding b JOIN ai_model m ON m.id=b.model_id
+                        WHERE b.user_id=? AND m.provider_id=?
+                          AND (b.purpose<>'TRANSLATION' OR m.model_identifier<>?)
+                        """).params(user, provider, LibreTranslateClient.MODEL_ID).update();
+            } else if (values != null && LibreTranslateClient.PROTOCOL.equals(values.apiProtocol())) {
+                jdbc.sql("DELETE FROM ai_model WHERE provider_id=? AND model_identifier=?")
+                        .params(provider, LibreTranslateClient.MODEL_ID).update();
+            }
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("PROVIDER_EXISTS", "已存在同名供应商");
         }
@@ -123,7 +140,11 @@ public class ProviderService {
     }
 
     List<Model> models(long user, long provider) {
-        get(user, provider);
+        var settings = get(user, provider);
+        if (LibreTranslateClient.PROTOCOL.equals(settings.apiProtocol())) {
+            return jdbc.sql("SELECT * FROM ai_model WHERE provider_id=? AND model_identifier=?")
+                    .params(provider, LibreTranslateClient.MODEL_ID).query((rs, n) -> modelRow(rs)).list();
+        }
         return jdbc.sql("SELECT * FROM ai_model WHERE provider_id=? ORDER BY model_identifier")
                 .param(provider).query((rs, n) -> modelRow(rs)).list();
     }
@@ -131,7 +152,8 @@ public class ProviderService {
     @Transactional
     public Model saveModel(long user, Long provider, Long model, JsonNode payload) {
         Model previous = model == null ? null : model(user, model);
-        if (provider != null) get(user, provider);
+        if (provider != null) requireEditableModelProvider(get(user, provider));
+        else requireEditableModel(user, model);
         String identifier = str(payload, "modelIdentifier", previous == null ? "" : previous.modelIdentifier(), 200);
         String name = str(payload, "displayName", previous == null ? identifier : previous.displayName(), 200);
         JsonNode capabilities = payload.has("capabilities") ? payload.get("capabilities") :
@@ -172,10 +194,35 @@ public class ProviderService {
     }
 
     void deleteModel(long user, long model) {
+        requireEditableModel(user, model);
         int count = jdbc.sql("""
                 DELETE m FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id WHERE p.user_id=? AND m.id=?
                 """).params(user, model).update();
         if (count != 1) throw ApiException.notFound();
+    }
+
+    private void requireEditableModel(long user, long model) {
+        String protocol = jdbc.sql("""
+                SELECT p.api_protocol FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
+                WHERE p.user_id=? AND m.id=?
+                """).params(user, model).query(String.class).optional().orElseThrow(ApiException::notFound);
+        if (LibreTranslateClient.PROTOCOL.equals(protocol)) throw managedTranslation();
+    }
+
+    private void requireEditableModelProvider(Provider provider) {
+        if (LibreTranslateClient.PROTOCOL.equals(provider.apiProtocol())) throw managedTranslation();
+    }
+
+    private ApiException managedTranslation() {
+        return ApiException.badRequest("TRANSLATION_MODEL_MANAGED", "LibreTranslate 由翻译服务直接提供，无需另外配置模型");
+    }
+
+    boolean hasAsrModel(long user) {
+        return jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
+                WHERE p.user_id=? AND p.enabled AND m.enabled AND p.api_protocol='OPENAI_COMPATIBLE'
+                AND JSON_CONTAINS(m.capabilities_json, JSON_QUOTE('ASR')))
+                """).param(user).query(Boolean.class).single();
     }
 
     Map<String, String> bindings(long user) {
@@ -209,7 +256,10 @@ public class ProviderService {
                 """).params(user, model).query((rs, n) -> {
                     boolean compatible = false;
                     for (var cap : decode(rs.getString(3))) compatible |= PURPOSES.get(purpose).contains(cap.asText());
-                    if (!compatible || !rs.getBoolean(4) || !rs.getBoolean(10)) {
+                    String protocol = rs.getString(6);
+                    boolean libreMatch = !LibreTranslateClient.PROTOCOL.equals(protocol)
+                            || ("TRANSLATION".equals(purpose) && LibreTranslateClient.MODEL_ID.equals(rs.getString(2)));
+                    if (!compatible || !libreMatch || !rs.getBoolean(4) || !rs.getBoolean(10)) {
                         throw ApiException.badRequest("INVALID_BINDING", "模型未启用或缺少此用途所需的能力");
                     }
                     return new ModelSnapshot(rs.getString(1), rs.getString(2), rs.getString(5), rs.getString(6),
@@ -218,7 +268,7 @@ public class ProviderService {
     }
 
     ApiResponse.Page<Map<String, String>> discover(long user, long provider) {
-        JsonNode discovered = remote.models(connection(user, provider));
+        JsonNode discovered = remote.models(openAiConnection(user, provider));
         if (!discovered.isArray()) throw ApiException.badRequest("AI_RESPONSE_INVALID", "供应商没有返回模型列表");
         var items = new java.util.ArrayList<Map<String, String>>();
         for (JsonNode item : discovered) {
@@ -228,22 +278,42 @@ public class ProviderService {
         return new ApiResponse.Page<>(items, items.size());
     }
 
-    Map<String, String> test(long user, long provider, String modelId) {
-        var config = connection(user, provider);
+    Map<String, String> test(long user, long provider, String modelId, String purpose) {
+        var credentials = row(user, provider, false);
+        var config = connection(user, credentials);
+        if (LibreTranslateClient.PROTOCOL.equals(credentials.view().apiProtocol())) {
+            libre.verifyLanguages(config);
+            return Map.of("status", "OK", "message", "LibreTranslate 连接和语言列表读取成功");
+        }
+        if (!"OPENAI_COMPATIBLE".equals(credentials.view().apiProtocol())) throw protocolUnavailable();
         if (modelId == null || modelId.isBlank()) {
             if (!remote.models(config).isArray()) {
                 throw ApiException.badRequest("AI_RESPONSE_INVALID", "供应商没有返回模型列表");
             }
             return Map.of("status", "OK", "message", "连接和模型列表读取成功");
         }
-        String identifier = jdbc.sql("""
-                SELECT model_identifier FROM ai_model WHERE provider_id=? AND id=? AND enabled=TRUE
-                """).params(provider, numericId(modelId)).query(String.class).optional().orElseThrow(ApiException::notFound);
-        remote.text(config, identifier, "Reply with only OK.");
-        return Map.of("status", "OK", "message", "模型文本调用成功", "modelIdentifier", identifier);
+        long modelNumber = numericId(modelId);
+        var model = model(user, modelNumber);
+        boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE provider_id=? AND id=? AND enabled=TRUE")
+                .params(provider, modelNumber).query(Long.class).single() == 1;
+        if (!linked) throw ApiException.notFound();
+        String capability = "ASR".equals(purpose) ? "ASR" : "TEXT";
+        boolean supported = false;
+        for (var value : model.capabilities()) {
+            supported |= capability.equals(value.asText()) || "TEXT".equals(capability) && "TRANSLATION".equals(value.asText());
+        }
+        if (!supported) {
+            throw ApiException.badRequest("INVALID_MODEL_CAPABILITY", "模型没有测试所需的能力");
+        }
+        if ("ASR".equals(capability)) {
+            remote.testTranscription(config, model.modelIdentifier());
+            return Map.of("status", "OK", "message", "语音模型已通过带时间戳接口测试", "modelIdentifier", model.modelIdentifier());
+        }
+        remote.text(config, model.modelIdentifier(), "Reply with only OK.");
+        return Map.of("status", "OK", "message", "模型文本调用成功", "modelIdentifier", model.modelIdentifier());
     }
 
-    Connection translationConnection(long user, JsonNode snapshot) {
+    Connection subtitleConnection(long user, JsonNode snapshot, String purpose) {
         long modelId = numericId(snapshot.path("id").asText());
         var model = model(user, modelId);
         long providerId = numericId(snapshot.path("providerId").asText());
@@ -251,28 +321,40 @@ public class ProviderService {
         var provider = credentials.view();
         boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE id=? AND provider_id=?")
                 .params(modelId, providerId).query(Long.class).single() == 1;
-        boolean translationCapable = false;
+        boolean capable = false;
         for (JsonNode capability : model.capabilities()) {
-            translationCapable |= PURPOSES.get("TRANSLATION").contains(capability.asText());
+            capable |= PURPOSES.get(purpose).contains(capability.asText());
         }
-        if (!linked || !translationCapable || !model.enabled() || !provider.enabled()
-                || !provider.apiProtocol().equals("OPENAI_COMPATIBLE")
+        if (!linked || !capable || !model.enabled() || !provider.enabled()
+                || !supportsSubtitleProtocol(provider.apiProtocol(), purpose)
+                || !provider.apiProtocol().equals(snapshot.path("apiProtocol").asText("OPENAI_COMPATIBLE"))
                 || !model.modelIdentifier().equals(snapshot.path("modelIdentifier").asText())
                 || provider.revision() != snapshot.path("providerRevision").asLong()
                 || credentials.keyVersion() != snapshot.path("keyVersion").asInt()) {
-            throw ApiException.conflict("AI_CONFIG_CHANGED", "翻译模型或凭据已变更，请重新发起识别");
+            throw ApiException.conflict("AI_CONFIG_CHANGED", "字幕模型或凭据已变更，请重新发起识别");
         }
         return new Connection(provider.baseUrl(), keys.decrypt(user, credentials.secret()), provider.timeoutMs(), provider.maxRetries());
     }
 
-    private Connection connection(long user, long provider) {
-        var row = row(user, provider, false);
+    static boolean supportsSubtitleProtocol(String protocol, String purpose) {
+        return "OPENAI_COMPATIBLE".equals(protocol)
+                || (LibreTranslateClient.PROTOCOL.equals(protocol) && "TRANSLATION".equals(purpose));
+    }
+
+    private Connection openAiConnection(long user, long provider) {
+        var credentials = row(user, provider, false);
+        if (!"OPENAI_COMPATIBLE".equals(credentials.view().apiProtocol())) throw protocolUnavailable();
+        return connection(user, credentials);
+    }
+
+    private Connection connection(long user, ProviderRow row) {
         if (!row.view().enabled()) throw ApiException.badRequest("AI_PROVIDER_DISABLED", "请先启用供应商");
-        if (!row.view().apiProtocol().equals("OPENAI_COMPATIBLE")) {
-            throw ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "此协议可保存配置，连接适配器尚未接入");
-        }
         return new Connection(row.view().baseUrl(), keys.decrypt(user, row.secret()),
                 row.view().timeoutMs(), row.view().maxRetries());
+    }
+
+    private ApiException protocolUnavailable() {
+        return ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "此协议可保存配置，连接适配器尚未接入");
     }
 
     private Model model(long user, long model) {

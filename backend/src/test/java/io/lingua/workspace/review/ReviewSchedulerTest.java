@@ -1,0 +1,28 @@
+package io.lingua.workspace.review;
+
+import static io.lingua.workspace.review.ReviewScheduler.Rating.*;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import org.junit.jupiter.api.Test;
+
+class ReviewSchedulerTest {
+    private final ReviewScheduler scheduler = new ReviewScheduler();
+    private final Instant now = Instant.parse("2026-12-07T01:00:00Z");
+
+    @Test
+    void givesDeterministicIntervalsAndResetsStreakAfterALapse() {
+        var first = ReviewScheduler.State.initial();
+        assertThat(scheduler.schedule(first, AGAIN, now).dueAt()).isEqualTo(now.plusSeconds(600));
+        assertThat(scheduler.schedule(first, HARD, now).dueAt()).isEqualTo(now.plusSeconds(21600));
+        assertThat(scheduler.schedule(first, EASY, now).dueAt()).isEqualTo(now.plusSeconds(259200));
+        var good = scheduler.schedule(first, GOOD, now);
+        assertThat(good.dueAt()).isEqualTo(now.plusSeconds(86400));
+        assertThat(scheduler.schedule(good.state(), GOOD, now).dueAt()).isEqualTo(now.plusSeconds(172800));
+        var lapse = scheduler.schedule(good.state(), AGAIN, now);
+        assertThat(lapse.state()).isEqualTo(new ReviewScheduler.State(10, 0, 2, 1));
+        assertThat(scheduler.schedule(lapse.state(), GOOD, now).dueAt()).isEqualTo(now.plusSeconds(86400));
+        assertThat(scheduler.schedule(new ReviewScheduler.State(365 * 1440, 6, 6, 0), EASY, now)
+                .state().intervalMinutes()).isEqualTo(365 * 1440);
+    }
+}

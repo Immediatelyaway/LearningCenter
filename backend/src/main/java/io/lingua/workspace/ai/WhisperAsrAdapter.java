@@ -25,20 +25,23 @@ import org.springframework.stereotype.Component;
 @Component
 class WhisperAsrAdapter {
     static final String ENGINE = "WHISPER";
+    static final String PROVIDER_ENGINE = "OPENAI_ASR";
 
     private final HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(4)).build();
     private final ObjectMapper json;
+    private final OpenAiClient remote;
     private final URI endpoint;
     private final String model;
     private final String ffmpeg;
     private final Duration timeout;
 
-    WhisperAsrAdapter(ObjectMapper json, @Value("${workspace.ai.whisper-url:}") String url,
+    WhisperAsrAdapter(ObjectMapper json, OpenAiClient remote, @Value("${workspace.ai.whisper-url:}") String url,
                       @Value("${workspace.ai.whisper-model:Whisper tiny}") String model,
                       @Value("${workspace.media.ffmpeg:ffmpeg}") String ffmpeg,
                       @Value("${workspace.ai.whisper-timeout-seconds:240}") long timeoutSeconds) {
         this.json = json;
+        this.remote = remote;
         this.endpoint = url.isBlank() ? null : endpoint(url);
         this.model = model;
         this.ffmpeg = ffmpeg;
@@ -52,6 +55,25 @@ class WhisperAsrAdapter {
     List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String languageTag,
                                                    Runnable checkCancelled) throws InterruptedException {
         if (!configured()) throw failure("ASR_UNAVAILABLE", "本地 Whisper 未配置");
+        return transcribeWindow(media, from, to, languageTag, checkCancelled,
+                (audio, language) -> request(audio, language, checkCancelled));
+    }
+
+    List<RecognitionEngine.RawSegment> transcribeProvider(Path media, long from, long to, String languageTag,
+                                                         Runnable checkCancelled, ProviderService.Connection config,
+                                                         String modelId) throws InterruptedException {
+        return transcribeWindow(media, from, to, languageTag, checkCancelled,
+                (audio, language) -> remote.transcribe(config, modelId, language, audio));
+    }
+
+    @FunctionalInterface
+    private interface AudioRequest {
+        JsonNode send(Path audio, String language) throws IOException, InterruptedException;
+    }
+
+    private List<RecognitionEngine.RawSegment> transcribeWindow(Path media, long from, long to, String languageTag,
+                                                               Runnable checkCancelled, AudioRequest request)
+            throws InterruptedException {
         String language = Locale.forLanguageTag(languageTag).getLanguage();
         if (language.equals("yue")) language = "zh";
         Path audio = null;
@@ -60,7 +82,9 @@ class WhisperAsrAdapter {
             extract(media, audio, from, to, checkCancelled);
             checkCancelled.run();
             if (Files.size(audio) <= 96) return List.of();
-            return parse(request(audio, language, checkCancelled), from, to);
+            JsonNode transcript = request.send(audio, language);
+            checkCancelled.run();
+            return parse(transcript, from, to);
         } catch (IOException ex) {
             throw failure("ASR_IO_FAILED", "无法处理临时音频或读取识别结果");
         } finally {
@@ -74,7 +98,7 @@ class WhisperAsrAdapter {
     private void extract(Path media, Path audio, long from, long to, Runnable checkCancelled)
             throws IOException, InterruptedException {
         var process = new ProcessBuilder(ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", seconds(from),
-                "-i", media.toString(), "-t", seconds(to - from), "-map", "0:a:0", "-vn", "-ac", "1",
+                "-protocol_whitelist", "file,pipe", "-i", media.toString(), "-t", seconds(to - from), "-map", "0:a:0", "-vn", "-ac", "1",
                 "-ar", "16000", "-c:a", "pcm_s16le", audio.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
@@ -133,7 +157,7 @@ class WhisperAsrAdapter {
 
     static List<RecognitionEngine.RawSegment> parse(JsonNode document, long from, long to) {
         if (document == null || !document.path("segments").isArray()) {
-            throw failure("ASR_RESPONSE_INVALID", "本地 Whisper 没有返回带时间的识别结果");
+            throw failure("ASR_RESPONSE_INVALID", "语音模型没有返回带时间的识别结果");
         }
         var output = new ArrayList<RecognitionEngine.RawSegment>();
         int position = 0;
@@ -156,7 +180,7 @@ class WhisperAsrAdapter {
 
     private static long milliseconds(JsonNode seconds) {
         if (!seconds.isNumber() || !Double.isFinite(seconds.doubleValue())) {
-            throw failure("ASR_RESPONSE_INVALID", "本地 Whisper 返回了无效的字幕时间");
+            throw failure("ASR_RESPONSE_INVALID", "语音模型返回了无效的字幕时间");
         }
         return Math.round(seconds.doubleValue() * 1000);
     }

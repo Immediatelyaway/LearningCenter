@@ -8,6 +8,7 @@ import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.library.LibraryService;
 import io.lingua.workspace.subtitle.SubtitleService;
 import io.lingua.workspace.task.TaskService;
+import java.util.ArrayList;
 import java.util.IllformedLocaleException;
 import java.util.List;
 import java.util.Locale;
@@ -29,10 +30,13 @@ public class RecognitionService {
     private final ProviderService providers;
     private final LibraryService library;
     private final boolean testEnabled;
+    private final MyMemoryTranslationClient freeTranslation;
     private final WhisperAsrAdapter whisper;
+    private final TesseractSubtitleAdapter ocr;
 
     RecognitionService(JdbcClient jdbc, ObjectMapper json, TaskService tasks, SubtitleService subtitles,
-                       ProviderService providers, LibraryService library, WhisperAsrAdapter whisper,
+                       ProviderService providers, LibraryService library, WhisperAsrAdapter whisper, TesseractSubtitleAdapter ocr,
+                       MyMemoryTranslationClient freeTranslation,
                        @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.jdbc = jdbc;
         this.json = json;
@@ -42,13 +46,20 @@ public class RecognitionService {
         this.library = library;
         this.testEnabled = testEnabled;
         this.whisper = whisper;
+        this.ocr = ocr;
+        this.freeTranslation = freeTranslation;
     }
 
-    Map<String, Object> capabilities() {
-        return Map.of("testEngineEnabled", testEnabled, "available", testEnabled || whisper.configured(),
+    Map<String, Object> capabilities(long user) {
+        var modes = new ArrayList<String>();
+        boolean providerAsr = providers.hasAsrModel(user);
+        if (testEnabled || whisper.configured() || providerAsr) modes.add("ASR");
+        if (testEnabled || ocr.configured()) modes.add("OCR");
+        if (testEnabled) modes.add("ASR_OCR");
+        return Map.of("testEngineEnabled", testEnabled, "available", !modes.isEmpty(),
                 "whisperEnabled", whisper.configured(), "whisperModel", whisper.model(),
-                "modes", testEnabled ? List.of("ASR", "OCR", "ASR_OCR")
-                        : whisper.configured() ? List.of("ASR") : List.of());
+                "ocrEnabled", ocr.configured(), "ocrLanguages", ocr.configured() ? ocr.languages() : List.of(),
+                "providerAsrEnabled", providerAsr, "modes", modes, "freeTranslationEnabled", freeTranslation.enabled());
     }
 
     @Transactional
@@ -66,13 +77,29 @@ public class RecognitionService {
         }
         var media = library.requireVideo(user, video);
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
-        boolean local = WhisperAsrAdapter.ENGINE.equals(engine);
-        if (!("TEST".equals(engine) && testEnabled || local && whisper.configured())) {
+        boolean localSpeech = WhisperAsrAdapter.ENGINE.equals(engine);
+        boolean remoteSpeech = WhisperAsrAdapter.PROVIDER_ENGINE.equals(engine);
+        boolean picture = TesseractSubtitleAdapter.ENGINE.equals(engine);
+        boolean real = localSpeech || remoteSpeech || picture;
+        String proofreadModel = request.options().get("proofreadModelId");
+        String asrModel = remoteSpeech && (request.asrModelId() == null || request.asrModelId().isBlank())
+                ? providers.bindings(user).get("ASR") : request.asrModelId();
+        if (!("TEST".equals(engine) && testEnabled || localSpeech && whisper.configured() || remoteSpeech || picture && ocr.configured())) {
             throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "所选识别引擎未配置");
         }
-        if (local && (request.mode() != RecognitionEngine.Mode.ASR || request.asrModelId() != null
-                || request.ocrModelId() != null)) {
-            throw ApiException.badRequest("ASR_MODE_UNAVAILABLE", "本地 Whisper 提供音轨识别");
+        if (real && (request.mode() != (picture ? RecognitionEngine.Mode.OCR : RecognitionEngine.Mode.ASR)
+                || !remoteSpeech && request.asrModelId() != null || request.ocrModelId() != null)
+                || proofreadModel != null && !(localSpeech || remoteSpeech)) {
+            throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "所选引擎不支持此识别方式");
+        }
+        if (remoteSpeech && (asrModel == null || asrModel.isBlank())) {
+            throw ApiException.badRequest("ASR_MODEL_REQUIRED", "请在 AI 供应商中选择带时间戳的语音模型");
+        }
+        if (picture && !ocr.supports(request.learningLanguage())) {
+            throw ApiException.badRequest("OCR_LANGUAGE_UNAVAILABLE", "画面识别支持 English 和简体中文");
+        }
+        if (!picture && (request.options().containsKey("ocrRegion") || request.options().containsKey("ocrFps"))) {
+            throw ApiException.badRequest("INVALID_OCR_OPTIONS", "画面配置仅适用于 OCR 任务");
         }
         var active = tasks.active(user, video, TYPE);
         if (active.isPresent()) return accepted(active.get());
@@ -84,18 +111,37 @@ public class RecognitionService {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出视频时长或无有效区间");
         }
         ObjectNode modelConfig = json.createObjectNode();
-        if (local) modelConfig.put("whisperModel", whisper.model());
+        boolean requestedFree = MyMemoryTranslationClient.PROTOCOL.equals(request.options().get("translationSource"));
+        if (requestedFree) {
+            freeTranslation.requireEnabled();
+            if (!real || raw.nativeLanguage() == null || request.nativeLanguage().equalsIgnoreCase(request.learningLanguage())) {
+                throw ApiException.badRequest("INVALID_TRANSLATION_TARGET", "请选择与识别语言不同的翻译目标语言");
+            }
+            modelConfig.putObject("TRANSLATION").put("apiProtocol", MyMemoryTranslationClient.PROTOCOL);
+        }
+        if (localSpeech) modelConfig.put("whisperModel", whisper.model());
+        if (picture) {
+            var scan = TesseractSubtitleAdapter.Scan.parse(request.options().getOrDefault("ocrRegion", "BOTTOM"),
+                    request.options().getOrDefault("ocrFps", "2"));
+            modelConfig.putObject("tesseract").put("language", ocr.language(request.learningLanguage()))
+                    .put("region", scan.region().name()).put("fps", scan.framesPerSecond());
+        }
         ObjectNode credentialRefs = json.createObjectNode();
-        for (String purpose : List.of("ASR", "OCR", "TRANSLATION")) {
+        for (String purpose : List.of("ASR", "OCR", "TRANSLATION", "ASSISTANT")) {
             String explicit = switch (purpose) {
-                case "ASR" -> request.mode() == RecognitionEngine.Mode.OCR ? null : request.asrModelId();
+                case "ASR" -> request.mode() == RecognitionEngine.Mode.OCR ? null : asrModel;
                 case "OCR" -> request.mode() == RecognitionEngine.Mode.ASR ? null : request.ocrModelId();
+                case "ASSISTANT" -> proofreadModel;
                 default -> request.translationModelId();
             };
             if (explicit == null || explicit.isBlank()) continue;
             var model = providers.snapshot(user, ProviderService.numericId(explicit), purpose);
-            if (local && !model.protocol().equals("OPENAI_COMPATIBLE")) {
-                throw ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "字幕翻译需要 OpenAI 兼容文本模型");
+            if (real && !ProviderService.supportsSubtitleProtocol(model.protocol(), purpose)) {
+                throw ApiException.badRequest("AI_PROTOCOL_UNAVAILABLE", "所选供应商协议不支持此字幕任务");
+            }
+            if ("TRANSLATION".equals(purpose) && LibreTranslateClient.PROTOCOL.equals(model.protocol())
+                    && LibreTranslateClient.language(request.learningLanguage()).equals(LibreTranslateClient.language(request.nativeLanguage()))) {
+                throw ApiException.badRequest("INVALID_TRANSLATION_TARGET", "请选择与识别语言不同的翻译目标语言");
             }
             modelConfig.putObject(purpose).put("id", model.id()).put("modelIdentifier", model.modelIdentifier())
                     .put("providerId", model.providerId()).put("apiProtocol", model.protocol())
@@ -103,13 +149,15 @@ public class RecognitionService {
                     .put("keyVersion", model.keyVersion());
             credentialRefs.putObject(purpose).put("providerId", model.providerId()).put("keyVersion", model.keyVersion());
         }
-        String label = local ? "语音识别" : "测试识别";
+        String label = picture ? "画面文字识别" : !real ? "测试识别" : proofreadModel != null ? "智能校对"
+                : remoteSpeech ? "供应商语音识别" : "语音识别";
         ObjectNode input = json.createObjectNode().put("title", label + " · " + media.get("title"))
-                .put("engine", engine).put("endMs", end);
+                .put("engine", engine).put("endMs", end).put("segmentNamespace", true);
         input.set("request", submitted);
         var task = tasks.enqueue(user, video, TYPE, input, key);
-        long track = subtitles.createDraft(user, video, task.id(), local ? "Whisper 语音识别" : "AI 识别（测试引擎）",
-                request.nativeLanguage(), request.learningLanguage());
+        long track = subtitles.prepareRecognition(user, video, task.id(), label,
+                request.nativeLanguage(), request.learningLanguage(),
+                request.options().get("replaceTrackId"), request.options().get("replaceRevision"));
         input.put("trackId", Long.toString(track));
         jdbc.sql("UPDATE async_task SET input_json=? WHERE id=? AND user_id=?").params(input.toString(), task.id(), user).update();
         jdbc.sql("""
@@ -131,10 +179,14 @@ public class RecognitionService {
     private RecognitionEngine.Request normalize(RecognitionEngine.Request request) {
         if (request.startMs() < 0 || request.mode() == null
                 || (request.outputPolicy() != null && !request.outputPolicy().equals("NEW_TRACK"))
-                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !k.equals("engine")))) {
+                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !List.of("engine", "proofreadModelId", "ocrRegion", "ocrFps", "replaceTrackId", "replaceRevision", "translationSource").contains(k) || request.options().get(k) == null))) {
             throw ApiException.badRequest("INVALID_RECOGNITION_REQUEST", "请检查识别来源、范围及输出选项");
         }
         Map<String, String> options = request.options() == null ? Map.of() : request.options();
+        if (options.containsKey("translationSource") && (!MyMemoryTranslationClient.PROTOCOL.equals(options.get("translationSource"))
+                || request.translationModelId() != null && !request.translationModelId().isBlank())) {
+            throw ApiException.badRequest("INVALID_TRANSLATION_SOURCE", "免费翻译与已配置的翻译模型只能选择一个");
+        }
         return new RecognitionEngine.Request(language(request.nativeLanguage(), "zh-CN"),
                 language(request.learningLanguage(), "en"), request.mode(), request.asrModelId(), request.ocrModelId(),
                 request.translationModelId(), request.startMs(), request.endMs(), "NEW_TRACK", options);

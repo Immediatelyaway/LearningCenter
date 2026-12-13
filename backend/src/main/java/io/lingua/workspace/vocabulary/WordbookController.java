@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,11 @@ public class WordbookController {
     WordbookService.Page list(@ModelAttribute WordbookService.Filters filters, @RequestParam(defaultValue = "1") int page,
                               @RequestParam(defaultValue = "24") int size, Principal principal) {
         return words.list(Auth.userId(principal), filters, page, size);
+    }
+
+    @GetMapping("/favorites")
+    List<String> favorites(@RequestParam List<String> entryIds, Principal principal) {
+        return words.favorites(Auth.userId(principal), entryIds);
     }
 
     @PostMapping

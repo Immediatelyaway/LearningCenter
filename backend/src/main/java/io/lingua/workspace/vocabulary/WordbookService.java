@@ -69,6 +69,15 @@ public class WordbookService {
     }
 
     @Transactional(readOnly = true)
+    public List<String> favorites(long user, List<String> entryIds) {
+        if (entryIds.isEmpty()) return List.of();
+        if (entryIds.size() > 100) throw invalid("最多查询 100 个词库词条");
+        var ids = entryIds.stream().map(WordbookService::id).distinct().toList();
+        return jdbc.sql("SELECT entry_id FROM user_word WHERE user_id=:user AND entry_id IN (:ids)")
+                .param("user", user).param("ids", ids).query(Long.class).list().stream().map(String::valueOf).toList();
+    }
+
+    @Transactional(readOnly = true)
     public Word detail(long user, long id) {
         return withDetails(user, List.of(owned(user, id, false))).getFirst();
     }

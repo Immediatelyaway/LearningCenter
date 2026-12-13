@@ -2,9 +2,16 @@ package io.lingua.workspace.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.subtitle.SubtitleDocument;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class WhisperSubtitleTest {
@@ -39,5 +46,24 @@ class WhisperSubtitleTest {
         assertThat(translator.parse("```json\n[\"第一句\", \"第二句\"]\n```", 2)).containsExactly("第一句", "第二句");
         assertThatThrownBy(() -> translator.parse("[\"只有一句\"]", 2)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> translator.parse("[true, \"第二句\"]", 2)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void proofreadsThroughTheTextModelAndRejectsMisalignedOutput() {
+        var providers = mock(ProviderService.class);
+        var remote = mock(OpenAiClient.class);
+        var model = json.createObjectNode().put("modelIdentifier", "proofread-fixture");
+        var connection = new ProviderService.Connection("https://example.test", "fixture", 1000, 0);
+        when(providers.subtitleConnection(14, model, "ASSISTANT")).thenReturn(connection);
+        when(remote.text(eq(connection), eq("proofread-fixture"), contains("english language lesson")))
+                .thenReturn("[\"English language lesson.\"]").thenReturn("[]");
+        var request = new RecognitionEngine.Request("en", "en", RecognitionEngine.Mode.ASR,
+                null, null, null, 0, null, "NEW_TRACK", Map.of("engine", "WHISPER"));
+        var lines = List.of(SubtitleDocument.Segment.recognized("1", 0, 1000, "english language lesson",
+                "", List.of("ASR"), "final", 1));
+        var translator = new SubtitleTranslation(json, providers, remote);
+        assertThat(translator.proofread(14, model, request, lines)).containsExactly("English language lesson.");
+        assertThatThrownBy(() -> translator.proofread(14, model, request, lines))
+                .isInstanceOf(ApiException.class).hasMessageContaining("已保留识别原文");
     }
 }

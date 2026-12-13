@@ -152,8 +152,14 @@ public class TaskService {
             if (!Set.of("FAILED", "CANCELLED").contains(task.status())) {
                 throw ApiException.conflict("TASK_NOT_RETRYABLE", "当前任务状态不支持重试");
             }
-            if (task.type().equals("AI_RECOGNITION") && active(user, task.resourceId(), task.type()).isPresent()) {
-                throw ApiException.conflict("RECOGNITION_ACTIVE", "当前视频已有进行中的识别任务");
+            if (task.type().equals("AI_RECOGNITION")) {
+                if (active(user, task.resourceId(), task.type()).isPresent()) {
+                    throw ApiException.conflict("RECOGNITION_ACTIVE", "当前视频已有进行中的识别任务");
+                }
+                if (!db.sql("SELECT EXISTS(SELECT 1 FROM subtitle_track WHERE user_id=? AND task_id=? AND status<>'ARCHIVED')")
+                        .params(user, id).query(Boolean.class).single()) {
+                    throw ApiException.conflict("RECOGNITION_SUPERSEDED", "此任务已由更新的识别任务替代");
+                }
             }
             db.sql("""
                 UPDATE async_task SET status='QUEUED',stage=NULL,progress=NULL,processed_duration_ms=NULL,

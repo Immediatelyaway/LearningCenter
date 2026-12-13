@@ -72,6 +72,29 @@ class LibraryTaskIntegrationTest {
     }
 
     @Test
+    void videoFavoritesAreIdempotentAndVisibleOnlyToTheOwner() {
+        connectServices();
+        long owner = user();
+        long outsider = user();
+        long folder = folder(owner, null, "课程");
+        long video = library.insertVideo(owner, folder, "lesson.mp4", 4096L);
+        var original = library.requireVideo(owner, video);
+        assertThat(original.get("favorited")).isEqualTo(false);
+
+        transactions.executeWithoutResult(status -> library.setVideoFavorite(owner, video, true));
+        transactions.executeWithoutResult(status -> library.setVideoFavorite(owner, video, true));
+        var saved = library.requireVideo(owner, video);
+        assertThat(saved.get("favorited")).isEqualTo(true);
+        assertThat(saved.get("updatedAt")).isEqualTo(original.get("updatedAt"));
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> library.setVideoFavorite(outsider, video, false)))
+            .isInstanceOf(ApiException.class);
+        assertThat(library.requireVideo(owner, video).get("favorited")).isEqualTo(true);
+
+        transactions.executeWithoutResult(status -> library.setVideoFavorite(owner, video, false));
+        assertThat(library.requireVideo(owner, video).get("favorited")).isEqualTo(false);
+    }
+
+    @Test
     void exactChunkReplayIsIdempotentAndCompletionSurvivesWorkerLeaseExpiry() throws Exception {
         connectServices();
         long owner = user();

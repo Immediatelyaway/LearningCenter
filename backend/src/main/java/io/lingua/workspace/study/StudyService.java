@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class StudyService {
     private static final String PROGRESS_OF_VIDEO = " FROM study_progress WHERE user_id=:user AND video_id=:video";
-    private static final String NOTE_FIELDS = "SELECT n.id,n.video_id,n.position_ms,n.content,n.created_at,n.updated_at FROM study_note n ";
+    private static final String NOTE_FIELDS = "SELECT n.id,n.video_id,n.segment_id,COALESCE(s.start_ms,n.position_ms) AS position_ms,n.content,n.created_at,n.updated_at FROM study_note n LEFT JOIN subtitle_segment s ON s.id=n.segment_id ";
     private static final String PROGRESS_FIELDS = """
             video_id,position_ms,playback_rate,volume,active_track_id,last_studied_at,completed
             """;
@@ -26,8 +26,10 @@ public class StudyService {
     public record Recent(String videoId, String title, Long durationMs, String coverUrl, long positionMs, double playbackRate,
                          double volume, String activeTrackId, Instant lastStudiedAt, boolean completed) {}
     public record RecentPage(List<Recent> items, long total) {}
-    public record NoteInput(Long positionMs, String content) {}
-    public record Note(String id, String videoId, long positionMs, String content, Instant createdAt, Instant updatedAt) {}
+    public record NoteInput(Long positionMs, String content, String segmentId) {
+        public NoteInput(Long positionMs, String content) { this(positionMs, content, null); }
+    }
+    public record Note(String id, String videoId, long positionMs, String content, String segmentId, Instant createdAt, Instant updatedAt) {}
     private record Video(Long durationMs) {}
 
     private final JdbcClient jdbc;
@@ -101,6 +103,25 @@ public class StudyService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Note createNote(long user, long video, NoteInput input) {
         Video resource = video(user, video, true);
+        if (input.segmentId() != null) {
+            long segment;
+            try { segment = Long.parseLong(input.segmentId()); }
+            catch (NumberFormatException error) { throw invalid("字幕标识无效"); }
+            long start = jdbc.sql("""
+                    SELECT s.start_ms FROM subtitle_segment s JOIN subtitle_track t ON t.id=s.track_id
+                    WHERE s.id=:segment AND t.user_id=:user AND t.video_id=:video AND t.status<>'ARCHIVED'
+                    """).param("segment", segment).param("user", user).param("video", video)
+                    .query(Long.class).optional().orElseThrow(ApiException::notFound);
+            jdbc.sql("""
+                    INSERT INTO study_note(user_id,video_id,position_ms,content,segment_id)
+                    VALUES(:user,:video,:position,:content,:segment) AS incoming
+                    ON DUPLICATE KEY UPDATE content=incoming.content,position_ms=incoming.position_ms
+                    """).param("user", user).param("video", video).param("position", start)
+                    .param("content", content(input.content())).param("segment", segment).update();
+            long id = jdbc.sql("SELECT id FROM study_note WHERE user_id=? AND segment_id=?")
+                    .params(user, segment).query(Long.class).single();
+            return note(user, id);
+        }
         var keys = new GeneratedKeyHolder();
         jdbc.sql("INSERT INTO study_note(user_id,video_id,position_ms,content) VALUES(:user,:video,:position,:content)")
                 .param("user", user).param("video", video).param("position", position(input.positionMs(), resource.durationMs()))
@@ -148,7 +169,7 @@ public class StudyService {
     }
 
     private Note mapNote(ResultSet rs, int row) throws SQLException {
-        return new Note(rs.getString("id"), rs.getString("video_id"), rs.getLong("position_ms"), rs.getString("content"),
+        return new Note(rs.getString("id"), rs.getString("video_id"), rs.getLong("position_ms"), rs.getString("content"), rs.getString("segment_id"),
                 rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
     }
 

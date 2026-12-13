@@ -14,7 +14,7 @@ class RecognitionController {
     RecognitionController(RecognitionService recognition) { this.recognition = recognition; }
 
     @GetMapping("/ai/recognition-capabilities")
-    Map<String, Object> capabilities() { return recognition.capabilities(); }
+    Map<String, Object> capabilities(Principal principal) { return recognition.capabilities(Auth.userId(principal)); }
 
     @PostMapping("/videos/{videoId}/recognitions")
     @ResponseStatus(HttpStatus.ACCEPTED)

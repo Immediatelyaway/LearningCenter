@@ -41,7 +41,8 @@ class ProviderController {
 
     @PostMapping("/providers/{id}/test")
     Map<String, String> test(Principal principal, @PathVariable long id, @RequestBody(required = false) ObjectNode form) {
-        return providers.test(Auth.userId(principal), id, form == null ? null : form.path("modelId").asText(null));
+        return providers.test(Auth.userId(principal), id, form == null ? null : form.path("modelId").asText(null),
+                form == null ? null : form.path("purpose").asText(null));
     }
 
     @PostMapping("/providers/{id}/discover-models")

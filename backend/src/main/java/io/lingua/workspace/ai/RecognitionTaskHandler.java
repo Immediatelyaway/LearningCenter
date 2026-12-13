@@ -24,12 +24,14 @@ class RecognitionTaskHandler implements TaskHandler {
     private final RecognitionService recognition;
     private final TestRecognitionEngine test;
     private final WhisperAsrAdapter whisper;
+    private final TesseractSubtitleAdapter ocr;
     private final SubtitleTranslation translation;
+    private final ProviderService providers;
     private final boolean testEnabled;
 
     RecognitionTaskHandler(ObjectMapper json, JdbcClient jdbc, MediaAccessService media, SubtitleService subtitles,
                            RecognitionService recognition, TestRecognitionEngine test, WhisperAsrAdapter whisper,
-                           SubtitleTranslation translation,
+                           TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers,
                            @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.json = json;
         this.jdbc = jdbc;
@@ -38,7 +40,9 @@ class RecognitionTaskHandler implements TaskHandler {
         this.recognition = recognition;
         this.test = test;
         this.whisper = whisper;
+        this.ocr = ocr;
         this.translation = translation;
+        this.providers = providers;
         this.testEnabled = testEnabled;
     }
 
@@ -49,8 +53,10 @@ class RecognitionTaskHandler implements TaskHandler {
     public JsonNode handle(TaskExecution execution) throws Exception {
         var task = execution.task();
         String engine = task.input().path("engine").asText();
-        boolean local = engine.equals(WhisperAsrAdapter.ENGINE);
-        if (!(local && whisper.configured() || engine.equals("TEST") && testEnabled)) {
+        boolean speech = engine.equals(WhisperAsrAdapter.ENGINE);
+        boolean picture = engine.equals(TesseractSubtitleAdapter.ENGINE);
+        boolean remote = engine.equals(WhisperAsrAdapter.PROVIDER_ENGINE);
+        if (!(remote || speech && whisper.configured() || picture && ocr.configured() || engine.equals("TEST") && testEnabled)) {
             throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "所选识别引擎未配置");
         }
         long track = task.input().path("trackId").asLong();
@@ -59,7 +65,7 @@ class RecognitionTaskHandler implements TaskHandler {
         long total = end - request.startMs();
         var context = new RecognitionEngine.Context(Long.toString(task.id()), media.original(task.userId(), task.resourceId()),
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
-        if (local) runWhisper(execution, request, context, track, total);
+        if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote);
         else runTest(execution, request, context, track, total);
         execution.emit("STAGE_CHANGED", "FINALIZING", 99, total, total, null, json.createObjectNode());
         return json.createObjectNode().put("trackId", Long.toString(track)).put("engine", engine);
@@ -82,7 +88,7 @@ class RecognitionTaskHandler implements TaskHandler {
             public void segment(RecognitionEngine.Segment value, long processed, int confirmed) {
                 execution.atomic(() -> {
                     var segment = subtitles.recordRecognitionSegment(user, track, SubtitleDocument.Segment.recognized(
-                            value.id(), value.startMs(), value.endMs(), value.learningText(), value.nativeText(),
+                            taskSegmentId(execution, value.id()), value.startMs(), value.endMs(), value.learningText(), value.nativeText(),
                             value.sources(), value.confirmed() ? "final" : "partial", value.revision()));
                     execution.emit("SEGMENT_UPSERT", stage, (int) (processed * 99 / total), processed, total, confirmed,
                             json.valueToTree(segment));
@@ -91,9 +97,9 @@ class RecognitionTaskHandler implements TaskHandler {
         });
     }
 
-    private void runWhisper(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
-                            long track, long total) throws InterruptedException {
-        if (!whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
+    private void runRecognition(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
+                                long track, long total, boolean picture, boolean remote) throws InterruptedException {
+        if (!picture && !remote && !whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
             throw ApiException.conflict("ASR_MODEL_CHANGED", "部署的 Whisper 模型已变更，请重新发起识别");
         }
         long user = execution.task().userId();
@@ -101,52 +107,81 @@ class RecognitionTaskHandler implements TaskHandler {
         long position = checkpoint.path("nextAudioMs").asLong(context.startMs());
         int count = checkpoint.path("segmentCount").asInt();
         JsonNode translator = context.modelSnapshot().path("TRANSLATION");
-        int asrShare = translator.isMissingNode() ? 98 : 85;
-        execution.emit("STAGE_CHANGED", "ASR", (int) ((position - context.startMs()) * asrShare / total),
+        JsonNode proofreader = context.modelSnapshot().path("ASSISTANT");
+        JsonNode audioModel = context.modelSnapshot().path("ASR");
+        JsonNode ocrModel = context.modelSnapshot().path("tesseract");
+        var scan = picture ? TesseractSubtitleAdapter.Scan.parse(ocrModel.path("region").asText("BOTTOM"),
+                ocrModel.path("fps").asText("2")) : null;
+        if (picture && ocrModel.has("language") && !ocrModel.path("language").asText().equals(ocr.language(request.learningLanguage()))) {
+            throw ApiException.conflict("OCR_MODEL_CHANGED", "已部署的 OCR 语言包发生变化，请重新发起识别");
+        }
+        int textStages = (translator.isMissingNode() ? 0 : 1) + (proofreader.isMissingNode() ? 0 : 1);
+        int scanShare = 98 - textStages * 13;
+        String stage = picture ? "OCR" : "ASR";
+        execution.emit("STAGE_CHANGED", stage, (int) ((position - context.startMs()) * scanShare / total),
                 position - context.startMs(), total, count, json.createObjectNode());
         while (position < context.endMs()) {
-            long next = Math.min(position + 90_000, context.endMs());
-            var result = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
-                    context.checkCancelled());
+            long next = Math.min(position + (picture ? 30_000 : 90_000), context.endMs());
+            List<RecognitionEngine.RawSegment> result;
+            if (picture) {
+                result = ocr.recognize(context.authorizedMedia(), position, next, request.learningLanguage(),
+                        scan, context.checkCancelled());
+            } else if (remote) {
+                var connection = providers.subtitleConnection(user, audioModel, "ASR");
+                result = whisper.transcribeProvider(context.authorizedMedia(), position, next, request.learningLanguage(),
+                        context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText());
+            } else {
+                result = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
+                        context.checkCancelled());
+            }
             int previousCount = count;
             count += result.size();
             int windowCount = count;
             long processed = next - context.startMs();
-            int progress = (int) (processed * asrShare / total);
+            int progress = (int) (processed * scanShare / total);
             execution.atomic(() -> {
                 for (int i = 0; i < result.size(); i++) {
                     var row = result.get(i);
-                    var value = SubtitleDocument.Segment.recognized(row.id(), row.startMs(), row.endMs(), row.text(),
+                    var value = SubtitleDocument.Segment.recognized(taskSegmentId(execution, row.id()), row.startMs(), row.endMs(), row.text(),
                             "", List.of(row.source()), "final", 1);
-                    publish(execution, user, track, "ASR", progress, row.endMs() - context.startMs(), total,
+                    publish(execution, user, track, stage, progress, row.endMs() - context.startMs(), total,
                             previousCount + i + 1, value);
                 }
                 execution.checkpoint(json.createObjectNode().put("nextAudioMs", next).put("segmentCount", windowCount));
-                execution.emit("PROGRESS", "ASR", progress, processed, total, windowCount, json.createObjectNode());
+                execution.emit("PROGRESS", stage, progress, processed, total, windowCount, json.createObjectNode());
             });
             position = next;
         }
-        if (count == 0) throw ApiException.badRequest("ASR_NO_SPEECH", "未识别到可用语音，请检查音轨或选择其他时段");
-        if (!translator.isMissingNode()) translate(execution, user, track, total, count, request, translator);
+        if (count == 0) {
+            throw picture ? ApiException.badRequest("OCR_NO_TEXT", "所选画面区域未识别到可用字幕，请尝试其他区域或时段")
+                    : ApiException.badRequest("ASR_NO_SPEECH", "未识别到可用语音，请检查音轨或选择其他时段");
+        }
+        if (!proofreader.isMissingNode()) processText(execution, user, track, total, count,
+                request, proofreader, scanShare, true);
+        if (!translator.isMissingNode()) processText(execution, user, track, total, count,
+                request, translator, 85, false);
     }
 
-    private void translate(TaskExecution execution, long user, long track, long total, int count,
-                           RecognitionEngine.Request request, JsonNode model) {
-        execution.emit("STAGE_CHANGED", "TRANSLATION", 85, total, total, count, json.createObjectNode());
+    private void processText(TaskExecution execution, long user, long track, long total, int count,
+                             RecognitionEngine.Request request, JsonNode model, int start, boolean proofread) {
+        String stage = proofread ? "CORRECTION" : "TRANSLATION";
+        execution.emit("STAGE_CHANGED", stage, start, total, total, count, json.createObjectNode());
         int pageSize = 12;
         for (int page = 1; (page - 1L) * pageSize < count; page++) {
             execution.checkCancelled();
-            var original = subtitles.segments(user, track, null, null, page, pageSize);
-            var missing = original.items().stream().filter(row -> row.nativeText().isBlank()).toList();
+            var original = subtitles.generatedSegments(user, track, page, pageSize);
+            var missing = original.stream().filter(row -> proofread ? row.revision() == 1 : row.nativeText().isBlank()).toList();
             if (missing.isEmpty()) continue;
-            var translated = translation.translate(user, model, request, missing);
-            int progress = 85 + (int) (13L * Math.min(count, page * (long) pageSize) / count);
+            var processed = proofread ? translation.proofread(user, model, request, missing)
+                    : translation.translate(user, model, request, missing);
+            int progress = start + (int) (13L * Math.min(count, page * (long) pageSize) / count);
             execution.atomic(() -> {
                 for (int i = 0; i < missing.size(); i++) {
                     var row = missing.get(i);
-                    var value = SubtitleDocument.Segment.recognized(row.id(), row.startMs(), row.endMs(), row.learningText(),
-                            translated.get(i), row.sources(), "final", row.revision() + 1);
-                    publish(execution, user, track, "TRANSLATION", progress, total, total, count, value);
+                    var value = SubtitleDocument.Segment.recognized(row.id(), row.startMs(), row.endMs(),
+                            proofread ? processed.get(i) : row.learningText(), proofread ? row.nativeText() : processed.get(i),
+                            row.sources(), "final", row.revision() + 1);
+                    publish(execution, user, track, stage, progress, total, total, count, value);
                 }
             });
         }
@@ -158,6 +193,11 @@ class RecognitionTaskHandler implements TaskHandler {
         execution.emit("SEGMENT_UPSERT", stage, progress, processed, total, count, json.valueToTree(segment));
     }
 
+    private String taskSegmentId(TaskExecution execution, String localId) {
+        // Historical attempts use the original keys when resuming a stored checkpoint.
+        return execution.task().input().path("segmentNamespace").asBoolean() ? "task-" + execution.task().id() + "-" + localId : localId;
+    }
+
     @Override
     public void onSuccess(TaskService.Task task, JsonNode result) {
         subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), true);
@@ -167,7 +207,7 @@ class RecognitionTaskHandler implements TaskHandler {
     public void onFailure(TaskService.Task task, String status) {
         jdbc.sql("""
                 UPDATE subtitle_track SET status='PARTIAL',revision=revision+1
-                WHERE id=? AND user_id=? AND status='DRAFT'
-                """).params(task.input().path("trackId").asLong(), task.userId()).update();
+                WHERE id=? AND user_id=? AND task_id=? AND status='DRAFT'
+                """).params(task.input().path("trackId").asLong(), task.userId(), task.id()).update();
     }
 }
