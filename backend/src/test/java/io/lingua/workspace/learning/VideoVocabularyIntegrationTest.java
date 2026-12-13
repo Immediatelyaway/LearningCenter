@@ -46,6 +46,7 @@ class VideoVocabularyIntegrationTest {
         video(701);
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
         assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
+        assertThat(vocabulary.practiceWords(701, 701).words()).isEmpty();
 
         long selected = track("Original", "en-US");
         long alternative = track("French", "fr");
@@ -100,9 +101,19 @@ class VideoVocabularyIntegrationTest {
                 new VideoVocabularyService.Tag("TOPIC_TEST", "测试主题", "主题", VideoVocabularyService.TagKind.TOPIC, 1),
                 new VideoVocabularyService.Tag("CEFR_B1", "CEFR B1", "词汇级别", VideoVocabularyService.TagKind.LEVEL, 1));
         assertThatThrownBy(() -> vocabulary.distribution(702, 701)).isInstanceOf(ApiException.class);
+        var practice = vocabulary.practiceWords(701, 701);
+        assertThat(practice.trackId()).isEqualTo(Long.toString(selected));
+        assertThat(practice.words()).filteredOn(word -> word.lemma().equals("challenge")).hasSize(1).allSatisfy(word -> {
+            assertThat(word.startMs()).isEqualTo(1000);
+            assertThat(word.tagCodes()).contains("TOPIC_TEST", "CEFR_B1");
+            assertThat(word.definitionNative()).contains("挑战");
+        });
+        assertThat(practice.words()).noneMatch(word -> word.lemma().equals("autrement"));
+        assertThatThrownBy(() -> vocabulary.practiceWords(702, 701)).isInstanceOf(ApiException.class);
         subtitles.setCorpusTrack(701, 701, alternative);
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
         assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
+        assertThat(vocabulary.practiceWords(701, 701).words()).isEmpty();
         jdbc.sql("UPDATE video SET deleted_at=CURRENT_TIMESTAMP WHERE id=701").update();
         assertThatThrownBy(() -> vocabulary.analyze(701, 701)).isInstanceOf(ApiException.class);
     }

@@ -38,8 +38,9 @@ public class TaskController {
 
     @GetMapping(path="/{id}/events", produces=MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter taskEvents(Principal p, @PathVariable long id,
-            @RequestHeader(name="Last-Event-ID", required=false) String last) {
-        return events.open(Auth.userId(p), id, last);
+            @RequestHeader(name="Last-Event-ID", required=false) String last,
+            @RequestParam(required=false) String view) {
+        return events.open(Auth.userId(p), id, last, "trace".equals(view));
     }
 
     @GetMapping(path="/events", produces=MediaType.TEXT_EVENT_STREAM_VALUE)

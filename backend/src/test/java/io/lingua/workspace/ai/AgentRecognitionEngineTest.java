@@ -70,10 +70,19 @@ class AgentRecognitionEngineTest {
                 }
                 assertThat(images).hasSize(9);
                 return """
-                       {"cues":[{"startMs":600,"endMs":1100,"text":"Too close.","translation":"好险。",
+                       {"cues":[{"startMs":600,"endMs":1100,"text":"[GRUNT] Too close.","translation":"",
                                  "speaker":"身份未明","evidence":["f1","f9"],"uncertain":false,
-                                 "terms":[{"term":"Too close","explanation":"表示险些出事。"}]}]}
+                                 "terms":[{"term":"Too close","explanation":"表示险些出事。"}]},
+                                {"startMs":600,"endMs":1100,"text":"GRUNT","evidence":["f1"]}]}
                        """;
+            }
+
+            @Override
+            String text(ProviderService.Connection config, String model, String prompt, UsageContext usage, Runnable checkCancelled) {
+                assertThat(model).isEqualTo("vision-model");
+                assertThat(prompt).contains("Too close.").doesNotContain("GRUNT");
+                calls.add(usage);
+                return "{\"translations\":[\"好险。\"]}";
             }
         };
         var engine = new AgentRecognitionEngine(json, null, noOcr, frames, provider);
@@ -86,18 +95,20 @@ class AgentRecognitionEngineTest {
         var stages = new ArrayList<String>();
         var rows = engine.recognizeWindow(request, context, 0, 12000, AgentRecognitionEngine.Profile.PRECISE,
                 connection, "vision-model", true, 3, 9, stages::add);
-        assertThat(stages).containsExactly("AGENT_EVIDENCE", "AGENT_RECOGNITION", "AGENT_REVIEW");
+        assertThat(stages).containsExactly("AGENT_EVIDENCE", "AGENT_RECOGNITION", "AGENT_REVIEW", "TRANSLATION");
         assertThat(rows).singleElement().satisfies(row -> {
+            assertThat(row.learningText()).isEqualTo("Too close.");
             assertThat(row.nativeText()).isEqualTo("好险。");
             assertThat(row.sources()).containsExactly("OCR");
             assertThat(row.evidenceRefs()).extracting(item -> item.path("atMs").asLong()).containsExactly(750L, 975L);
             var notes = json.valueToTree(row.metadata()).path("agent");
-            assertThat(notes.path("needsReview").asBoolean()).isTrue();
+            assertThat(notes.path("needsReview").asBoolean()).isFalse();
             assertThat(notes.path("secondPass").asBoolean()).isTrue();
             assertThat(notes.path("terms").path(0).path("explanation").asText()).isEqualTo("表示险些出事。");
         });
         assertThat(calls).containsExactly(
                 new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_RECOGNITION"),
-                new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_REVIEW"));
+                new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_REVIEW"),
+                new OpenAiClient.UsageContext(3, 9L, 42L, "Fixture", "AGENT_TRANSLATION"));
     }
 }

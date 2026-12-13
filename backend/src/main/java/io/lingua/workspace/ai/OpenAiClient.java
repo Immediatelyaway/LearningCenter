@@ -6,6 +6,7 @@ import io.lingua.workspace.common.ApiException;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,8 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
@@ -28,8 +31,11 @@ class OpenAiClient {
     private static final int MAX_IMAGE_BYTES = 512 * 1024;
     private static final int MAX_BODY_IMAGE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_FRAMES = 24;
+    private static final int MAX_CHAT_IMAGES_BYTES = 2 * 1024 * 1024;
+    private static final Set<String> CHAT_IMAGE_TYPES = Set.of("image/jpeg","image/png","image/webp","image/gif");
 
     record VisionImage(String label, String dataUrl) {}
+    record ChatImage(String label, byte[] bytes) {}
     record UsageContext(long userId, Long taskId, Long providerId, String providerName, String purpose) {
         static UsageContext snapshot(long user, Long task, JsonNode model, String purpose) {
             long provider = model.path("providerId").asLong(0);
@@ -65,6 +71,29 @@ class OpenAiClient {
         return chat(config, model, prompt, measure, checkCancelled);
     }
 
+    String chatImages(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
+                      UsageContext measure, Runnable checkCancelled) {
+        return chat(config,model,imageContent(prompt,images),measure,checkCancelled);
+    }
+
+    private JsonNode imageContent(String prompt, List<ChatImage> images) {
+        if (images.size() > 5 || prompt.length() > 160_000) throw invalidVisionInput();
+        var content = json.createArrayNode();
+        content.addObject().put("type","text").put("text",prompt);
+        long total = 0;
+        for (var image : images) {
+            var bytes = image.bytes();
+            if (bytes == null || image.label() == null || image.label().length() > 200) throw invalidVisionInput();
+            String type = AgentDocuments.mediaType(bytes);
+            total += bytes.length;
+            if (!CHAT_IMAGE_TYPES.contains(type) || total > MAX_CHAT_IMAGES_BYTES) throw invalidVisionInput();
+            content.addObject().put("type","text").put("text","Attached image: " + image.label());
+            String url = "data:" + type + ";base64," + Base64.getEncoder().encodeToString(bytes);
+            content.addObject().put("type","image_url").putObject("image_url").put("url",url);
+        }
+        return content;
+    }
+
     String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
                   UsageContext measure, Runnable checkCancelled) {
         if (images.size() > MAX_FRAMES || prompt.length() > 160_000) throw invalidVisionInput();
@@ -94,9 +123,28 @@ class OpenAiClient {
 
     private String chat(ProviderService.Connection config, String model, Object content, UsageContext measure,
                         Runnable checkCancelled) {
-        var body = json.valueToTree(Map.of("model", model, "messages", List.of(Map.of("role", "user", "content", content))));
+        var body = chatBody(model, content);
         var response = measured(measure, model, checkCancelled, () -> http.request(config, "/chat/completions",
                 new StringEntity(body.toString(), ContentType.APPLICATION_JSON), checkCancelled));
+        return chatText(response);
+    }
+
+    String streamChat(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
+                      UsageContext measure, Runnable checkCancelled, Consumer<String> delta) {
+        var body = chatBody(model, images.isEmpty() ? prompt : imageContent(prompt, images)).put("stream", true);
+        if ("api.openai.com".equalsIgnoreCase(URI.create(config.baseUrl()).getHost())) {
+            body.putObject("stream_options").put("include_usage", true);
+        }
+        var response = measured(measure, model, checkCancelled, () -> http.chatStream(config,
+                new StringEntity(body.toString(), ContentType.APPLICATION_JSON), checkCancelled, delta));
+        return chatText(response);
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode chatBody(String model, Object content) {
+        return json.valueToTree(Map.of("model", model, "messages", List.of(Map.of("role", "user", "content", content))));
+    }
+
+    private String chatText(JsonNode response) {
         JsonNode result = response.path("choices").path(0).path("message").path("content");
         if (!result.isTextual()) throw remoteError("AI_RESPONSE_INVALID", "供应商未返回预期的文本响应");
         return result.asText();

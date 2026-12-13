@@ -29,6 +29,8 @@ public class VideoVocabularyService {
     public record Tag(String code, String name, String groupName, TagKind kind, long words) {}
     public record Distribution(Status status, String trackId, String trackTitle, String language, long totalTokens,
                                int uniqueWords, List<Usage> words, List<Tag> tags) {}
+    public record PracticeWord(String lemma, long startMs, List<String> tagCodes, String definitionNative) {}
+    public record PracticeWords(String trackId, List<PracticeWord> words) {}
 
     private record Track(String id, String title, String language) {}
     private record Frequency(long occurrences, long firstStartMs) {
@@ -106,6 +108,23 @@ public class VideoVocabularyService {
                 .toList();
         long total = usages.stream().mapToLong(Usage::occurrences).sum();
         return new Distribution(Status.READY, track.id(), track.title(), track.language(), total, words.size(), usages, tags);
+    }
+
+    @Transactional(readOnly = true)
+    public PracticeWords practiceWords(long userId, long videoId) {
+        var track = track(userId, videoId);
+        if (track.id() == null || !"en".equals(Locale.forLanguageTag(track.language()).getLanguage())) {
+            return new PracticeWords(track.id(), List.of());
+        }
+        var words = countWords(track, "en");
+        var definitions = dictionary.chineseDefinitionsForLemmas(words.keySet(), "en");
+        var categories = dictionary.categoriesForLemmas(definitions.keySet(), "en");
+        var material = definitions.entrySet().stream().filter(entry -> words.containsKey(entry.getKey())).map(entry -> {
+            String lemma = entry.getKey();
+            var tags = categories.getOrDefault(lemma, List.of()).stream().map(DictionaryService.Category::code).toList();
+            return new PracticeWord(lemma, words.get(lemma).firstStartMs(), tags, entry.getValue());
+        }).toList();
+        return new PracticeWords(track.id(), material);
     }
 
     private Track track(long userId, long videoId) {

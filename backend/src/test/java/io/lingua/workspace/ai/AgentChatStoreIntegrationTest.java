@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.library.LibraryService;
+import io.lingua.workspace.task.TaskService;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +35,74 @@ class AgentChatStoreIntegrationTest {
     @Autowired AgentChatStore store;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
+    @Autowired TaskService tasks;
+    @Autowired WorkspaceAgent workspace;
+    @Autowired LibraryService library;
+
+    @Test
+    void workspaceCountsTheWholeOwnedLibraryAndRecordsPlanToolAndConclusionWithoutAModel() throws Exception {
+        long owner = 813;
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES (813,'agent-library-owner','agent-library-owner@example.test','hash','Fixture library')
+                """).update();
+        var root = library.rootId(owner);
+        var nested = Long.parseLong(library.createFolder(owner,root,"子目录").get("id").toString());
+        for (int i = 0; i < 9; i++) library.insertVideo(owner,i % 2 == 0 ? nested : root,"lesson-" + i + ".mp4",500);
+        long trashed = library.insertVideo(owner,nested,"trashed.mp4",500);
+        library.trash(owner,List.of(new LibraryService.Item("video",trashed)));
+        library.insertVideo(812,library.rootId(812),"another-owner.mp4",500);
+        long chat = Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("目前我有多少视频？",List.of()));
+        var view = store.conversation(owner,chat);
+        for (int retries = 0; view.chat().busy() && retries < 100; retries++) {
+            Thread.sleep(100);
+            view = store.conversation(owner,chat);
+        }
+        assertThat(view.chat().busy()).isFalse();
+        assertThat(view.messages()).extracting(AgentChatStore.Message::role)
+                .containsExactly("USER","ASSISTANT","TOOL","TOOL","ASSISTANT");
+        assertThat(view.messages().get(1).details().path("phase").asText()).isEqualTo("PLAN");
+        assertThat(view.messages().getLast().details().path("total").asLong()).isEqualTo(9);
+        assertThat(view.messages().getLast().text()).contains("**9** 个视频");
+    }
+
+    @Test
+    void separatesBinaryContentsFromHistoryAndProtectsPreviewsAndDocuments() {
+        var chat = store.create(811, json.createObjectNode().put("strength", "PRECISE"));
+        long id = Long.parseLong(chat.id());
+        var word = new AgentDocuments.Document("英语复习提纲", "## 课堂练习\n\n- 阅读原文。\n- 复述关键句。");
+        byte[] bytes = AgentDocuments.word(word);
+        var file = new AgentChatStore.AttachmentInput("英语.docx", Base64.getEncoder().encodeToString(bytes), "FILE", (long) bytes.length);
+        var turn = store.begin(811, id, "整理附件", List.of(file));
+        long first = Long.parseLong(store.conversation(811, id).messages().getFirst().id());
+        assertThat(turn.chat().strength()).isEqualTo("PRECISE");
+        assertThat(store.activeRun(811, id, turn.token()).attachments()).containsExactly(file);
+        assertThat(store.attachment(811, id, first, 0, false).contents()).isEqualTo(bytes);
+        assertThat(store.attachment(811, id, first, 0, true).type()).startsWith("text/plain");
+        assertThat(AgentDocuments.attachmentText(file)).contains("英语复习提纲", "课堂练习", "复述关键句。");
+        assertThatThrownBy(() -> store.attachment(812, id, first, 0, true)).isInstanceOf(ApiException.class);
+
+        var details = json.createObjectNode();
+        details.set("document", json.valueToTree(word));
+        var done = store.finish(811, id, turn.token(), List.of(new AgentChatStore.Output("ASSISTANT", "文档已整理", details)), null);
+        long last = Long.parseLong(done.messages().getLast().id());
+        assertThat(store.document(811, id, last)).isEqualTo(word);
+        assertThatThrownBy(() -> store.document(812, id, last)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> store.document(811, id, first)).isInstanceOf(ApiException.class);
+        assertThat(store.patch(811, id, json.createObjectNode().put("strength", "FAST")).strength()).isEqualTo("FAST");
+    }
+
+    @Test
+    void chatTasksUseTheirOwnResourceAndFollowChatDeletion() {
+        var chat = store.create(812, json.createObjectNode());
+        var id = Long.parseLong(chat.id());
+        var task = tasks.enqueue(812, id, WorkspaceAgent.TYPE, json.createObjectNode().put("token", "private"), null);
+        assertThat(tasks.view(task)).containsEntry("chatId", chat.id()).doesNotContainKey("videoId");
+        assertThat(tasks.view(task).get("input")).isEqualTo(json.createObjectNode());
+        store.delete(812, id);
+        assertThatThrownBy(() -> tasks.require(812, task.id())).isInstanceOf(ApiException.class);
+    }
 
     @BeforeEach
     void users() {
@@ -99,8 +170,11 @@ class AgentChatStoreIntegrationTest {
                 new AgentChatStore.AttachmentInput("测试.mp4", null, "VIDEO", 512L)));
         var form = json.createObjectNode().put("folderId", "21").put("folderName", "资料库")
                 .put("internal", "private");
+        form.putArray("videoNames").add("测试.mp4");
         var view = store.finish(812, id, run.token(), List.of(), new AgentChatStore.PendingInput(
                 "CLIENT_UPLOAD", "UPLOAD", "继续上传", "上传所选视频", List.of(), form));
-        assertThat(view.pending().data()).isEqualTo(json.createObjectNode().put("folderId", "21").put("folderName", "资料库"));
+        var exposed = json.createObjectNode().put("folderId", "21").put("folderName", "资料库");
+        exposed.putArray("videoNames").add("测试.mp4");
+        assertThat(view.pending().data()).isEqualTo(exposed);
     }
 }

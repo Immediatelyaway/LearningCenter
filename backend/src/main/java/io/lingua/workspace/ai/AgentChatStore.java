@@ -11,6 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -27,19 +28,20 @@ import org.springframework.transaction.annotation.Transactional;
 public class AgentChatStore {
     private static final String DEFAULT_TITLE = "新聊天";
     private static final String CHAT_FIELDS = """
-            SELECT id,group_id,title,favorited,model_id,approval,updated_at,
+            SELECT id,group_id,title,favorited,model_id,approval,strength,updated_at,
                 COALESCE(run_until > CURRENT_TIMESTAMP(3),FALSE) AS busy
             FROM agent_chat
             """;
     private static final Set<String> APPROVALS = Set.of("ASK", "CHANGES", "AUTO");
-    private static final Set<String> FILE_EXTENSIONS = Set.of("txt", "md", "srt", "vtt", "json");
+    private static final Set<String> STRENGTHS = Set.of("FAST", "BALANCED", "PRECISE");
     private static final Set<String> VIDEO_EXTENSIONS = Set.of("mp4", "mov", "mkv", "webm");
-    private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
+    private static final int MAX_TEXT_BYTES = 256 * 1024;
+    private static final int MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
     private static final int MAX_PROMPT_LENGTH = 20_000;
     private static final int MAX_OUTPUT_LENGTH = 100_000;
 
     public record Chat(String id, String title, String groupId, boolean favorited, String modelId,
-                       String approval, Instant updatedAt, boolean busy) {}
+                       String approval, String strength, Instant updatedAt, boolean busy) {}
     public record Group(String id, String name) {}
     public record Message(String id, String role, String text, JsonNode details, List<Attachment> attachments,
                           Instant createdAt) {}
@@ -56,9 +58,9 @@ public class AgentChatStore {
     public record Output(String role, String text, JsonNode details) {}
     public record Run(String token, Chat chat, List<History> history, List<AttachmentInput> attachments,
                       JsonNode payload, String decision) {}
-    public record Conversation(Chat chat, List<Message> messages, Pending pending) {}
+    public record Conversation(Chat chat, List<Message> messages, Pending pending, String activeTaskId) {}
     private record StoredPending(Pending view, JsonNode payload, Long attachmentMessageId) {}
-    private record RunState(String modelId, String approval, Long attachmentMessageId, JsonNode payload, String decision) {}
+    private record RunState(String modelId, String approval, String strength, Long attachmentMessageId, JsonNode payload, String decision) {}
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
@@ -95,7 +97,12 @@ public class AgentChatStore {
                         .map(file -> new Attachment(file.name(), file.size(), file.kind())).toList(),
                     rs.getTimestamp("created_at").toInstant())).list();
         var state = pending(id);
-        return new Conversation(chat, messages, state == null ? null : state.view());
+        String task = chat.busy() ? jdbc.sql("""
+                SELECT t.id FROM async_task t JOIN agent_chat c ON c.id=t.agent_chat_id
+                WHERE t.agent_chat_id=? AND t.user_id=? AND t.type='WORKSPACE_AGENT'
+                  AND t.input_json->>'$.token'=c.run_token ORDER BY t.id DESC LIMIT 1
+                """).params(id, user).query((rs, n) -> rs.getString(1)).optional().orElse(null) : null;
+        return new Conversation(chat, messages, state == null ? null : state.view(), task);
     }
 
     @Transactional
@@ -103,13 +110,14 @@ public class AgentChatStore {
         lockOwner(user);
         String title = field(form, "title", DEFAULT_TITLE, 120, false);
         String policy = approval(field(form, "approval", "CHANGES", 20, false));
+        String strength = strength(field(form, "strength", "BALANCED", 12, false));
         Long model = ownedModel(user, nullableId(form, "modelId", null));
         Long group = ownedGroup(user, nullableId(form, "groupId", null));
         boolean favorite = favorite(form, false);
         var key = new GeneratedKeyHolder();
         jdbc.sql("""
-                INSERT INTO agent_chat(user_id,group_id,title,favorited,model_id,approval) VALUES (?,?,?,?,?,?)
-                """).params(user, group, title, favorite, model, policy).update(key, "id");
+                INSERT INTO agent_chat(user_id,group_id,title,favorited,model_id,approval,strength) VALUES (?,?,?,?,?,?,?)
+                """).params(user, group, title, favorite, model, policy, strength).update(key, "id");
         return owned(user, Objects.requireNonNull(key.getKey()).longValue(), false);
     }
 
@@ -119,13 +127,14 @@ public class AgentChatStore {
         var before = owned(user, id, true);
         String title = field(form, "title", before.title(), 120, false);
         String policy = approval(field(form, "approval", before.approval(), 20, false));
+        String strength = strength(field(form, "strength", before.strength(), 12, false));
         Long currentModel = before.modelId() == null ? null : Long.valueOf(before.modelId());
         Long currentGroup = before.groupId() == null ? null : Long.valueOf(before.groupId());
         Long model = form.has("modelId") ? ownedModel(user, nullableId(form, "modelId", currentModel)) : currentModel;
         Long group = form.has("groupId") ? ownedGroup(user, nullableId(form, "groupId", currentGroup)) : currentGroup;
         jdbc.sql("""
-                UPDATE agent_chat SET group_id=?,title=?,favorited=?,model_id=?,approval=? WHERE id=? AND user_id=?
-                """).params(group, title, favorite(form, before.favorited()), model, policy, id, user).update();
+                UPDATE agent_chat SET group_id=?,title=?,favorited=?,model_id=?,approval=?,strength=? WHERE id=? AND user_id=?
+                """).params(group, title, favorite(form, before.favorited()), model, policy, strength, id, user).update();
         return owned(user, id, false);
     }
 
@@ -196,7 +205,7 @@ public class AgentChatStore {
                              id, user, id).update();
         }
         long written = insertMessage(id, "USER", message, null, attached);
-        var state = new RunState(chat.modelId(), chat.approval(), attached.isEmpty() ? null : written, null, null);
+        var state = new RunState(chat.modelId(), chat.approval(), chat.strength(), attached.isEmpty() ? null : written, null, null);
         String token = reserve(user, id, state);
         return run(token, owned(user, id, false), id, state, attached);
     }
@@ -216,7 +225,7 @@ public class AgentChatStore {
                     .findFirst().orElseThrow(() -> ApiException.badRequest("AGENT_INVALID_DECISION", "请选择有效选项")).label();
         }
         var attached = filesForRun(id, item.attachmentMessageId());
-        var state = new RunState(chat.modelId(), chat.approval(), item.attachmentMessageId(), item.payload(), answer);
+        var state = new RunState(chat.modelId(), chat.approval(), chat.strength(), item.attachmentMessageId(), item.payload(), answer);
         String token = reserve(user, id, state);
         // Consume under the same chat lock before the caller performs any nontransactional work.
         jdbc.sql("DELETE FROM agent_chat_pending WHERE chat_id=? AND id=?").params(id, pendingId).update();
@@ -260,7 +269,7 @@ public class AgentChatStore {
 
     private Run run(String token, Chat chat, long id, RunState state, List<AttachmentInput> attached) {
         var snapshot = new Chat(chat.id(), chat.title(), chat.groupId(), chat.favorited(), state.modelId(),
-                state.approval(), chat.updatedAt(), chat.busy());
+                state.approval(), state.strength() == null ? "BALANCED" : state.strength(), chat.updatedAt(), chat.busy());
         return new Run(token, snapshot, history(id), attached, state.payload(), state.decision());
     }
 
@@ -280,8 +289,21 @@ public class AgentChatStore {
 
     private List<AttachmentInput> filesForRun(long chat, Long message) {
         if (message == null) return List.of();
-        return jdbc.sql("SELECT attachments FROM agent_chat_message WHERE id=? AND chat_id=?")
+        var files = jdbc.sql("SELECT attachments FROM agent_chat_message WHERE id=? AND chat_id=?")
                 .params(message, chat).query(String.class).optional().map(this::attachments).orElseGet(List::of);
+        if (files.stream().noneMatch(AgentChatStore::binary)) return files;
+        var restored = new ArrayList<>(files);
+        jdbc.sql("SELECT file_index,contents FROM agent_chat_attachment WHERE message_id=?")
+                .param(message).query(rs -> {
+                    while (rs.next()) {
+                        int index = rs.getInt("file_index");
+                        var file = files.get(index);
+                        restored.set(index, new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(rs.getBytes("contents")),
+                                file.kind(), file.size()));
+                    }
+                    return restored;
+                });
+        return List.copyOf(restored);
     }
 
     private Chat owned(long user, long id, boolean lock) {
@@ -291,7 +313,7 @@ public class AgentChatStore {
 
     private Chat mapChat(ResultSet rs, int row) throws SQLException {
         return new Chat(rs.getString("id"), rs.getString("title"), rs.getString("group_id"),
-                rs.getBoolean("favorited"), rs.getString("model_id"), rs.getString("approval"),
+                rs.getBoolean("favorited"), rs.getString("model_id"), rs.getString("approval"), rs.getString("strength"),
                 rs.getTimestamp("updated_at").toInstant(), rs.getBoolean("busy"));
     }
 
@@ -320,6 +342,12 @@ public class AgentChatStore {
                     var data = "CLIENT_UPLOAD".equals(kind) ? json.createObjectNode()
                             .put("folderId", payload.path("folderId").asText(null))
                             .put("folderName", payload.path("folderName").asText(null)) : null;
+                    if (data != null) {
+                        var names = data.putArray("videoNames");
+                        for (var item : payload.path("videoNames")) {
+                            if (item.isTextual()) names.add(item.asText());
+                        }
+                    }
                     return new StoredPending(new Pending(rs.getString("id"), kind,
                             rs.getString("tool"), rs.getString("title"), rs.getString("description"),
                             decode(rs.getString("options"), new TypeReference<List<Option>>() {}), data), payload,
@@ -350,9 +378,19 @@ public class AgentChatStore {
 
     private long insertMessage(long id, String role, String text, JsonNode details, List<AttachmentInput> attached) {
         var key = new GeneratedKeyHolder();
+        var metadata = attached.stream().map(file -> binary(file)
+                ? new AttachmentInput(file.name(), null, file.kind(), file.size()) : file).toList();
         jdbc.sql("INSERT INTO agent_chat_message(chat_id,role,text,details,attachments) VALUES (?,?,?,?,?)")
-                .params(id, role, text, details == null ? null : encode(details), encode(attached)).update(key, "id");
-        return Objects.requireNonNull(key.getKey()).longValue();
+                .params(id, role, text, details == null ? null : encode(details), encode(metadata)).update(key, "id");
+        long message = Objects.requireNonNull(key.getKey()).longValue();
+        for (int i = 0; i < attached.size(); i++) {
+            var file = attached.get(i);
+            if (binary(file)) {
+                jdbc.sql("INSERT INTO agent_chat_attachment(message_id,file_index,contents) VALUES (?,?,?)")
+                        .params(message, i, Base64.getDecoder().decode(file.content())).update();
+            }
+        }
+        return message;
     }
 
     private void lockOwner(long user) {
@@ -402,6 +440,7 @@ public class AgentChatStore {
         if (submitted == null) return List.of();
         if (submitted.size() > 5) throw invalidAttachments();
         int totalBytes = 0;
+        int textBytes = 0;
         var normalized = new ArrayList<AttachmentInput>();
         for (var file : submitted) {
             if (file == null || file.name() == null || file.name().isBlank() || file.name().length() > 240
@@ -417,14 +456,66 @@ public class AgentChatStore {
                 normalized.add(new AttachmentInput(file.name(), null, "VIDEO", file.size()));
                 continue;
             }
-            if (!"TEXT".equals(kind) || !FILE_EXTENSIONS.contains(extension) || file.content() == null
-                    || file.content().length() > MAX_ATTACHMENT_BYTES || file.content().indexOf(0) >= 0) throw invalidAttachments();
-            int size = bytes(file.content());
-            totalBytes += size;
-            if (totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
-            normalized.add(new AttachmentInput(file.name(), file.content(), "TEXT", (long) size));
+            if (file.content() == null || file.content().isEmpty()) throw invalidAttachments();
+            if ("TEXT".equals(kind)) {
+                if (file.content().length() > MAX_TEXT_BYTES || file.content().indexOf(0) >= 0) throw invalidAttachments();
+                int size = bytes(file.content());
+                textBytes += size;
+                totalBytes += size;
+                if (textBytes > MAX_TEXT_BYTES || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
+                normalized.add(new AttachmentInput(file.name(), file.content(), "TEXT", (long) size));
+                continue;
+            }
+            if (!binary(file) || file.content().length() > (MAX_ATTACHMENT_BYTES + 2) / 3 * 4) throw invalidAttachments();
+            byte[] data;
+            try {
+                data = Base64.getDecoder().decode(file.content());
+            } catch (IllegalArgumentException invalid) {
+                throw invalidAttachments();
+            }
+            totalBytes += data.length;
+            if (data.length == 0 || totalBytes > MAX_ATTACHMENT_BYTES) throw invalidAttachments();
+            String normalizedKind = AgentDocuments.mediaType(data).startsWith("image/") ? "IMAGE" : "FILE";
+            normalized.add(new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(data), normalizedKind, (long) data.length));
         }
         return List.copyOf(normalized);
+    }
+
+    static boolean binary(AttachmentInput file) {
+        return "FILE".equals(file.kind()) || "IMAGE".equals(file.kind());
+    }
+
+    record AttachmentData(String name, String type, byte[] contents) {}
+
+    @Transactional(readOnly = true)
+    AttachmentData attachment(long user, long chat, long message, int index, boolean preview) {
+        owned(user, chat, false);
+        var files = jdbc.sql("SELECT attachments FROM agent_chat_message WHERE chat_id=? AND id=?")
+                .params(chat, message).query(String.class).optional().map(this::attachments)
+                .orElseThrow(ApiException::notFound);
+        if (index < 0 || index >= files.size()) throw ApiException.notFound();
+        var file = files.get(index);
+        if ("TEXT".equals(file.kind())) return new AttachmentData(file.name(), "text/plain;charset=UTF-8",
+                file.content().getBytes(StandardCharsets.UTF_8));
+        byte[] data = jdbc.sql("SELECT contents FROM agent_chat_attachment WHERE message_id=? AND file_index=?")
+                .params(message, index).query((row, i) -> row.getBytes(1)).optional().orElseThrow(ApiException::notFound);
+        if (preview && file.name().toLowerCase(Locale.ROOT).endsWith(".docx")) {
+            String sample = AgentDocuments.attachmentText(new AttachmentInput(file.name(), Base64.getEncoder().encodeToString(data),
+                    file.kind(), file.size()));
+            if (!sample.isBlank()) return new AttachmentData(file.name(), "text/plain;charset=UTF-8", sample.getBytes(StandardCharsets.UTF_8));
+        }
+        return new AttachmentData(file.name(), AgentDocuments.mediaType(data), data);
+    }
+
+    @Transactional(readOnly = true)
+    AgentDocuments.Document document(long user, long chat, long message) {
+        owned(user, chat, false);
+        var object = jdbc.sql("SELECT details FROM agent_chat_message WHERE chat_id=? AND id=? AND role='ASSISTANT'")
+                .params(chat, message).query(String.class).optional().map(this::parse).orElseThrow(ApiException::notFound);
+        var document = object.path("document");
+        String markdown = document.path("markdown").asText("");
+        if (markdown.isBlank()) throw ApiException.notFound();
+        return new AgentDocuments.Document(document.path("title").asText("学习资料"), markdown);
     }
 
     private List<AttachmentInput> attachments(String stored) {
@@ -432,7 +523,7 @@ public class AgentChatStore {
     }
 
     private static ApiException invalidAttachments() {
-        return ApiException.badRequest("AGENT_INVALID_ATTACHMENTS", "最多选择 5 个视频或文本附件，文本支持 TXT、MD、SRT、VTT、JSON，合计最多 256 KiB");
+        return ApiException.badRequest("AGENT_INVALID_ATTACHMENTS", "最多选择 5 个附件。普通附件合计最多 2 MiB，其中纯文本合计最多 256 KiB。视频通过资料库上传。");
     }
 
     private static int bytes(String value) {
@@ -471,6 +562,11 @@ public class AgentChatStore {
         String value = field(form, key, "", 20, true);
         if (value.isEmpty()) return null;
         return ProviderService.numericId(value);
+    }
+
+    private static String strength(String value) {
+        if (!STRENGTHS.contains(value)) throw ApiException.badRequest("AGENT_INVALID_FIELD", "请选择有效的思考强度");
+        return value;
     }
 
     private static String approval(String value) {

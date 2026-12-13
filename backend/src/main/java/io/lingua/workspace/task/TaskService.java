@@ -48,11 +48,13 @@ public class TaskService {
             var existing = findByKey(userId, type, key);
             if (existing.isPresent()) return sameRequest(existing.get(), resourceId, input);
             var generated = new GeneratedKeyHolder();
+            boolean chatTask = "WORKSPACE_AGENT".equals(type);
             try {
                 db.sql("""
-                    INSERT INTO async_task(user_id,resource_id,type,status,input_json,idempotency_key)
-                    VALUES (:user,:resource,:type,'QUEUED',:input,:key)
-                    """).param("user", userId).param("resource", resourceId).param("type", type)
+                    INSERT INTO async_task(user_id,resource_id,agent_chat_id,type,status,input_json,idempotency_key)
+                    VALUES (:user,:video,:chat,:type,'QUEUED',:input,:key)
+                    """).param("user", userId).param("video", chatTask ? null : resourceId)
+                    .param("chat", chatTask ? resourceId : null).param("type", type)
                     .param("input", input.toString()).param("key", key).update(generated);
             } catch (DuplicateKeyException ex) {
                 var concurrent = db.sql("""
@@ -118,9 +120,12 @@ public class TaskService {
         result.put("id", Long.toString(task.id()));
         result.put("taskId", Long.toString(task.id()));
         result.put("resourceId", Long.toString(task.resourceId()));
-        result.put("videoId", Long.toString(task.resourceId()));
+        boolean chatTask = "WORKSPACE_AGENT".equals(task.type());
+        if (chatTask) result.put("chatId", Long.toString(task.resourceId()));
+        else result.put("videoId", Long.toString(task.resourceId()));
         result.put("name", task.input().path("title").asText(switch (task.type()) {
             case "AI_RECOGNITION" -> "AI 字幕识别";
+            case "WORKSPACE_AGENT" -> "智能体对话";
             case "MEDIA_PROCESS", "UPLOAD_FINALIZE" -> "视频处理";
             default -> task.type();
         }));
@@ -131,7 +136,7 @@ public class TaskService {
         result.put("processedDurationMs", task.processedDurationMs());
         result.put("totalDurationMs", task.totalDurationMs());
         result.put("segmentCount", task.segmentCount());
-        result.put("input", task.input());
+        result.put("input", chatTask ? json.createObjectNode() : task.input());
         result.put("result", task.result());
         result.put("errorCode", task.errorCode());
         result.put("errorMessage", task.errorMessage());
@@ -158,6 +163,9 @@ public class TaskService {
             Task task = ownLocked(user, id);
             if (!Set.of("FAILED", "CANCELLED").contains(task.status())) {
                 throw ApiException.conflict("TASK_NOT_RETRYABLE", "当前任务状态不支持重试");
+            }
+            if (task.type().equals("WORKSPACE_AGENT")) {
+                throw ApiException.conflict("TASK_NOT_RETRYABLE", "请在智能体对话中重新发送请求");
             }
             if (task.type().equals("AI_RECOGNITION")) {
                 if (active(user, task.resourceId(), task.type()).isPresent()) {
@@ -258,6 +266,10 @@ public class TaskService {
             .param("payload", payload.toString()).param("id", task.id()).param("attempt", task.attempt()).update());
     }
 
+    void note(Task task, String type, JsonNode payload) {
+        atomic(task, () -> event(task, type, payload));
+    }
+
     JsonNode checkpoint(Task task) {
         return db.sql("""
             SELECT checkpoint_json FROM task_attempt WHERE task_id=:id AND checkpoint_json IS NOT NULL
@@ -312,7 +324,8 @@ public class TaskService {
     }
 
     private Task map(ResultSet row, int index) throws SQLException {
-        return new Task(row.getLong("id"), row.getLong("user_id"), row.getLong("resource_id"),
+        Long chat = row.getObject("agent_chat_id", Long.class);
+        return new Task(row.getLong("id"), row.getLong("user_id"), chat == null ? row.getLong("resource_id") : chat,
             row.getString("type"), row.getString("status"), row.getString("stage"),
             row.getObject("progress", Integer.class), row.getObject("processed_duration_ms", Long.class),
             row.getObject("total_duration_ms", Long.class), row.getObject("segment_count", Integer.class),
@@ -334,7 +347,7 @@ public class TaskService {
             .param("id", task.id()).query(Long.class).single();
         ObjectNode envelope = json.createObjectNode()
             .put("taskId", Long.toString(task.id())).put("type", type).put("status", task.status())
-            .put("sequence", sequence).put("stage", task.stage()).put("progress", task.progress())
+            .put("sequence", sequence).put("attempt", task.attempt()).put("stage", task.stage()).put("progress", task.progress())
             .put("segmentCount", task.segmentCount()).put("processedDurationMs", task.processedDurationMs())
             .put("totalDurationMs", task.totalDurationMs());
         envelope.set("trackId", task.input().path("trackId").isMissingNode() ? NullNode.instance : task.input().path("trackId"));
@@ -344,7 +357,12 @@ public class TaskService {
     }
 
     List<ObjectNode> events(long user, Long task, long cursor) {
-        String filter = task == null ? "" : " AND t.id=:task";
+        return events(user, task, cursor, false);
+    }
+
+    List<ObjectNode> events(long user, Long task, long cursor, boolean trace) {
+        String filter = task == null ? " AND e.event_type NOT IN ('AGENT_TEXT_DELTA','AGENT_CHAT_CHANGED')" : " AND t.id=:task";
+        if (trace) filter += " AND e.event_type IN ('TASK_STATE','STAGE_CHANGED','TASK_SUCCEEDED','TASK_FAILED','TASK_CANCELLED')";
         var query = db.sql("""
             SELECT e.id,e.payload_json FROM task_event e JOIN async_task t ON t.id=e.task_id
             WHERE t.user_id=:user AND e.id>:cursor

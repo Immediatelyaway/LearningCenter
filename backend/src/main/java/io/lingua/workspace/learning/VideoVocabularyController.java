@@ -25,4 +25,9 @@ class VideoVocabularyController {
     VideoVocabularyService.Distribution distribution(Principal principal, @PathVariable long videoId) {
         return vocabulary.distribution(Auth.userId(principal), videoId);
     }
+
+    @GetMapping("/{videoId}/practice-words")
+    VideoVocabularyService.PracticeWords practiceWords(Principal principal, @PathVariable long videoId) {
+        return vocabulary.practiceWords(Auth.userId(principal), videoId);
+    }
 }

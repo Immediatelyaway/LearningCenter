@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -197,6 +198,30 @@ public class DictionaryService {
             rows.forEach(row -> categories.computeIfAbsent(row.entryId(), key -> new ArrayList<>()).add(row.item()));
         }
         return categories;
+    }
+
+    public Map<String, String> chineseDefinitionsForLemmas(Collection<String> lemmas, String language) {
+        var terms = List.copyOf(lemmas);
+        Map<String, String> definitions = new LinkedHashMap<>();
+        final int batchSize = 500;
+        for (int start = 0; start < terms.size(); start += batchSize) {
+            var batch = terms.subList(start, Math.min(terms.size(), start + batchSize));
+            jdbc.sql("""
+                    SELECT e.normalized_lemma,d.definition_native
+                    FROM dictionary_entry e JOIN dictionary_sense d ON d.entry_id=e.id
+                    WHERE e.language=:language AND e.normalized_lemma IN (:lemmas)
+                      AND d.definition_native <> ''
+                    ORDER BY e.normalized_lemma,d.sort_order,d.id
+                    """).param("language", language).param("lemmas", batch)
+                    .query((RowCallbackHandler) rs -> {
+                        String lemma = rs.getString(1);
+                        String definition = rs.getString(2);
+                        if (!definitions.containsKey(lemma) && HAN_TEXT.matcher(definition).find()) {
+                            definitions.put(lemma, definition.strip());
+                        }
+                    });
+        }
+        return definitions;
     }
 
     public Entry entry(long id) {

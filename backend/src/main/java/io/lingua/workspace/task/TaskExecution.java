@@ -27,6 +27,7 @@ public final class TaskExecution {
     }
 
     public void atomic(Runnable write) { service.atomic(task, write); }
+    public void note(String type, JsonNode payload) { service.note(task, type, payload); }
     public void checkpoint(JsonNode payload) { service.checkpoint(task, payload); }
     public JsonNode checkpoint() { return service.checkpoint(task); }
 

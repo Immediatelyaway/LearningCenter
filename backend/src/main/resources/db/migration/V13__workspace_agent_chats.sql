@@ -51,3 +51,7 @@ CREATE TABLE agent_chat_pending (
     UNIQUE KEY agent_chat_single_pending (chat_id),
     FOREIGN KEY (chat_id) REFERENCES agent_chat(id) ON DELETE CASCADE
 );
+ALTER TABLE async_task
+    MODIFY resource_id BIGINT NULL,
+    ADD COLUMN agent_chat_id BIGINT,
+    ADD CONSTRAINT async_task_agent_chat FOREIGN KEY (agent_chat_id) REFERENCES agent_chat(id) ON DELETE CASCADE;

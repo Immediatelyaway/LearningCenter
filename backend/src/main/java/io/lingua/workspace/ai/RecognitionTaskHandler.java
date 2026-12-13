@@ -93,7 +93,11 @@ class RecognitionTaskHandler implements TaskHandler {
             var rows = agent.recognizeWindow(request, context, position, next, profile, connection,
                     model.path("modelIdentifier").asText(), config.path("translate").asBoolean(), task.userId(), task.id(), stage -> {
                         int progress = (int) (complete * 98 / total);
-                        execution.emit("STAGE_CHANGED", stage, progress, complete, total, prior, json.createObjectNode());
+                        var trace = json.createObjectNode().put("startMs", context.startMs() + complete)
+                                .put("endMs", next).put("strength", profile.name());
+                        if (!"AGENT_EVIDENCE".equals(stage)) trace.put("model", model.path("modelIdentifier").asText());
+                        if ("TRANSLATION".equals(stage)) trace.put("targetLanguage", request.nativeLanguage());
+                        execution.emit("STAGE_CHANGED", stage, progress, complete, total, prior, trace);
                     });
             count += rows.size();
             int confirmed = count;

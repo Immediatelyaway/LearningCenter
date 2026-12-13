@@ -37,13 +37,15 @@ public final class TaskWorker {
             }
         }
         Set<String> ai = this.handlers.keySet().stream().filter(type -> type.startsWith("AI_")).collect(Collectors.toSet());
-        Set<String> media = this.handlers.keySet().stream().filter(type -> !ai.contains(type)).collect(Collectors.toSet());
-        pools = List.of(new Pool("media", mediaThreads, media), new Pool("ai", aiThreads, ai));
+        Set<String> agent = this.handlers.containsKey("WORKSPACE_AGENT") ? Set.of("WORKSPACE_AGENT") : Set.of();
+        Set<String> media = this.handlers.keySet().stream().filter(type -> !ai.contains(type) && !agent.contains(type)).collect(Collectors.toSet());
+        pools = List.of(new Pool("media", mediaThreads, media), new Pool("ai", aiThreads, ai), new Pool("agent", 2, agent));
     }
 
     @Scheduled(fixedDelayString = "${workspace.task.poll-delay-ms:500}")
     public void poll() {
         for (Pool pool : pools) {
+            if (pool.types().isEmpty()) continue;
             int slots = pool.executor().getMaximumPoolSize() - pool.executor().getActiveCount() - pool.executor().getQueue().size();
             for (int i = 0; i < slots; i++) {
                 var claim = tasks.claim(pool.types());

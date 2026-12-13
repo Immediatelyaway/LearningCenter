@@ -20,6 +20,12 @@ class FavoriteLineController {
         return service.list(Auth.userId(user), q, page, size);
     }
 
+    @GetMapping("/favorite-lines/groups")
+    FavoriteLineService.GroupPage groups(Principal user, @RequestParam(required = false) String q,
+                                        @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+        return service.grouped(Auth.userId(user), q, page, size);
+    }
+
     @GetMapping("/videos/{videoId}/favorite-segments")
     List<String> videoSegments(Principal user, @PathVariable long videoId) {
         return service.videoSegments(Auth.userId(user), videoId);

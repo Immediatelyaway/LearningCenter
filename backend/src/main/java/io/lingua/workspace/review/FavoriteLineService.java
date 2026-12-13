@@ -7,6 +7,8 @@ import io.lingua.workspace.common.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -17,6 +19,7 @@ class FavoriteLineService {
     record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
                 Instant createdAt, boolean videoAvailable, boolean playable, String coverUrl) {}
     record Page(List<Line> items, long total) {}
+    record GroupPage(List<List<Line>> items, long total) {}
 
     private static final String COLUMNS = """
             SELECT f.*,v.id IS NOT NULL AS video_available,
@@ -26,16 +29,41 @@ class FavoriteLineService {
                         AND (m.asset_type='PLAYBACK' OR (m.asset_type='ORIGINAL' AND m.mime_type='video/mp4'))
                 ) AS media_available
             """;
-    private static final String OWNED = """
+    private static final String SOURCES = """
             FROM favorite_line f LEFT JOIN video v
               ON v.id=f.source_video_id AND v.user_id=f.user_id AND v.deleted_at IS NULL
             LEFT JOIN media_asset cover ON cover.video_id=v.id AND cover.user_id=f.user_id
                 AND cover.asset_type='COVER' AND cover.status='READY'
-            WHERE f.user_id=:user
             """;
+    private static final String OWNED = SOURCES + " WHERE f.user_id=:user ";
     private static final String TEXT_FILTER = """
               AND (LOWER(f.snapshot_json->>'$.learningText') LIKE :term ESCAPE '!'
                    OR LOWER(f.snapshot_json->>'$.nativeText') LIKE :term ESCAPE '!')
+            """;
+    private static final String GROUPS = """
+            WITH ordered AS (
+                SELECT f.id,s.track_id,s.start_ms,s.id AS cue_id,
+                    LAG(s.start_ms) OVER track_order AS previous_start,
+                    LAG(s.id) OVER track_order AS previous_cue
+                FROM favorite_line f LEFT JOIN subtitle_segment s ON s.id=f.segment_id
+                WHERE f.user_id=:user %s
+                WINDOW track_order AS (PARTITION BY s.track_id ORDER BY s.start_ms,s.id)
+            ), runs AS (
+                SELECT o.*, SUM(CASE WHEN previous_cue IS NULL OR EXISTS (
+                    SELECT 1 FROM subtitle_segment between_cues WHERE between_cues.track_id=o.track_id
+                      AND (between_cues.start_ms > o.previous_start OR (between_cues.start_ms=o.previous_start AND between_cues.id>o.previous_cue))
+                      AND (between_cues.start_ms < o.start_ms OR (between_cues.start_ms=o.start_ms AND between_cues.id<o.cue_id))
+                ) THEN 1 ELSE 0 END) OVER (PARTITION BY track_id ORDER BY start_ms,cue_id ROWS UNBOUNDED PRECEDING) AS run_number
+                FROM ordered o
+            ), members AS (
+                SELECT id,start_ms,cue_id,IF(track_id IS NULL,id,MIN(id) OVER (PARTITION BY track_id,run_number)) AS group_id
+                FROM runs
+            ), matches AS (
+                SELECT m.group_id,MAX(f.created_at) AS latest,MAX(f.id) AS latest_id
+                FROM members m JOIN favorite_line f ON f.id=m.id
+                WHERE f.user_id=:user
+                GROUP BY m.group_id
+            )
             """;
 
     private final JdbcClient jdbc;
@@ -109,6 +137,34 @@ class FavoriteLineService {
             rows.param("term", term);
         }
         return new Page(rows.query(this::map).list(), count.query(Long.class).single());
+    }
+
+    @Transactional(readOnly = true)
+    public GroupPage grouped(long user, String q, int page, int size) {
+        int limit = Math.clamp(size, 1, 100);
+        long offset = Math.max(page - 1L, 0) * limit;
+        String text = q == null ? "" : q.strip().toLowerCase(java.util.Locale.ROOT);
+        if (text.length() > 200) throw ApiException.badRequest("FAVORITE_QUERY_TOO_LONG", "搜索文字请控制在 200 字以内");
+        String groups = GROUPS.formatted(text.isEmpty() ? "" : TEXT_FILTER);
+        var count = jdbc.sql(groups + "SELECT COUNT(*) FROM matches").param("user", user);
+        var rows = jdbc.sql(groups + """
+                , shown AS (SELECT * FROM matches ORDER BY latest DESC,latest_id DESC LIMIT :limit OFFSET :offset)
+                """ + COLUMNS + ", m.group_id " + SOURCES + """
+                    JOIN members m ON m.id=f.id JOIN shown g ON g.group_id=m.group_id WHERE f.user_id=:user
+                    ORDER BY g.latest DESC,g.latest_id DESC,m.start_ms,m.cue_id
+                """)
+                .param("user", user).param("limit", limit).param("offset", offset);
+        if (!text.isEmpty()) {
+            String term = "%" + text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+            count.param("term", term);
+            rows.param("term", term);
+        }
+        var result = new LinkedHashMap<Long,List<Line>>();
+        rows.query(rs -> {
+            while (rs.next()) result.computeIfAbsent(rs.getLong("group_id"), key -> new ArrayList<>()).add(map(rs, 0));
+            return result;
+        });
+        return new GroupPage(List.copyOf(result.values()), count.query(Long.class).single());
     }
 
     public void remove(long user, long id) {

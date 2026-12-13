@@ -18,6 +18,10 @@ public class TaskEvents {
     public TaskEvents(TaskService tasks) { this.tasks = tasks; }
 
     public SseEmitter open(long user, Long id, String lastEventId) {
+        return open(user, id, lastEventId, false);
+    }
+
+    public SseEmitter open(long user, Long id, String lastEventId, boolean trace) {
         if (id != null) tasks.require(user, id);
         long cursor = id == null ? tasks.eventCursor(user) : 0;
         if (lastEventId != null) {
@@ -25,7 +29,7 @@ public class TaskEvents {
             catch (NumberFormatException ignored) { }
         }
         SseEmitter emitter = new SseEmitter(120_000L);
-        Feed feed = new Feed(user, id, cursor, emitter);
+        Feed feed = new Feed(user, id, cursor, emitter, trace);
         emitter.onCompletion(() -> feeds.remove(feed));
         emitter.onTimeout(() -> feeds.remove(feed));
         emitter.onError(ex -> feeds.remove(feed));
@@ -37,7 +41,7 @@ public class TaskEvents {
     public void flush() {
         for (Feed feed : feeds) {
             try {
-                for (ObjectNode event : tasks.events(feed.user, feed.task, feed.cursor)) {
+                for (ObjectNode event : tasks.events(feed.user, feed.task, feed.cursor, feed.trace)) {
                     String id = event.path("eventId").asText();
                     feed.emitter.send(SseEmitter.event().id(id).data(event));
                     feed.cursor = Long.parseLong(id);
@@ -60,14 +64,16 @@ public class TaskEvents {
         final long user;
         final Long task;
         final SseEmitter emitter;
+        final boolean trace;
         long cursor;
         long lastActivity;
 
-        Feed(long user, Long task, long cursor, SseEmitter emitter) {
+        Feed(long user, Long task, long cursor, SseEmitter emitter, boolean trace) {
             this.user = user;
             this.task = task;
             this.cursor = cursor;
             this.emitter = Objects.requireNonNull(emitter);
+            this.trace = trace;
         }
     }
 }

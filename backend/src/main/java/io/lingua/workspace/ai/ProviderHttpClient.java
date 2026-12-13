@@ -22,6 +22,7 @@ import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.core5.http.HttpEntity;
+import org.apache.hc.core5.http.io.HttpClientResponseHandler;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -41,10 +42,31 @@ class ProviderHttpClient {
     }
 
     JsonNode request(ProviderService.Connection config, String path, HttpEntity body, Runnable checkCancelled) {
-        if (checkCancelled == null) return exchange(config, path, body, call -> {});
+        return request(config, path, body, checkCancelled, "application/json", response -> readJson(response.getEntity()));
+    }
+
+    JsonNode chatStream(ProviderService.Connection config, HttpEntity body, Runnable checkCancelled, Consumer<String> delta) {
+        return request(config, "/chat/completions", body, checkCancelled, "text/event-stream, application/json", response -> {
+            var entity = response.getEntity();
+            String type = entity.getContentType();
+            if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream")) {
+                var result = readJson(entity);
+                var text = result.path("choices").path(0).path("message").path("content");
+                if (text.isTextual()) delta.accept(text.asText());
+                return result;
+            }
+            try (var input = entity.getContent()) {
+                return ProviderChatStream.read(json, input, delta);
+            }
+        });
+    }
+
+    private JsonNode request(ProviderService.Connection config, String path, HttpEntity body, Runnable checkCancelled,
+                             String accept, HttpClientResponseHandler<JsonNode> read) {
+        if (checkCancelled == null) return exchange(config, path, body, call -> {}, accept, read);
         checkCancelled.run();
         var inFlight = new AtomicReference<HttpUriRequestBase>();
-        var request = new FutureTask<>(() -> exchange(config, path, body, inFlight::set));
+        var request = new FutureTask<>(() -> exchange(config, path, body, inFlight::set, accept, read));
         Thread.ofVirtual().name("provider-request").start(request);
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(config.timeoutMs());
         try {
@@ -76,7 +98,8 @@ class ProviderHttpClient {
     }
 
     private JsonNode exchange(ProviderService.Connection config, String path, HttpEntity body,
-                              Consumer<HttpUriRequestBase> observe) {
+                              Consumer<HttpUriRequestBase> observe, String accept,
+                              HttpClientResponseHandler<JsonNode> read) {
         URI base = addresses.parse(config.baseUrl());
         InetAddress[] approved = addresses.resolve(base);
         var timeout = Timeout.ofMilliseconds(config.timeoutMs());
@@ -102,7 +125,7 @@ class ProviderHttpClient {
             for (int attempt = 0; ; attempt++) {
                 HttpUriRequestBase call = body == null ? new HttpGet(target) : new HttpPost(target);
                 call.setConfig(RequestConfig.custom().setResponseTimeout(timeout).setConnectionRequestTimeout(timeout).build());
-                call.addHeader("Accept", "application/json");
+                call.addHeader("Accept", accept);
                 if (config.key() != null) call.addHeader("Authorization", "Bearer " + config.key());
                 if (body != null) call.setEntity(body);
                 observe.accept(call);
@@ -118,15 +141,7 @@ class ProviderHttpClient {
                         if (status < 200 || status >= 300 || response.getEntity() == null) {
                             throw remoteError("AI_REMOTE_ERROR", "供应商返回 HTTP " + status);
                         }
-                        try (var content = response.getEntity().getContent()) {
-                            byte[] bytes = content.readNBytes(2_000_001);
-                            if (bytes.length > 2_000_000) throw remoteError("AI_RESPONSE_TOO_LARGE", "供应商响应过大");
-                            JsonNode result = json.readTree(bytes);
-                            if (result == null || !result.isContainerNode()) {
-                                throw remoteError("AI_RESPONSE_INVALID", "供应商返回的内容无法解析");
-                            }
-                            return result;
-                        }
+                        return read.handleResponse(response);
                     });
                 } catch (IOException e) {
                     if (body != null || attempt >= config.maxRetries()) {
@@ -136,6 +151,18 @@ class ProviderHttpClient {
             }
         } catch (IOException e) {
             throw remoteError("AI_CONNECTION_FAILED", "连接供应商失败");
+        }
+    }
+
+    private JsonNode readJson(HttpEntity entity) throws IOException {
+        try (var content = entity.getContent()) {
+            byte[] bytes = content.readNBytes(2_000_001);
+            if (bytes.length > 2_000_000) throw remoteError("AI_RESPONSE_TOO_LARGE", "供应商响应过大");
+            JsonNode result = json.readTree(bytes);
+            if (result == null || !result.isContainerNode()) {
+                throw remoteError("AI_RESPONSE_INVALID", "供应商返回的内容无法解析");
+            }
+            return result;
         }
     }
 

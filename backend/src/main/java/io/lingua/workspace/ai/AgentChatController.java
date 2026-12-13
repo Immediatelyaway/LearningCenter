@@ -1,10 +1,17 @@
 package io.lingua.workspace.ai;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.common.Auth;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -35,6 +42,32 @@ class AgentChatController {
     @GetMapping("/chats/{id}")
     AgentChatStore.Conversation conversation(Principal principal, @PathVariable long id) {
         return store.conversation(Auth.userId(principal), id);
+    }
+
+    @GetMapping("/chats/{chat}/messages/{message}/attachments/{index}")
+    ResponseEntity<byte[]> attachment(Principal principal, @PathVariable long chat, @PathVariable long message,
+                                      @PathVariable int index, @RequestParam(defaultValue="false") boolean preview) {
+        var attachment = store.attachment(Auth.userId(principal), chat, message, index, preview);
+        return file(attachment.name(), attachment.type(), attachment.contents());
+    }
+
+    @GetMapping("/chats/{chat}/messages/{message}/document")
+    ResponseEntity<byte[]> document(Principal principal, @PathVariable long chat, @PathVariable long message,
+                                    @RequestParam(defaultValue="md") String format) {
+        var document = store.document(Auth.userId(principal), chat, message);
+        return switch (format) {
+            case "md" -> file(document.filename("md"), "text/markdown;charset=UTF-8",
+                    document.content().getBytes(StandardCharsets.UTF_8));
+            case "docx" -> file(document.filename("docx"),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", AgentDocuments.word(document));
+            default -> throw ApiException.badRequest("AGENT_FILE_FORMAT", "请选择 Markdown 或 Word 格式");
+        };
+    }
+
+    private static ResponseEntity<byte[]> file(String name, String type, byte[] data) {
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(type)).cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name, StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff").body(data);
     }
 
     @PostMapping("/chats")
