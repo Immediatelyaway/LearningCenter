@@ -44,6 +44,12 @@ public class PlanController {
         return plans.create(Auth.userId(principal), input);
     }
 
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(Principal principal, @PathVariable long id) {
+        plans.delete(Auth.userId(principal), id);
+    }
+
     @PatchMapping("/{id}")
     PlanService.Plan update(Principal principal, @PathVariable long id, @Valid @RequestBody Update input) {
         return plans.update(Auth.userId(principal), id, input);

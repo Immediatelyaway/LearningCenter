@@ -127,8 +127,16 @@ public class PlanService {
         return find(user, id);
     }
 
+    @Transactional
+    public void delete(long user, long id) {
+        lockOwner(user);
+        int removed = jdbc.sql("DELETE FROM learning_plan WHERE user_id=:user AND id=:id")
+                .param("user", user).param("id", id).update();
+        if (removed == 0) throw ApiException.notFound();
+    }
+
     private void lockOwner(long user) {
-        // Plan creation and cancellation share this lock so a child cannot enter a branch after it is cancelled.
+        // Serialize plan changes so a child cannot enter a branch during cancellation or deletion.
         jdbc.sql("SELECT id FROM sys_user WHERE id=:user FOR UPDATE").param("user", user)
                 .query(Long.class).optional().orElseThrow(ApiException::notFound);
     }

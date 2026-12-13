@@ -164,6 +164,34 @@ class PlanIntegrationTest {
         assertThat(laterEnd.dueDate()).isEqualTo(due.plusDays(1));
     }
 
+    @Test
+    void deletesTheOwnedSubtreeWithoutDeletingItsMediaOrSiblingPlans() {
+        user(788);
+        user(789);
+        video(788, 794, "精听素材", 34000L);
+        var root = create(788, "学习目标", DECEMBER, null);
+        var child = plans.create(788, new PlanController.Create("精听", "", null, JANUARY, root.id(), List.of("794")));
+        var grandchild = create(788, "阶段复习", JANUARY.plusMonths(1), child.id());
+        var sibling = create(788, "口语练习", JANUARY, root.id());
+        long childId = Long.parseLong(child.id());
+        long grandchildId = Long.parseLong(grandchild.id());
+        plans.update(788, grandchildId, status(COMPLETED));
+
+        assertThatThrownBy(() -> plans.delete(789, childId))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+        assertThat(plans.detail(788, childId).children()).containsExactly(plans.detail(788, grandchildId).plan());
+
+        plans.delete(788, childId);
+
+        assertThat(plans.calendar(788, DECEMBER, JANUARY.plusMonths(1))).containsExactly(root, sibling);
+        assertThat(plans.detail(788, Long.parseLong(root.id())).children()).containsExactly(sibling);
+        assertThatThrownBy(() -> plans.detail(788, grandchildId))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM learning_plan_video WHERE plan_id=:id")
+                .param("id", childId).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM video WHERE id=794").query(Long.class).single()).isOne();
+    }
+
     private PlanService.Plan create(long user, String title, LocalDate due, String parent) {
         return plans.create(user, new PlanController.Create(title, "", null, due, parent, List.of()));
     }
