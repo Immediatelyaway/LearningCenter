@@ -123,6 +123,46 @@ public class AgentChatStore {
         return owned(user, Objects.requireNonNull(key.getKey()).longValue(), false);
     }
 
+    private void requireReply(long chat,long message) {
+        jdbc.sql("SELECT id FROM agent_chat_message WHERE chat_id=? AND id=? AND role='ASSISTANT'")
+                .params(chat,message).query(Long.class).optional().orElseThrow(ApiException::notFound);
+    }
+
+    @Transactional
+    public void feedback(long user,long chat,long message,boolean liked) {
+        owned(user,chat,true);
+        requireReply(chat,message);
+        jdbc.sql("UPDATE agent_chat_message SET details=JSON_SET(COALESCE(details,JSON_OBJECT()),'$.liked',CAST(? AS JSON)) WHERE chat_id=? AND id=?")
+                .params(Boolean.toString(liked),chat,message).update();
+    }
+
+    @Transactional
+    public Chat branch(long user,long chat,long through) {
+        lockOwner(user);
+        var source=owned(user,chat,true);
+        requireReply(chat,through);
+        var form=json.createObjectNode().put("title",source.title().codePoints().limit(52)
+                .collect(StringBuilder::new,StringBuilder::appendCodePoint,StringBuilder::append).toString()+" · 分支")
+                .put("approval",source.approval()).put("strength",source.strength())
+                .put("modelId",source.modelId()).put("groupId",source.groupId());
+        var fork=create(user,form);
+        var messages=jdbc.sql("SELECT id FROM agent_chat_message WHERE chat_id=? AND id<=? ORDER BY id")
+                .params(chat,through).query(Long.class).list();
+        for (long message:messages) {
+            var key=new GeneratedKeyHolder();
+            jdbc.sql("""
+                    INSERT INTO agent_chat_message(chat_id,role,text,details,attachments,created_at)
+                    SELECT ?,role,text,JSON_REMOVE(details,'$.liked'),attachments,created_at
+                    FROM agent_chat_message WHERE chat_id=? AND id=?
+                    """).params(fork.id(),chat,message).update(key,"id");
+            jdbc.sql("""
+                    INSERT INTO agent_chat_attachment(message_id,file_index,contents)
+                    SELECT ?,file_index,contents FROM agent_chat_attachment WHERE message_id=?
+                    """).params(Objects.requireNonNull(key.getKey()).longValue(),message).update();
+        }
+        return fork;
+    }
+
     @Transactional
     public Chat patch(long user, long id, ObjectNode form) {
         lockOwner(user);
@@ -190,6 +230,11 @@ public class AgentChatStore {
 
     @Transactional
     public Run begin(long user, long id, String text, List<AttachmentInput> files) {
+        return begin(user,id,text,files,null);
+    }
+
+    @Transactional
+    public Run begin(long user,long id,String text,List<AttachmentInput> files,JsonNode references) {
         String message = text == null ? "" : text.strip();
         var attached = validateAttachments(files);
         if (message.length() > MAX_PROMPT_LENGTH || message.isEmpty() && attached.isEmpty()) {
@@ -217,7 +262,7 @@ public class AgentChatStore {
                     """).param(id).query(Long.class).optional().orElse(null);
             if (source != null && !WorkspaceSubtitleImports.requested(message, filesForRun(id, source))) source = null;
         }
-        long written = insertMessage(id, "USER", message, null, attached);
+        long written = insertMessage(id, "USER", message, references, attached);
         if (!attached.isEmpty()) source = written;
         var state = new RunState(chat.modelId(), chat.approval(), chat.strength(), source, null, null);
         String token = reserve(user, id, state);
@@ -260,7 +305,7 @@ public class AgentChatStore {
         String token = reserve(user, id, state);
         // Consume under the same chat lock before the caller performs any nontransactional work.
         jdbc.sql("DELETE FROM agent_chat_pending WHERE chat_id=? AND id=?").params(id, pendingId).update();
-        if (!"CLIENT_UPLOAD".equals(item.view().kind())) insertMessage(id, "USER", displayed, null, List.of());
+        if (!"CLIENT_UPLOAD".equals(item.view().kind())) insertMessage(id, "USER", displayed, json.createObjectNode().put("phase","DECISION"), List.of());
         return run(token, owned(user, id, false), id, state, attached);
     }
 

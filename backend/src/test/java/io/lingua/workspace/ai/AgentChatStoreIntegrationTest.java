@@ -238,6 +238,20 @@ class AgentChatStoreIntegrationTest {
         assertThat(store.document(811, id, last)).isEqualTo(word);
         assertThatThrownBy(() -> store.document(812, id, last)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> store.document(811, id, first)).isInstanceOf(ApiException.class);
+        store.feedback(811,id,last,true);
+        assertThat(store.conversation(811,id).messages().getLast().details().path("liked").asBoolean()).isTrue();
+        assertThatThrownBy(()->store.branch(812,id,last)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(()->store.feedback(812,id,last,false)).isInstanceOf(ApiException.class);
+        var next=store.begin(811,id,"下一轮",List.of());
+        store.finish(811,id,next.token(),List.of(new AgentChatStore.Output("ASSISTANT","下一个回答",null)),null);
+        var fork=store.branch(811,id,last);
+        long branchId=Long.parseLong(fork.id());
+        var copied=store.conversation(811,branchId);
+        assertThat(copied.messages()).hasSize(done.messages().size());
+        assertThat(copied.pending()).isNull();
+        assertThat(store.attachment(811,branchId,Long.parseLong(copied.messages().getFirst().id()),0,false).contents()).isEqualTo(bytes);
+        assertThat(store.document(811,branchId,Long.parseLong(copied.messages().getLast().id()))).isEqualTo(word);
+        assertThat(copied.messages().getLast().details().has("liked")).isFalse();
         assertThat(store.patch(811, id, json.createObjectNode().put("strength", "FAST")).strength()).isEqualTo("FAST");
     }
 

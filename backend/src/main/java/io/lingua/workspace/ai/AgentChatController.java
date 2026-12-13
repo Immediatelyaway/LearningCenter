@@ -76,6 +76,20 @@ class AgentChatController {
         return store.create(Auth.userId(principal), form);
     }
 
+    @PostMapping("/chats/{id}/messages/{message}/branch")
+    @ResponseStatus(HttpStatus.CREATED)
+    AgentChatStore.Chat branch(Principal principal,@PathVariable long id,@PathVariable long message) {
+        return store.branch(Auth.userId(principal),id,message);
+    }
+
+    record Feedback(boolean liked) {}
+
+    @PatchMapping("/chats/{id}/messages/{message}/feedback")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void feedback(Principal principal,@PathVariable long id,@PathVariable long message,@RequestBody Feedback feedback) {
+        store.feedback(Auth.userId(principal),id,message,feedback.liked());
+    }
+
     @PatchMapping("/chats/{id}")
     AgentChatStore.Chat patch(Principal principal, @PathVariable long id, @RequestBody ObjectNode form) {
         return store.patch(Auth.userId(principal), id, form);

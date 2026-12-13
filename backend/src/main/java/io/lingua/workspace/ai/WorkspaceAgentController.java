@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/agent")
 class WorkspaceAgentController {
-    record Turn(String text, List<AgentChatStore.AttachmentInput> attachments) {}
+    record Turn(String text, List<AgentChatStore.AttachmentInput> attachments, String contextVideoId) {
+        Turn(String text,List<AgentChatStore.AttachmentInput> attachments) { this(text,attachments,null); }
+    }
     record Decision(String pendingId, String decision) {}
     record UploadResult(String pendingId, List<String> videoIds) {}
 
