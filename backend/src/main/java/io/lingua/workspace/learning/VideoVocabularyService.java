@@ -87,19 +87,23 @@ public class VideoVocabularyService {
         var words = countWords(track, baseLanguage);
         var categories = dictionary.categoriesForLemmas(words.keySet(), baseLanguage);
         var tagCounts = new HashMap<DictionaryService.Category, Long>();
+        var tagOccurrences = new HashMap<DictionaryService.Category, Long>();
         var usages = words.entrySet().stream().map(entry -> {
             var tags = categories.getOrDefault(entry.getKey(), List.of());
-            tags.forEach(tag -> tagCounts.merge(tag, 1L, Long::sum));
             var frequency = entry.getValue();
+            for (var tag : tags) {
+                tagCounts.merge(tag, 1L, Long::sum);
+                tagOccurrences.merge(tag, frequency.occurrences(), Long::sum);
+            }
             return new Usage(entry.getKey(), frequency.occurrences(), frequency.firstStartMs(),
                     tags.stream().map(DictionaryService.Category::code).toList());
         }).sorted(Comparator.comparingLong(Usage::occurrences).reversed().thenComparing(Usage::lemma)).toList();
-        var tags = tagCounts.entrySet().stream().map(entry -> {
-            var tag = entry.getKey();
-            return new Tag(tag.code(), tag.name(), tag.groupName(),
-                    isTopic(tag.code()) ? TagKind.TOPIC : TagKind.LEVEL, entry.getValue());
-        })
-                .sorted(Comparator.comparingLong(Tag::words).reversed().thenComparing(Tag::code)).toList();
+        var tags = tagCounts.keySet().stream()
+                .sorted(Comparator.comparingLong((DictionaryService.Category tag) -> tagOccurrences.get(tag)).reversed()
+                        .thenComparing(DictionaryService.Category::code))
+                .map(tag -> new Tag(tag.code(), tag.name(), tag.groupName(),
+                        isTopic(tag.code()) ? TagKind.TOPIC : TagKind.LEVEL, tagCounts.get(tag)))
+                .toList();
         long total = usages.stream().mapToLong(Usage::occurrences).sum();
         return new Distribution(Status.READY, track.id(), track.title(), track.language(), total, words.size(), usages, tags);
     }

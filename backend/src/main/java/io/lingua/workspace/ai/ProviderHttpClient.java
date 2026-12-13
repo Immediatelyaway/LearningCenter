@@ -7,6 +7,12 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
@@ -31,6 +37,46 @@ class ProviderHttpClient {
     }
 
     JsonNode request(ProviderService.Connection config, String path, HttpEntity body) {
+        return request(config, path, body, (Runnable) null);
+    }
+
+    JsonNode request(ProviderService.Connection config, String path, HttpEntity body, Runnable checkCancelled) {
+        if (checkCancelled == null) return exchange(config, path, body, call -> {});
+        checkCancelled.run();
+        var inFlight = new AtomicReference<HttpUriRequestBase>();
+        var request = new FutureTask<>(() -> exchange(config, path, body, inFlight::set));
+        Thread.ofVirtual().name("provider-request").start(request);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(config.timeoutMs());
+        try {
+            while (true) {
+                long remaining = deadline - System.nanoTime();
+                try {
+                    return request.get(Math.max(1, Math.min(TimeUnit.NANOSECONDS.toMillis(remaining), 450)),
+                            TimeUnit.MILLISECONDS);
+                } catch (TimeoutException ignored) {
+                    checkCancelled.run();
+                    if (remaining <= 0) throw remoteError("AI_CONNECTION_FAILED", "连接供应商失败或响应超时");
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            checkCancelled.run();
+            throw remoteError("AI_CONNECTION_FAILED", "连接供应商被中断");
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof RuntimeException error) throw error;
+            if (failed.getCause() instanceof Error error) throw error;
+            throw remoteError("AI_CONNECTION_FAILED", "连接供应商失败");
+        } finally {
+            if (!request.isDone()) {
+                request.cancel(true);
+                var call = inFlight.get();
+                if (call != null) call.cancel();
+            }
+        }
+    }
+
+    private JsonNode exchange(ProviderService.Connection config, String path, HttpEntity body,
+                              Consumer<HttpUriRequestBase> observe) {
         URI base = addresses.parse(config.baseUrl());
         InetAddress[] approved = addresses.resolve(base);
         var timeout = Timeout.ofMilliseconds(config.timeoutMs());
@@ -59,6 +105,11 @@ class ProviderHttpClient {
                 call.addHeader("Accept", "application/json");
                 if (config.key() != null) call.addHeader("Authorization", "Bearer " + config.key());
                 if (body != null) call.setEntity(body);
+                observe.accept(call);
+                if (Thread.currentThread().isInterrupted()) {
+                    call.cancel();
+                    throw remoteError("AI_CONNECTION_FAILED", "连接供应商被中断");
+                }
                 try {
                     return client.execute(call, response -> {
                         int status = response.getCode();

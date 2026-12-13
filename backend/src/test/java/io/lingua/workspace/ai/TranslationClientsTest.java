@@ -40,7 +40,7 @@ class TranslationClientsTest {
         });
         server.start();
         try {
-            var client = new LibreTranslateClient(json, new ProviderHttpClient(json, new ProviderAddress("127.0.0.1")));
+            var client = new LibreTranslateClient(json, new ProviderHttpClient(json, new ProviderAddress("127.0.0.1", "")));
             var connection = new ProviderService.Connection("http://127.0.0.1:" + server.getAddress().getPort() + "/api",
                     "fixture-key", 2000, 0);
             client.verifyLanguages(connection);

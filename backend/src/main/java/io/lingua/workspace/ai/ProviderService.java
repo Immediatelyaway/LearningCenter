@@ -26,13 +26,13 @@ public class ProviderService {
     record Connection(String baseUrl, String key, int timeoutMs, int maxRetries) {}
     record ProviderRow(Provider view, byte[] secret, int keyVersion) {}
     record ModelSnapshot(String id, String modelIdentifier, String providerId, String protocol, String baseUrl,
-                         long configVersion, int keyVersion) {}
+                         long configVersion, int keyVersion, String providerName) {}
 
     private static final Set<String> PROTOCOLS = Set.of("OPENAI_COMPATIBLE", "ANTHROPIC_MESSAGES", LibreTranslateClient.PROTOCOL);
     private static final Set<String> CAPABILITIES = Set.of("TEXT", "TRANSLATION", "ASR", "OCR", "VISION", "TTS");
     private static final Map<String, Set<String>> PURPOSES = Map.of(
             "TRANSLATION", Set.of("TEXT", "TRANSLATION"), "ASR", Set.of("ASR"), "OCR", Set.of("OCR", "VISION"),
-            "TTS", Set.of("TTS"), "ASSISTANT", Set.of("TEXT"));
+            "TTS", Set.of("TTS"), "ASSISTANT", Set.of("TEXT"), "AGENT", Set.of("TEXT", "VISION"));
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
@@ -179,8 +179,7 @@ public class ProviderService {
                         UPDATE ai_model SET model_identifier=?,display_name=?,capabilities_json=?,enabled=? WHERE id=?
                         """).params(identifier, name, capabilities.toString(), enabled, model).update();
                 for (var purpose : PURPOSES.entrySet()) {
-                    boolean valid = false;
-                    for (JsonNode capability : capabilities) valid |= purpose.getValue().contains(capability.asText());
+                    boolean valid = supportsPurpose(capabilities, purpose.getKey());
                     if (!enabled || !valid) {
                         jdbc.sql("DELETE FROM ai_model_binding WHERE user_id=? AND model_id=? AND purpose=?")
                                 .params(user, model, purpose.getKey()).update();
@@ -223,6 +222,26 @@ public class ProviderService {
                 """).param(user).query(Boolean.class).single();
     }
 
+    boolean hasAgentModel(long user) {
+        return jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
+                WHERE p.user_id=? AND p.enabled AND m.enabled AND p.api_protocol='OPENAI_COMPATIBLE'
+                AND JSON_CONTAINS(m.capabilities_json, JSON_ARRAY('TEXT', 'VISION')))
+                """).param(user).query(Boolean.class).single();
+    }
+
+    String localOllamaUrl() {
+        return addresses.localOllamaUrl();
+    }
+
+    private static boolean supportsPurpose(JsonNode capabilities, String purpose) {
+        var accepted = PURPOSES.get(purpose);
+        if (accepted == null) return false;
+        var actual = new java.util.HashSet<String>();
+        capabilities.forEach(item -> actual.add(item.asText()));
+        return "AGENT".equals(purpose) ? actual.containsAll(accepted) : actual.stream().anyMatch(accepted::contains);
+    }
+
     Map<String, String> bindings(long user) {
         var bindings = new LinkedHashMap<String, String>();
         jdbc.sql("SELECT purpose,model_id FROM ai_model_binding WHERE user_id=? ORDER BY purpose")
@@ -249,19 +268,19 @@ public class ProviderService {
     ModelSnapshot snapshot(long user, long model, String purpose) {
         return jdbc.sql("""
                 SELECT m.id,m.model_identifier,m.capabilities_json,m.enabled,p.id,p.api_protocol,p.base_url,p.revision,
-                       p.key_version,p.enabled FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
+                       p.key_version,p.enabled,p.name FROM ai_model m JOIN ai_provider p ON p.id=m.provider_id
                 WHERE p.user_id=? AND m.id=? FOR UPDATE
                 """).params(user, model).query((rs, n) -> {
-                    boolean compatible = false;
-                    for (var cap : decode(rs.getString(3))) compatible |= PURPOSES.get(purpose).contains(cap.asText());
                     String protocol = rs.getString(6);
+                    boolean compatible = supportsPurpose(decode(rs.getString(3)), purpose)
+                            && (!"AGENT".equals(purpose) || supportsSubtitleProtocol(protocol, purpose));
                     boolean libreMatch = !LibreTranslateClient.PROTOCOL.equals(protocol)
                             || ("TRANSLATION".equals(purpose) && LibreTranslateClient.MODEL_ID.equals(rs.getString(2)));
                     if (!compatible || !libreMatch || !rs.getBoolean(4) || !rs.getBoolean(10)) {
                         throw ApiException.badRequest("INVALID_BINDING", "模型未启用或缺少此用途所需的能力");
                     }
                     return new ModelSnapshot(rs.getString(1), rs.getString(2), rs.getString(5), rs.getString(6),
-                            rs.getString(7), rs.getLong(8), rs.getInt(9));
+                            rs.getString(7), rs.getLong(8), rs.getInt(9), rs.getString(11));
                 }).optional().orElseThrow(ApiException::notFound);
     }
 
@@ -295,6 +314,14 @@ public class ProviderService {
         boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE provider_id=? AND id=? AND enabled=TRUE")
                 .params(provider, modelNumber).query(Long.class).single() == 1;
         if (!linked) throw ApiException.notFound();
+        var usage = new OpenAiClient.UsageContext(user, null, provider, credentials.view().name(), "CONNECTION_TEST");
+        if ("AGENT".equals(purpose)) {
+            if (!supportsPurpose(model.capabilities(), "AGENT")) {
+                throw ApiException.badRequest("INVALID_MODEL_CAPABILITY", "基座模型须支持文本和视觉输入");
+            }
+            remote.testVision(config, model.modelIdentifier(), usage);
+            return Map.of("status", "OK", "message", "基座模型已通过图片与结构化输出短测", "modelIdentifier", model.modelIdentifier());
+        }
         String capability = "ASR".equals(purpose) ? "ASR" : "TEXT";
         boolean supported = false;
         for (var value : model.capabilities()) {
@@ -304,10 +331,10 @@ public class ProviderService {
             throw ApiException.badRequest("INVALID_MODEL_CAPABILITY", "模型没有测试所需的能力");
         }
         if ("ASR".equals(capability)) {
-            remote.testTranscription(config, model.modelIdentifier());
+            remote.testTranscription(config, model.modelIdentifier(), usage);
             return Map.of("status", "OK", "message", "语音模型已通过带时间戳接口测试", "modelIdentifier", model.modelIdentifier());
         }
-        remote.text(config, model.modelIdentifier(), "Reply with only OK.");
+        remote.text(config, model.modelIdentifier(), "Reply with only OK.", usage, null);
         return Map.of("status", "OK", "message", "模型文本调用成功", "modelIdentifier", model.modelIdentifier());
     }
 
@@ -319,10 +346,7 @@ public class ProviderService {
         var provider = credentials.view();
         boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE id=? AND provider_id=?")
                 .params(modelId, providerId).query(Long.class).single() == 1;
-        boolean capable = false;
-        for (JsonNode capability : model.capabilities()) {
-            capable |= PURPOSES.get(purpose).contains(capability.asText());
-        }
+        boolean capable = supportsPurpose(model.capabilities(), purpose);
         if (!linked || !capable || !model.enabled() || !provider.enabled()
                 || !supportsSubtitleProtocol(provider.apiProtocol(), purpose)
                 || !provider.apiProtocol().equals(snapshot.path("apiProtocol").asText("OPENAI_COMPATIBLE"))

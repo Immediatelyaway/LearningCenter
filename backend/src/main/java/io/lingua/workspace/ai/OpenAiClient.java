@@ -3,25 +3,54 @@ package io.lingua.workspace.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import javax.imageio.ImageIO;
 import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 @Component
 class OpenAiClient {
+    private static final String JPEG_DATA_URL = "data:image/jpeg;base64,";
+    private static final int MAX_IMAGE_BYTES = 512 * 1024;
+    private static final int MAX_BODY_IMAGE_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_FRAMES = 24;
+
+    record VisionImage(String label, String dataUrl) {}
+    record UsageContext(long userId, Long taskId, Long providerId, String providerName, String purpose) {
+        static UsageContext snapshot(long user, Long task, JsonNode model, String purpose) {
+            long provider = model.path("providerId").asLong(0);
+            return new UsageContext(user, task, provider > 0 ? provider : null,
+                    model.path("providerName").asText(null), purpose);
+        }
+    }
+
     private final ObjectMapper json;
     private final ProviderHttpClient http;
+    private final ModelUsage usage;
 
     OpenAiClient(ObjectMapper json, ProviderHttpClient http) {
+        this(json, http, null);
+    }
+
+    @Autowired
+    OpenAiClient(ObjectMapper json, ProviderHttpClient http, ModelUsage usage) {
         this.json = json;
         this.http = http;
+        this.usage = usage;
     }
 
     JsonNode models(ProviderService.Connection config) {
@@ -29,29 +58,124 @@ class OpenAiClient {
     }
 
     String text(ProviderService.Connection config, String model, String prompt) {
-        JsonNode body = json.valueToTree(Map.of("model", model, "messages", new Object[]{
-                Map.of("role", "user", "content", prompt)
-        }));
-        JsonNode result = http.request(config, "/chat/completions", new StringEntity(body.toString(), ContentType.APPLICATION_JSON)).path("choices").path(0).path("message").path("content");
+        return text(config, model, prompt, null, null);
+    }
+
+    String text(ProviderService.Connection config, String model, String prompt, UsageContext measure, Runnable checkCancelled) {
+        return chat(config, model, prompt, measure, checkCancelled);
+    }
+
+    String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
+                  UsageContext measure, Runnable checkCancelled) {
+        if (images.size() > MAX_FRAMES || prompt.length() > 160_000) throw invalidVisionInput();
+        var content = json.createArrayNode();
+        content.addObject().put("type", "text").put("text", prompt + "\nReply with one valid JSON object and no other text.");
+        int imageBytes = 0;
+        for (var image : images) {
+            String url = image.dataUrl();
+            if (url == null || !url.startsWith(JPEG_DATA_URL)
+                    || url.length() > JPEG_DATA_URL.length() + (MAX_IMAGE_BYTES + 2) / 3 * 4
+                    || image.label() == null || image.label().length() > 250) throw invalidVisionInput();
+            try {
+                byte[] jpeg = Base64.getDecoder().decode(url.substring(JPEG_DATA_URL.length()));
+                if (jpeg.length < 4 || jpeg.length > MAX_IMAGE_BYTES || (jpeg[0] & 0xff) != 0xff || (jpeg[1] & 0xff) != 0xd8) {
+                    throw invalidVisionInput();
+                }
+                imageBytes += jpeg.length;
+            } catch (IllegalArgumentException invalid) {
+                throw invalidVisionInput();
+            }
+            if (imageBytes > MAX_BODY_IMAGE_BYTES) throw invalidVisionInput();
+            content.addObject().put("type", "text").put("text", image.label());
+            content.addObject().put("type", "image_url").putObject("image_url").put("url", url);
+        }
+        return chat(config, model, content, measure, checkCancelled);
+    }
+
+    private String chat(ProviderService.Connection config, String model, Object content, UsageContext measure,
+                        Runnable checkCancelled) {
+        var body = json.valueToTree(Map.of("model", model, "messages", List.of(Map.of("role", "user", "content", content))));
+        var response = measured(measure, model, checkCancelled, () -> http.request(config, "/chat/completions",
+                new StringEntity(body.toString(), ContentType.APPLICATION_JSON), checkCancelled));
+        JsonNode result = response.path("choices").path(0).path("message").path("content");
         if (!result.isTextual()) throw remoteError("AI_RESPONSE_INVALID", "供应商未返回预期的文本响应");
         return result.asText();
     }
 
     JsonNode transcribe(ProviderService.Connection config, String model, String language, Path audio) {
-        return http.request(config, "/audio/transcriptions", transcription(model, language)
-                .addBinaryBody("file", audio.toFile(), ContentType.create("audio/wav"), "audio.wav").build());
+        return transcribe(config, model, language, audio, null, null);
+    }
+
+    JsonNode transcribe(ProviderService.Connection config, String model, String language, Path audio,
+                        UsageContext measure, Runnable checkCancelled) {
+        return measured(measure, model, checkCancelled, () -> http.request(config, "/audio/transcriptions",
+                transcription(model, language).addBinaryBody("file", audio.toFile(), ContentType.create("audio/wav"),
+                        "audio.wav").build(), checkCancelled));
     }
 
     void testTranscription(ProviderService.Connection config, String model) {
+        testTranscription(config, model, null);
+    }
+
+    void testTranscription(ProviderService.Connection config, String model, UsageContext measure) {
         byte[] sample = new byte[44 + 32_000];
         ByteBuffer.wrap(sample).order(ByteOrder.LITTLE_ENDIAN)
                 .put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(sample.length - 8)
                 .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16)
                 .putShort((short) 1).putShort((short) 1).putInt(16_000).putInt(32_000)
                 .putShort((short) 2).putShort((short) 16).put("data".getBytes(StandardCharsets.US_ASCII)).putInt(32_000);
-        JsonNode result = http.request(config, "/audio/transcriptions", transcription(model, "en")
-                .addBinaryBody("file", sample, ContentType.create("audio/wav"), "connection-test.wav").build());
+        JsonNode result = measured(measure, model, null, () -> http.request(config, "/audio/transcriptions",
+                transcription(model, "en").addBinaryBody("file", sample, ContentType.create("audio/wav"),
+                        "connection-test.wav").build()));
         WhisperAsrAdapter.parse(result, 0, 1000);
+    }
+
+    void testVision(ProviderService.Connection config, String model, UsageContext measure) {
+        String sample;
+        try (var bytes = new ByteArrayOutputStream()) {
+            var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB);
+            var graphics = image.createGraphics();
+            try {
+                graphics.setColor(java.awt.Color.RED);
+                graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
+            } finally {
+                graphics.dispose();
+            }
+            if (!ImageIO.write(image, "jpeg", bytes)) throw new IOException("JPEG writer unavailable");
+            sample = JPEG_DATA_URL + Base64.getEncoder().encodeToString(bytes.toByteArray());
+        } catch (IOException error) {
+            throw new IllegalStateException("Cannot create vision test image", error);
+        }
+        String result = vision(config, model, """
+                What is the dominant color of the image? Return a JSON object with one key "color".
+                Choose the color value in English from red, green, blue, black or white.
+                """, List.of(new VisionImage("Test image", sample)), measure, null).strip();
+        int newline = result.indexOf('\n');
+        if (result.startsWith("```") && result.endsWith("```") && newline > 0) {
+            result = result.substring(newline + 1, result.length() - 3).strip();
+        }
+        try {
+            JsonNode decoded = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(result);
+            if (decoded != null && "red".equalsIgnoreCase(decoded.path("color").asText().strip())) return;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {}
+        throw remoteError("AI_VISION_TEST_FAILED", "模型未能识别测试图片并返回约定的 JSON，请检查模型是否支持图像输入");
+    }
+
+    private JsonNode measured(UsageContext measure, String model, Runnable checkCancelled, Supplier<JsonNode> call) {
+        if (checkCancelled != null) checkCancelled.run();
+        JsonNode response = null;
+        try {
+            response = call.get();
+        } finally {
+            if (usage != null) usage.record(measure, model, response);
+        }
+        if (checkCancelled != null) checkCancelled.run();
+        return response;
+    }
+
+    private static ApiException invalidVisionInput() {
+        return ApiException.badRequest("AI_VISION_INPUT_INVALID", "视频取样图片超出模型请求范围或格式无效");
     }
 
     private MultipartEntityBuilder transcription(String model, String language) {

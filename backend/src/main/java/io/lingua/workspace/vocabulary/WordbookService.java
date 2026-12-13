@@ -1,5 +1,6 @@
 package io.lingua.workspace.vocabulary;
 
+import io.lingua.workspace.media.MediaAccessService;
 import io.lingua.workspace.common.ApiException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,7 +42,7 @@ public class WordbookService {
     public record Filters(String q, String category, String masteryStatus, String tagId, String videoId, String from,
                           String to) {}
     public record Context(String id, String videoId, String videoTitle, String trackId, String segmentId,
-                          long startMs, String learningText, String nativeText) {}
+                          long startMs, String learningText, String nativeText, String coverUrl) {}
     public record Word(String id, String entryId, String lemma, String language, String masteryStatus,
                        String customDefinition, String note, Instant createdAt, Instant lastReviewedAt,
                        List<String> tagIds, List<Context> contexts, DictionaryService.Entry entry) {}
@@ -333,13 +334,16 @@ public class WordbookService {
         var entries = dictionary.entries(words.stream().map(Word::entryId).filter(Objects::nonNull).toList())
                 .stream().collect(Collectors.toMap(DictionaryService.Entry::id, e -> e));
         var contexts = group(jdbc.sql("""
-                SELECT c.user_word_id,c.id,v.id AS video_id,v.title,c.track_id,c.segment_key,c.start_ms,c.learning_text,c.native_text
+                SELECT c.user_word_id,c.id,v.id AS video_id,v.title,c.track_id,c.segment_key,c.start_ms,c.learning_text,c.native_text,
+                       m.id AS cover_id,m.storage_key AS cover_key
                 FROM user_word_context c LEFT JOIN video v ON v.id=c.video_id AND v.user_id=:user AND v.deleted_at IS NULL
+                LEFT JOIN media_asset m ON m.video_id=v.id AND m.user_id=:user AND m.asset_type='COVER' AND m.status='READY'
                 WHERE c.user_word_id IN (:ids) ORDER BY c.created_at,c.id
                 """).param("user", user).param("ids", ids)
                 .query((rs, row) -> new Ref<>(rs.getString(1), new Context(rs.getString("id"), rs.getString("video_id"),
                         rs.getString("title"), rs.getString("track_id"), rs.getString("segment_key"), rs.getLong("start_ms"),
-                        rs.getString("learning_text"), rs.getString("native_text")))).list());
+                        rs.getString("learning_text"), rs.getString("native_text"),
+                        MediaAccessService.coverUrl(rs.getString("cover_id"), rs.getString("cover_key"))))).list());
         var tags = group(jdbc.sql("SELECT user_word_id,tag_id FROM word_tag WHERE user_word_id IN (:ids) ORDER BY tag_id")
                 .param("ids", ids).query((rs, row) -> new Ref<>(rs.getString(1), rs.getString(2))).list());
         return words.stream().map(w -> new Word(w.id(), w.entryId(), w.lemma(), w.language(), w.masteryStatus(),

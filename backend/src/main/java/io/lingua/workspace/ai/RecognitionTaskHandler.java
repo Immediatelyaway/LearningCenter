@@ -28,10 +28,11 @@ class RecognitionTaskHandler implements TaskHandler {
     private final SubtitleTranslation translation;
     private final ProviderService providers;
     private final boolean testEnabled;
+    private final AgentRecognitionEngine agent;
 
     RecognitionTaskHandler(ObjectMapper json, JdbcClient jdbc, MediaAccessService media, SubtitleService subtitles,
                            RecognitionService recognition, TestRecognitionEngine test, WhisperAsrAdapter whisper,
-                           TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers,
+                           TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers, AgentRecognitionEngine agent,
                            @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.json = json;
         this.jdbc = jdbc;
@@ -44,6 +45,7 @@ class RecognitionTaskHandler implements TaskHandler {
         this.translation = translation;
         this.providers = providers;
         this.testEnabled = testEnabled;
+        this.agent = agent;
     }
 
     @Override
@@ -56,7 +58,8 @@ class RecognitionTaskHandler implements TaskHandler {
         boolean speech = engine.equals(WhisperAsrAdapter.ENGINE);
         boolean picture = engine.equals(TesseractSubtitleAdapter.ENGINE);
         boolean remote = engine.equals(WhisperAsrAdapter.PROVIDER_ENGINE);
-        if (!(remote || speech && whisper.configured() || picture && ocr.configured() || engine.equals("TEST") && testEnabled)) {
+        boolean intelligent = engine.equals(AgentRecognitionEngine.ENGINE);
+        if (!(intelligent || remote || speech && whisper.configured() || picture && ocr.configured() || engine.equals("TEST") && testEnabled)) {
             throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "所选识别引擎未配置");
         }
         long track = task.input().path("trackId").asLong();
@@ -65,10 +68,51 @@ class RecognitionTaskHandler implements TaskHandler {
         long total = end - request.startMs();
         var context = new RecognitionEngine.Context(Long.toString(task.id()), media.original(task.userId(), task.resourceId()),
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
-        if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote);
+        if (intelligent) runAgent(execution, request, context, track, total);
+        else if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote);
         else runTest(execution, request, context, track, total);
         execution.emit("STAGE_CHANGED", "FINALIZING", 99, total, total, null, json.createObjectNode());
         return json.createObjectNode().put("trackId", Long.toString(track)).put("engine", engine);
+    }
+
+    private void runAgent(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
+                          long track, long total) throws InterruptedException {
+        var task = execution.task();
+        var model = context.modelSnapshot().path("AGENT");
+        var config = context.modelSnapshot().path("agent");
+        var profile = AgentRecognitionEngine.profile(config.path("strength").asText("BALANCED"));
+        var checkpoint = execution.checkpoint();
+        long position = checkpoint.path("nextAgentMs").asLong(context.startMs());
+        int count = checkpoint.path("segmentCount").asInt();
+        while (position < context.endMs()) {
+            execution.checkCancelled();
+            long next = Math.min(position + profile.windowMs(), context.endMs());
+            var connection = providers.subtitleConnection(task.userId(), model, "AGENT");
+            long complete = position - context.startMs();
+            int prior = count;
+            var rows = agent.recognizeWindow(request, context, position, next, profile, connection,
+                    model.path("modelIdentifier").asText(), config.path("translate").asBoolean(), task.userId(), task.id(), stage -> {
+                        int progress = (int) (complete * 98 / total);
+                        execution.emit("STAGE_CHANGED", stage, progress, complete, total, prior, json.createObjectNode());
+                    });
+            count += rows.size();
+            int confirmed = count;
+            long processed = next - context.startMs();
+            int progress = (int) (processed * 98 / total);
+            execution.atomic(() -> {
+                int written = prior;
+                for (var row : rows) {
+                    var withTaskKey = new SubtitleDocument.Segment(taskSegmentId(execution, row.id()), row.startMs(), row.endMs(),
+                            row.learningText(), row.nativeText(), row.sources(), row.speaker(), row.confidence(),
+                            row.status(), row.revision(), row.wordTimings(), row.evidenceRefs(), row.metadata(), null);
+                    publish(execution, task.userId(), track, "AGENT_RECOGNITION", progress, processed, total, ++written, withTaskKey);
+                }
+                execution.checkpoint(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed));
+                execution.emit("PROGRESS", "AGENT_RECOGNITION", progress, processed, total, confirmed, json.createObjectNode());
+            });
+            position = next;
+        }
+        if (count == 0) throw ApiException.badRequest("AGENT_NO_SUBTITLES", "选定范围内未识别到有依据的字幕或对白");
     }
 
     private void runTest(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
@@ -129,7 +173,8 @@ class RecognitionTaskHandler implements TaskHandler {
             } else if (remote) {
                 var connection = providers.subtitleConnection(user, audioModel, "ASR");
                 result = whisper.transcribeProvider(context.authorizedMedia(), position, next, request.learningLanguage(),
-                        context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText());
+                        context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText(),
+                        OpenAiClient.UsageContext.snapshot(user, execution.task().id(), audioModel, "ASR"));
             } else {
                 result = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
                         context.checkCancelled());
@@ -172,8 +217,8 @@ class RecognitionTaskHandler implements TaskHandler {
             var original = subtitles.generatedSegments(user, track, page, pageSize);
             var missing = original.stream().filter(row -> proofread ? row.revision() == 1 : row.nativeText().isBlank()).toList();
             if (missing.isEmpty()) continue;
-            var processed = proofread ? translation.proofread(user, model, request, missing)
-                    : translation.translate(user, model, request, missing, execution::checkCancelled);
+            var processed = proofread ? translation.proofread(user, execution.task().id(), model, request, missing, execution::checkCancelled)
+                    : translation.translate(user, execution.task().id(), model, request, missing, execution::checkCancelled);
             int progress = start + (int) (13L * Math.min(count, page * (long) pageSize) / count);
             execution.atomic(() -> {
                 for (int i = 0; i < missing.size(); i++) {

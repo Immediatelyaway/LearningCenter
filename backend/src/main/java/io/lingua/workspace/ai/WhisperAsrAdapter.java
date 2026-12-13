@@ -62,8 +62,14 @@ class WhisperAsrAdapter {
     List<RecognitionEngine.RawSegment> transcribeProvider(Path media, long from, long to, String languageTag,
                                                          Runnable checkCancelled, ProviderService.Connection config,
                                                          String modelId) throws InterruptedException {
+        return transcribeProvider(media, from, to, languageTag, checkCancelled, config, modelId, null);
+    }
+
+    List<RecognitionEngine.RawSegment> transcribeProvider(Path media, long from, long to, String languageTag,
+                                                         Runnable checkCancelled, ProviderService.Connection config,
+                                                         String modelId, OpenAiClient.UsageContext usage) throws InterruptedException {
         return transcribeWindow(media, from, to, languageTag, checkCancelled,
-                (audio, language) -> remote.transcribe(config, modelId, language, audio));
+                (audio, language) -> remote.transcribe(config, modelId, language, audio, usage, checkCancelled));
     }
 
     @FunctionalInterface

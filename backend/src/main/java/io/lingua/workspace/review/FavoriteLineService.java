@@ -1,5 +1,6 @@
 package io.lingua.workspace.review;
 
+import io.lingua.workspace.media.MediaAccessService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
@@ -14,11 +15,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class FavoriteLineService {
     record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
-                Instant createdAt, boolean videoAvailable, boolean playable) {}
+                Instant createdAt, boolean videoAvailable, boolean playable, String coverUrl) {}
     record Page(List<Line> items, long total) {}
 
     private static final String COLUMNS = """
             SELECT f.*,v.id IS NOT NULL AS video_available,
+                cover.id AS cover_id,cover.storage_key AS cover_key,
                 v.id IS NOT NULL AND v.media_status='READY' AND EXISTS (
                     SELECT 1 FROM media_asset m WHERE m.video_id=v.id AND m.user_id=f.user_id AND m.status='READY'
                         AND (m.asset_type='PLAYBACK' OR (m.asset_type='ORIGINAL' AND m.mime_type='video/mp4'))
@@ -27,6 +29,8 @@ class FavoriteLineService {
     private static final String OWNED = """
             FROM favorite_line f LEFT JOIN video v
               ON v.id=f.source_video_id AND v.user_id=f.user_id AND v.deleted_at IS NULL
+            LEFT JOIN media_asset cover ON cover.video_id=v.id AND cover.user_id=f.user_id
+                AND cover.asset_type='COVER' AND cover.status='READY'
             WHERE f.user_id=:user
             """;
     private static final String TEXT_FILTER = """
@@ -125,7 +129,8 @@ class FavoriteLineService {
         return new Line(rs.getString("id"), rs.getString("segment_id"), rs.getString("context_id"), snapshot,
                 rs.getTimestamp("created_at").toInstant(), rs.getBoolean("video_available"),
                 rs.getBoolean("media_available") && snapshot.startMs() != null && snapshot.endMs() != null
-                        && snapshot.endMs() > snapshot.startMs());
+                        && snapshot.endMs() > snapshot.startMs(),
+                MediaAccessService.coverUrl(rs.getString("cover_id"), rs.getString("cover_key")));
     }
 
     private String encode(ReviewSources.Snapshot snapshot) {

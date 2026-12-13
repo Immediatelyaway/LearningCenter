@@ -81,6 +81,23 @@ class SubtitleFormatsTest {
     }
 
     @Test
+    void jsonUsesEmbeddedLanguagesUntilImportOptionsOverrideThem() {
+        byte[] json = """
+                {"schemaVersion":"1.0","track":{"title":"字幕","learningLanguage":"fr","nativeLanguage":"zh-TW"},
+                 "segments":[{"startMs":0,"endMs":1000,"learningText":"Bonjour","nativeText":"你好"}]}
+                """.getBytes(StandardCharsets.UTF_8);
+        var embedded = formats.parse("clip.json", json, "UTF-8", null, null, null, LEARNING, null, 5000L);
+        assertThat(embedded.track().learningLanguage()).isEqualTo("fr");
+        assertThat(embedded.track().nativeLanguage()).isEqualTo("zh-TW");
+        var overridden = formats.parse("clip.json", json, "UTF-8", "法语字幕",
+                "zh-CN", "fr-CA", LEARNING, null, 5000L);
+        assertThat(overridden.track().title()).isEqualTo("法语字幕");
+        assertThat(overridden.track().learningLanguage()).isEqualTo("fr-CA");
+        assertThat(overridden.track().nativeLanguage()).isEqualTo("zh-CN");
+        assertThat(overridden.segments().getFirst().learningText()).isEqualTo("Bonjour");
+    }
+
+    @Test
     void rejectsInvalidUnicodeOffsetsAndFractionalTimestamps() {
         var fractional = parse("clip.json", """
                 {"schemaVersion":"1.0","track":{"title":"测试"},"segments":[

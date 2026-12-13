@@ -51,6 +51,7 @@ workspace:
   ai:
     encryption-key: ${AI_ENCRYPTION_KEY:}
     allowed-private-hosts: ${AI_ALLOWED_PRIVATE_HOSTS:}
+    local-ollama-url: ${AI_LOCAL_OLLAMA_URL:}
     free-translation-enabled: ${AI_FREE_TRANSLATION_ENABLED:true}
     ocr-enabled: ${ASR_OCR_ENABLED:false}
     tesseract: ${ASR_TESSERACT_BIN:tesseract}

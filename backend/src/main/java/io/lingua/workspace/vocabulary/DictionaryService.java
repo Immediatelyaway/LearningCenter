@@ -28,7 +28,7 @@ public class DictionaryService {
     private static final String SOURCE_FIELDS = "s.name AS source_name,s.version AS source_version,s.license AS source_license,s.source_url";
     private static final String CATEGORY_FILTER = """
             AND e.id IN (SELECT ec.entry_id FROM dictionary_entry_category ec
-                JOIN vocabulary_category c ON c.id=ec.category_id WHERE c.code=:category)
+                JOIN vocabulary_category c ON c.id=ec.category_id WHERE c.code IN (:categories))
             """;
     private static final Pattern HAN_TEXT = Pattern.compile("\\p{IsHan}+");
 
@@ -70,7 +70,10 @@ public class DictionaryService {
         String predicate = " WHERE e.language=:language";
         if (category != null && !category.isBlank()) {
             predicate += " " + CATEGORY_FILTER;
-            parameters.put("category", category);
+            var categories = java.util.Arrays.stream(category.split(",")).map(String::strip)
+                    .filter(code -> !code.isEmpty()).distinct().toList();
+            if (categories.isEmpty() || categories.size() > 100) throw invalid("请选择 1–100 个词表");
+            parameters.put("categories", categories);
         }
         int limit = listLimit(size);
         long offset = offset(page, limit);

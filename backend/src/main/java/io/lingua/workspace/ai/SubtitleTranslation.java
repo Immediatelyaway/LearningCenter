@@ -29,6 +29,11 @@ class SubtitleTranslation {
 
     List<String> translate(long user, JsonNode model, RecognitionEngine.Request request,
                            List<SubtitleDocument.Segment> source, Runnable checkCancelled) {
+        return translate(user, null, model, request, source, checkCancelled);
+    }
+
+    List<String> translate(long user, Long task, JsonNode model, RecognitionEngine.Request request,
+                           List<SubtitleDocument.Segment> source, Runnable checkCancelled) {
         String protocol = model.path("apiProtocol").asText();
         String from = request.learningLanguage();
         String to = request.nativeLanguage();
@@ -47,11 +52,17 @@ class SubtitleTranslation {
                 input line in the same order. Reply with a JSON array of strings only. Keep terms and numbers intact.
                 JSON input:
                 """ + input;
-        return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt), source.size());
+        return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
+                OpenAiClient.UsageContext.snapshot(user, task, model, "TRANSLATION"), checkCancelled), source.size());
     }
 
     List<String> proofread(long user, JsonNode model, RecognitionEngine.Request request,
                            List<SubtitleDocument.Segment> source) {
+        return proofread(user, null, model, request, source, null);
+    }
+
+    List<String> proofread(long user, Long task, JsonNode model, RecognitionEngine.Request request,
+                           List<SubtitleDocument.Segment> source, Runnable checkCancelled) {
         var config = providers.subtitleConnection(user, model, "ASSISTANT");
         var input = json.valueToTree(Map.of("language", request.learningLanguage(),
                 "lines", source.stream().map(SubtitleDocument.Segment::learningText).toList()));
@@ -63,7 +74,8 @@ class SubtitleTranslation {
                 JSON input:
                 """ + input;
         try {
-            return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt), source.size());
+            return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
+                    OpenAiClient.UsageContext.snapshot(user, task, model, "ASSISTANT"), checkCancelled), source.size());
         } catch (ApiException error) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "PROOFREAD_FAILED",
                     "模型未能完成字幕校对，已保留识别原文，可从任务中心重试");

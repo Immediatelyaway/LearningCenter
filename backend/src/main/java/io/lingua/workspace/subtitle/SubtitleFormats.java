@@ -72,8 +72,12 @@ public class SubtitleFormats {
                         || !root.path("track").isObject() || !root.path("segments").isArray()) {
                     throw invalid("JSON 必须包含 schemaVersion 1.0、track 和 segments");
                 }
-                track = SubtitleDocument.validateTrack(
-                        mapper.treeToValue(root.path("track"), SubtitleDocument.Track.class), durationMs, "IMPORT");
+                var embedded = mapper.treeToValue(root.path("track"), SubtitleDocument.Track.class);
+                track = SubtitleDocument.validateTrack(new SubtitleDocument.Track(
+                        title == null || title.isBlank() ? embedded.title() : title,
+                        nativeLanguage == null || nativeLanguage.isBlank() ? embedded.nativeLanguage() : nativeLanguage,
+                        learningLanguage == null || learningLanguage.isBlank() ? embedded.learningLanguage() : learningLanguage,
+                        embedded.source(), embedded.durationMs()), durationMs, "IMPORT");
                 total = root.path("segments").size();
                 if (total > MAX_SEGMENTS) throw invalid("字幕条目最多 50000 条");
                 raw = new ArrayList<>(total);

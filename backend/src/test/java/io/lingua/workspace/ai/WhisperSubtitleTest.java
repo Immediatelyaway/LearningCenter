@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -55,7 +56,8 @@ class WhisperSubtitleTest {
         var model = json.createObjectNode().put("modelIdentifier", "proofread-fixture");
         var connection = new ProviderService.Connection("https://example.test", "fixture", 1000, 0);
         when(providers.subtitleConnection(14, model, "ASSISTANT")).thenReturn(connection);
-        when(remote.text(eq(connection), eq("proofread-fixture"), contains("english language lesson")))
+        var measure = new OpenAiClient.UsageContext(14, null, null, null, "ASSISTANT");
+        when(remote.text(eq(connection), eq("proofread-fixture"), contains("english language lesson"), eq(measure), isNull()))
                 .thenReturn("[\"English language lesson.\"]").thenReturn("[]");
         var request = new RecognitionEngine.Request("en", "en", RecognitionEngine.Mode.ASR,
                 null, null, null, 0, null, "NEW_TRACK", Map.of("engine", "WHISPER"));

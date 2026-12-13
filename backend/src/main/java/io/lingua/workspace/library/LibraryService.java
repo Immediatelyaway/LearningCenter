@@ -1,5 +1,6 @@
 package io.lingua.workspace.library;
 
+import io.lingua.workspace.media.MediaAccessService;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.storage.StorageCleanup;
 import java.sql.ResultSet;
@@ -589,10 +590,7 @@ public class LibraryService {
         result.put("favorited",row.getBoolean("favorited"));
         result.put("updatedAt",iso(row.getTimestamp("updated_at"))); result.put("createdAt",iso(row.getTimestamp("created_at")));
         result.put("deletedAt",iso(row.getTimestamp("deleted_at")));
-        String cover = row.getString("cover_id");
-        String coverKey = row.getString("cover_key");
-        String version = coverKey == null ? "" : "?v=" + coverKey.substring(coverKey.lastIndexOf('/') + 1);
-        result.put("coverUrl",cover == null ? null : "/api/v1/media/" + cover + "/content" + version);
+        result.put("coverUrl", MediaAccessService.coverUrl(row.getString("cover_id"), row.getString("cover_key")));
         return result;
     }
 

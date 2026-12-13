@@ -15,10 +15,22 @@ import org.springframework.stereotype.Component;
 @Component
 class ProviderAddress {
     private final Set<String> privateHosts;
+    private final URI localOllama;
 
-    ProviderAddress(@Value("${workspace.ai.allowed-private-hosts:}") String allowed) {
+    ProviderAddress(@Value("${workspace.ai.allowed-private-hosts:}") String allowed,
+                    @Value("${workspace.ai.local-ollama-url:}") String local) {
         privateHosts = Arrays.stream(allowed.split(",")).map(s -> s.strip().toLowerCase(Locale.ROOT))
                 .filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
+        localOllama = local.isBlank() ? null : URI.create(local.strip().replaceFirst("/+$", ""));
+        if (localOllama != null && (!"http".equals(localOllama.getScheme()) || localOllama.getHost() == null
+                || localOllama.getUserInfo() != null || localOllama.getQuery() != null || localOllama.getFragment() != null
+                || localOllama.getPort() <= 0 || localOllama.getPort() > 65535 || !"/v1".equals(localOllama.getRawPath()))) {
+            throw new IllegalArgumentException("AI_LOCAL_OLLAMA_URL must point to the configured HTTP service with /v1");
+        }
+    }
+
+    String localOllamaUrl() {
+        return localOllama == null ? "" : localOllama.toString();
     }
 
     URI parse(String input) {
@@ -27,7 +39,7 @@ class ProviderAddress {
             if (address.getHost() == null || address.getUserInfo() != null || address.getQuery() != null
                     || address.getFragment() != null || address.getPort() > 65535 || address.getPort() == 0
                     || !(address.getScheme().equalsIgnoreCase("https")
-                    || address.getScheme().equalsIgnoreCase("http") && privateAllowed(address.getHost()))) {
+                    || address.getScheme().equalsIgnoreCase("http") && privateAllowed(address))) {
                 throw rejected();
             }
             return address;
@@ -43,13 +55,15 @@ class ProviderAddress {
         } catch (UnknownHostException e) {
             throw ApiException.badRequest("AI_DNS_ERROR", "无法解析供应商域名");
         }
-        if (!privateAllowed(address.getHost()) && Arrays.stream(resolved).anyMatch(ip -> !isPublic(ip))) {
+        if (!privateAllowed(address) && Arrays.stream(resolved).anyMatch(ip -> !isPublic(ip))) {
             throw rejected();
         }
         return resolved;
     }
 
-    private boolean privateAllowed(String host) { return privateHosts.contains(host.toLowerCase(Locale.ROOT)); }
+    private boolean privateAllowed(URI address) {
+        return address.equals(localOllama) || privateHosts.contains(address.getHost().toLowerCase(Locale.ROOT));
+    }
 
     static boolean isPublic(InetAddress address) {
         if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()

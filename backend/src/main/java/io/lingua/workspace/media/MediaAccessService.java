@@ -28,6 +28,12 @@ public class MediaAccessService {
     private final StorageCleanup cleanup;
     private final TransactionTemplate tx;
 
+    public static String coverUrl(String id, String storageKey) {
+        if (id == null) return null;
+        String version = storageKey == null ? "" : "?v=" + storageKey.substring(storageKey.lastIndexOf('/') + 1);
+        return "/api/v1/media/" + id + "/content" + version;
+    }
+
     public record Asset(long id, String type, String key, String mimeType, long bytes, String originalFilename) {
         public String url() { return URL + id + "/content"; }
     }
