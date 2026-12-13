@@ -4,13 +4,18 @@ import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.subtitle.SubtitleDocument;
 import io.lingua.workspace.subtitle.SubtitleService;
 import io.lingua.workspace.vocabulary.WordbookService;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -21,9 +26,15 @@ import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.UNASSE
 import static io.lingua.workspace.learning.VideoVocabularyService.Mastery.UNLEARNED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
 @SpringBootTest
+@AutoConfigureMockMvc
 class VideoVocabularyIntegrationTest {
     @Container static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
 
@@ -38,21 +49,21 @@ class VideoVocabularyIntegrationTest {
     @Autowired SubtitleService subtitles;
     @Autowired WordbookService wordbook;
     @Autowired VideoVocabularyService vocabulary;
+    @Autowired MockMvc http;
 
     @Test
-    void reportsPrivateTokenCoverageFromTheSelectedTrackAndLiveWordbook() {
-        user(701);
-        user(702);
+    void reportsPrivateTokenCoverageFromTheCurrentTrackAndLiveWordbook() throws Exception {
+        createUser(701);
+        createUser(702);
         video(701);
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
         assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
         assertThat(vocabulary.practiceWords(701, 701).words()).isEmpty();
 
         long selected = track("Original", "en-US");
-        long alternative = track("French", "fr");
+        assertThat(track("French", "fr")).isEqualTo(selected);
         cue(selected, "first", 1000, "Challenges, challenge, unknown unknown 12.");
         cue(selected, "second", 3000, "Free tested.");
-        cue(alternative, "alternate", 1500, "Autrement.");
 
         changeMastery(701, "challenge", "MASTERED");
         changeMastery(701, "free", "LEARNING");
@@ -108,9 +119,17 @@ class VideoVocabularyIntegrationTest {
             assertThat(word.tagCodes()).contains("TOPIC_TEST", "CEFR_B1");
             assertThat(word.definitionNative()).contains("挑战");
         });
-        assertThat(practice.words()).noneMatch(word -> word.lemma().equals("autrement"));
         assertThatThrownBy(() -> vocabulary.practiceWords(702, 701)).isInstanceOf(ApiException.class);
-        subtitles.setCorpusTrack(701, 701, alternative);
+        byte[] frenchCue = "1\n00:00:01,500 --> 00:00:02,500\nAutrement.\n".getBytes(StandardCharsets.UTF_8);
+        http.perform(multipart("/api/v1/videos/701/subtitles/import")
+                .file(new MockMultipartFile("file", "French.srt", "text/plain", frenchCue))
+                .param("learningLanguage", "fr").param("nativeLanguage", "zh-CN")
+                .with(user("701").roles("USER")).with(csrf()))
+                .andExpect(status().isCreated());
+        assertThat(subtitles.list(701, 701)).singleElement().satisfies(track -> {
+            assertThat(track.id()).isEqualTo(Long.toString(selected));
+            assertThat(track.learningLanguage()).isEqualTo("fr");
+        });
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
         assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
         assertThat(vocabulary.practiceWords(701, 701).words()).isEmpty();
@@ -133,7 +152,7 @@ class VideoVocabularyIntegrationTest {
         wordbook.edit(user, Long.parseLong(word.id()), new WordbookService.Edit(null, null, status, null, null));
     }
 
-    private void user(long id) {
+    private void createUser(long id) {
         jdbc.sql("""
                 INSERT INTO sys_user(id,username,email,password_hash,nickname)
                 VALUES(:id,:username,:email,'test-fixture-hash',:username)
