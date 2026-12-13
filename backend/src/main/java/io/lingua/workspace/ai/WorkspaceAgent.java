@@ -496,7 +496,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     static boolean batchRequest(String text) {
-        return !text.matches("(?s).*(不要|不用|别|不需要|暂不).{0,12}(识别|生成|补字幕).*")
+        return !text.matches("(?s).*(不要|不用|(?<!识)别|不需要|暂不).{0,25}(识别|生成|补字幕).*")
                 && text.matches("(?s).*(所有|全部|批量|每个|每部|一键|批次).*")
                 && text.contains("字幕") && text.matches("(?s).*(识别|生成|补字幕|加字幕).*");
     }

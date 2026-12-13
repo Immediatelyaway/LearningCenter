@@ -28,6 +28,13 @@ class WorkspaceAgentRoutingTest {
     }
 
     @Test
+    void distinguishesUnrecognizedSubtitlesFromAnInstructionNotToRecognizeThem() {
+        assertThat(WorkspaceAgent.batchRequest("跟赛博朋克的所有未识别字幕的视频智能识别字幕")).isTrue();
+        assertThat(WorkspaceAgent.batchRequest("别为赛博朋克里所有未识别字幕的视频识别字幕")).isFalse();
+        assertThat(WorkspaceAgent.batchRequest("给拿货识别字幕")).isFalse();
+    }
+
+    @Test
     void sendsValidatedPngAsInlineImageAndPreservesPlainMarkdownAnswers() throws Exception {
         var json = new ObjectMapper();
         var received = new AtomicReference<JsonNode>();
