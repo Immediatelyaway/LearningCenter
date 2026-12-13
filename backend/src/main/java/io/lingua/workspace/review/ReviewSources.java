@@ -33,8 +33,12 @@ class ReviewSources {
         return switch (input.kind()) {
             case WORD -> word(user, required(input.wordId()));
             case CONTEXT -> context(user, required(input.contextId()));
-            case SENTENCE -> sentence(user, required(input.segmentId()), required(input.segmentRevision()));
+            case SENTENCE -> sentence(user, required(input.segmentId()), required(input.segmentRevision()), false);
         };
+    }
+
+    Source favoriteSentence(long user, long segmentId, long revision) {
+        return sentence(user, required(segmentId), required(revision), true);
     }
 
     private Source word(long user, long wordId) {
@@ -67,14 +71,15 @@ class ReviewSources {
         return new Source("context:" + contextId, word.id(), contextId, row.videoId(), snapshot);
     }
 
-    private Source sentence(long user, long segmentId, long revision) {
+    private Source sentence(long user, long segmentId, long revision, boolean allowPartial) {
         return jdbc.sql("""
                 SELECT v.id AS video_id,v.title,t.id AS track_id,t.learning_language,s.external_segment_key,
                        s.start_ms,s.end_ms,s.learning_text,s.native_text,s.revision
                 FROM subtitle_segment s JOIN subtitle_track t ON t.id=s.track_id
                 JOIN video v ON v.id=t.video_id AND v.user_id=t.user_id
-                WHERE v.user_id=? AND s.id=? AND v.deleted_at IS NULL AND t.status='READY' AND s.status='final'
-                """).params(user, segmentId).query((rs, n) -> {
+                WHERE v.user_id=? AND s.id=? AND v.deleted_at IS NULL AND s.status='final'
+                  AND (t.status='READY' OR (? AND t.status='PARTIAL'))
+                """).params(user, segmentId, allowPartial).query((rs, n) -> {
                     if (rs.getLong("revision") != revision) {
                         throw ApiException.conflict("REVIEW_SOURCE_CHANGED", "字幕已更新，请刷新后添加");
                     }

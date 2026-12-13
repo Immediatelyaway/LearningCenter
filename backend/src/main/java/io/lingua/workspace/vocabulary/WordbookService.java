@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -75,6 +76,22 @@ public class WordbookService {
         var ids = entryIds.stream().map(WordbookService::id).distinct().toList();
         return jdbc.sql("SELECT entry_id FROM user_word WHERE user_id=:user AND entry_id IN (:ids)")
                 .param("user", user).param("ids", ids).query(Long.class).list().stream().map(String::valueOf).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, List<String>> highlights(long user) {
+        var terms = new LinkedHashMap<String, List<String>>();
+        jdbc.sql("""
+                SELECT w.language, w.normalized_lemma AS term FROM user_word w WHERE w.user_id=:user
+                UNION DISTINCT
+                SELECT w.language, f.normalized_form FROM user_word w
+                JOIN dictionary_form f ON f.entry_id=w.entry_id WHERE w.user_id=:user
+                """).param("user", user).query(rs -> {
+                    while (rs.next()) terms.computeIfAbsent(rs.getString("language"), ignored -> new ArrayList<>())
+                            .add(rs.getString("term"));
+                    return terms;
+                });
+        return terms;
     }
 
     @Transactional(readOnly = true)

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -40,6 +41,11 @@ public class WordbookController {
     @GetMapping("/favorites")
     List<String> favorites(@RequestParam List<String> entryIds, Principal principal) {
         return words.favorites(Auth.userId(principal), entryIds);
+    }
+
+    @GetMapping("/highlights")
+    Map<String, List<String>> highlights(Principal principal) {
+        return words.highlights(Auth.userId(principal));
     }
 
     @PostMapping

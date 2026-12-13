@@ -21,8 +21,9 @@ public class TaskController {
 
     @GetMapping
     public Map<String, Object> list(Principal p, @RequestParam(required=false) String status,
+            @RequestParam(required=false) String type,
             @RequestParam(defaultValue="1") int page, @RequestParam(defaultValue="30") int size) {
-        return tasks.page(Auth.userId(p), status, page, size);
+        return tasks.page(Auth.userId(p), status, type, page, size);
     }
 
     @GetMapping("/{id}")

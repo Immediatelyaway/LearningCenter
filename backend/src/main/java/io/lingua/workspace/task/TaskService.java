@@ -92,13 +92,20 @@ public class TaskService {
             """).param("user", user).param("video", video).param("type", type).query(this::map).optional();
     }
 
-    public Map<String, Object> page(long user, String status, int page, int size) {
+    public Map<String, Object> page(long user, String status, String type, int page, int size) {
         int currentPage = Math.max(1, page);
         int pageSize = Math.clamp(size, 1, 100);
-        String condition = " WHERE user_id=:user" + (status == null || status.isBlank() ? "" : " AND status=:status");
+        String condition = " WHERE user_id=:user";
         Map<String,Object> params = new LinkedHashMap<>();
         params.put("user", user);
-        if (condition.endsWith("=:status")) params.put("status", status);
+        if (status != null && !status.isBlank()) {
+            condition += " AND status=:status";
+            params.put("status", status);
+        }
+        if (type != null && !type.isBlank()) {
+            condition += " AND type IN (:types)";
+            params.put("types", "MEDIA_PROCESS".equals(type) ? List.of("MEDIA_PROCESS", "UPLOAD_FINALIZE") : List.of(type));
+        }
         long total = db.sql("SELECT COUNT(*) FROM async_task" + condition).params(params).query(Long.class).single();
         var items = db.sql("SELECT * FROM async_task" + condition + " ORDER BY id DESC LIMIT :size OFFSET :offset")
             .params(params).param("size", pageSize).param("offset", (long) (currentPage - 1) * pageSize)

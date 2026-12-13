@@ -7,6 +7,7 @@ import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.subtitle.SubtitleDocument;
 import io.lingua.workspace.subtitle.SubtitleService;
 import io.lingua.workspace.vocabulary.WordbookService;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -14,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
@@ -38,10 +40,60 @@ class ReviewIntegrationTest {
 
     @Autowired JdbcClient db;
     @Autowired ReviewService review;
+    @Autowired FavoriteLineService favorites;
     @Autowired WordbookService wordbook;
     @Autowired SubtitleService subtitles;
 
     private final ReviewService.Filter all = new ReviewService.Filter(null, null, 1, 10);
+
+    @Test
+    void movesLegacySnapshotsToFavoritesAndIsolatesChangesFromOtherAccounts() throws Exception {
+        createUser(861);
+        createUser(862);
+        createVideo(861, 871);
+        var track = subtitles.createManual(861, 871,
+                new SubtitleDocument.Track("字幕", "zh-CN", "en", "MANUAL", 6500L));
+        long trackId = Long.parseLong(track.id());
+        var first = subtitles.createSegment(861, trackId, SubtitleDocument.Segment.recognized(
+                "legacy", 500, 1800, "Keep the legacy sentence.", "保留旧台词。", List.of("MANUAL"), "final", 1));
+        var second = subtitles.createSegment(861, trackId, SubtitleDocument.Segment.recognized(
+                "saved", 2100, 3800, "Keep the new sentence.", "保留新台词。", List.of("MANUAL"), "final", 1));
+        long firstId = Long.parseLong(first.resourceId());
+        long secondId = Long.parseLong(second.resourceId());
+        var word = wordbook.add(861, new WordbookService.Save("2", "significant", "en", null,
+                new WordbookService.ContextInput("871", track.id(), first.id(), first.startMs(), null, null)));
+        long context = Long.parseLong(word.contexts().getFirst().id());
+        review.add(861, new ReviewSources.AddItem(ReviewSources.Kind.SENTENCE, null, null, firstId, first.revision()));
+        review.add(861, new ReviewSources.AddItem(ReviewSources.Kind.CONTEXT, null, context, null, null));
+        review.add(861, new ReviewSources.AddItem(ReviewSources.Kind.WORD, Long.parseLong(word.id()), null, null, null));
+
+        var migration = new ClassPathResource("db/migration/V10__line_favorites.sql").getContentAsString(StandardCharsets.UTF_8);
+        db.sql(migration.substring(migration.indexOf("INSERT INTO favorite_line"))).update();
+        assertThat(favorites.list(861, "", 1, 10).total()).isEqualTo(2);
+        assertThat(favorites.contexts(861, List.of(context))).containsExactly(Long.toString(context));
+        assertThat(favorites.list(862, "", 1, 10).total()).isZero();
+        assertThatThrownBy(() -> favorites.videoSegments(862, 871)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> favorites.addSegment(862, secondId, second.revision())).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> favorites.addSegment(861, secondId, second.revision() + 1)).isInstanceOf(ApiException.class);
+
+        db.sql("UPDATE subtitle_track SET status='PARTIAL' WHERE id=?").param(trackId).update();
+        db.sql("UPDATE subtitle_segment SET status='draft' WHERE id=?").param(secondId).update();
+        assertThatThrownBy(() -> favorites.addSegment(861, secondId, second.revision())).isInstanceOf(ApiException.class);
+        db.sql("UPDATE subtitle_segment SET status='final' WHERE id=?").param(secondId).update();
+        var added = favorites.addSegment(861, secondId, second.revision());
+        assertThat(favorites.addSegment(861, secondId, second.revision()).id()).isEqualTo(added.id());
+        assertThat(favorites.videoSegments(861, 871)).containsExactlyInAnyOrder(first.resourceId(), second.resourceId());
+        assertThat(favorites.list(861, "新台词", 1, 10).items()).containsExactly(added);
+        favorites.remove(862, Long.parseLong(added.id()));
+        assertThat(favorites.list(861, "", 1, 10).total()).isEqualTo(3);
+
+        db.sql("DELETE FROM video WHERE id=871").update();
+        assertThat(favorites.list(861, "台词", 1, 10).items())
+                .hasSize(3).allMatch(line -> !line.videoAvailable() && !line.playable());
+        favorites.removeSource(861, "sentence:" + firstId);
+        assertThat(favorites.list(861, "", 1, 10).total()).isEqualTo(2);
+        assertThat(review.cards(861, all, false, "Asia/Shanghai").total()).isEqualTo(3);
+    }
 
     @Test
     void schedulesOnceUnderConcurrentRetriesAndKeepsTheOriginalSnapshotAfterDeletion() throws Exception {
