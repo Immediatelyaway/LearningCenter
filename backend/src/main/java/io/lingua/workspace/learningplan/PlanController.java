@@ -1,0 +1,46 @@
+package io.lingua.workspace.learningplan;
+
+import io.lingua.workspace.common.Auth;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.security.Principal;
+import java.time.LocalDate;
+import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/learning-plans")
+public class PlanController {
+    private final PlanService plans;
+
+    public PlanController(PlanService plans) {
+        this.plans = plans;
+    }
+
+    record Create(@NotBlank @Size(max = 160) String title, @Size(max = 4000) String notes,
+                  @NotNull LocalDate dueDate, String parentId, @Size(max = 300) List<String> videoIds) {}
+    record Update(@Size(max = 160) String title, @Size(max = 4000) String notes, LocalDate dueDate,
+                  @Size(max = 300) List<String> videoIds, PlanService.Status status) {}
+
+    @GetMapping
+    List<PlanService.Plan> calendar(Principal principal,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return plans.calendar(Auth.userId(principal), from, to);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    PlanService.Plan create(Principal principal, @Valid @RequestBody Create input) {
+        return plans.create(Auth.userId(principal), input);
+    }
+
+    @PatchMapping("/{id}")
+    PlanService.Plan update(Principal principal, @PathVariable long id, @Valid @RequestBody Update input) {
+        return plans.update(Auth.userId(principal), id, input);
+    }
+}

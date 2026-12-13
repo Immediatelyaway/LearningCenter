@@ -1,0 +1,117 @@
+package io.lingua.workspace.learningplan;
+
+import io.lingua.workspace.common.ApiException;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static io.lingua.workspace.learningplan.PlanService.Status.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest
+@Testcontainers(disabledWithoutDocker = true)
+class PlanIntegrationTest {
+    @Container static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    private static final LocalDate DECEMBER = LocalDate.of(2026, 12, 1);
+    private static final LocalDate JANUARY = DECEMBER.plusMonths(1);
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+    }
+
+    @Autowired PlanService plans;
+    @Autowired JdbcClient jdbc;
+
+    @Test
+    void returnsCalendarAncestorsAndCancelsOnlyPendingDescendants() {
+        user(781);
+        user(782);
+        var parent = create(781, "学习目标", JANUARY, null);
+        var first = create(781, "每天精听", DECEMBER.plusDays(5), parent.id());
+        var completed = create(781, "复习生词", DECEMBER.plusDays(7), first.id());
+        var grandchild = create(781, "复述", DECEMBER.plusDays(8), completed.id());
+        var independent = create(781, "新计划", JANUARY, null);
+        plans.update(781, Long.parseLong(completed.id()), status(COMPLETED));
+
+        var selected = plans.calendar(781, DECEMBER, DECEMBER.plusDays(6));
+        assertThat(selected).extracting(PlanService.Plan::id).containsExactly(first.id(), parent.id());
+        assertThat(plans.calendar(782, DECEMBER, JANUARY)).isEmpty();
+        assertThatThrownBy(() -> create(782, "其他账号", DECEMBER, parent.id()))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+        assertThatThrownBy(() -> plans.update(782, Long.parseLong(first.id()), status(CANCELLED)))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+
+        plans.update(781, Long.parseLong(parent.id()), status(CANCELLED));
+        assertThat(plans.calendar(781, DECEMBER, JANUARY))
+                .extracting(PlanService.Plan::status).containsExactly(CANCELLED, COMPLETED, CANCELLED, CANCELLED, PLANNED);
+        assertThat(plans.calendar(781, DECEMBER.plusDays(8), DECEMBER.plusDays(8)))
+                .extracting(PlanService.Plan::id).containsExactly(first.id(), completed.id(), grandchild.id(), parent.id());
+        assertThat(plans.calendar(781, JANUARY, JANUARY)).extracting(PlanService.Plan::id).containsExactly(parent.id(), independent.id());
+        assertThatThrownBy(() -> plans.update(781, Long.parseLong(completed.id()), status(PLANNED)))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("LEARNING_PLAN_PARENT_CANCELLED"));
+        assertThatThrownBy(() -> create(781, "已取消计划下的新增事项", DECEMBER, completed.id()))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("LEARNING_PLAN_PARENT_CANCELLED"));
+    }
+
+    @Test
+    void keepsOrderedVideoSnapshotsAfterPurgeAndRejectsForeignVideos() {
+        user(783);
+        user(784);
+        video(783, 791, "第一课", 34000L);
+        video(783, 792, "第二课", null);
+        video(784, 793, "其他账号的视频", null);
+
+        var item = plans.create(783, new PlanController.Create("精听", "跟读两次", DECEMBER, null, List.of("792", "791", "792")));
+        long id = Long.parseLong(item.id());
+        assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true),
+                new PlanService.Video("791", "第一课", 34000L, true));
+        assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, List.of("793"), null)))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
+
+        jdbc.sql("DELETE FROM video WHERE id=791").update();
+        jdbc.sql("UPDATE video SET title='第二课新标题',duration_ms=12000 WHERE id=792").update();
+        var changed = plans.update(783, id, new PlanController.Update("复习", "", JANUARY, List.of("791", "792"), null));
+        assertThat(changed.dueDate()).isEqualTo(JANUARY);
+        assertThat(changed.title()).isEqualTo("复习");
+        assertThat(changed.notes()).isEmpty();
+        assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false),
+                new PlanService.Video("792", "第二课新标题", 12000L, true));
+        assertThat(plans.calendar(783, DECEMBER, DECEMBER.plusDays(7))).isEmpty();
+        assertThat(plans.update(783, id, new PlanController.Update(null, null, null, List.of(), null)).videos()).isEmpty();
+    }
+
+    private PlanService.Plan create(long user, String title, LocalDate due, String parent) {
+        return plans.create(user, new PlanController.Create(title, "", due, parent, List.of()));
+    }
+
+    private PlanController.Update status(PlanService.Status status) {
+        return new PlanController.Update(null, null, null, null, status);
+    }
+
+    private void user(long id) {
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES (:id,:name,:email,'test-fixture-hash',:name)
+                """).param("id", id).param("name", "learn" + id).param("email", "learn" + id + "@example.invalid").update();
+        jdbc.sql("INSERT INTO library_folder(id,user_id,name,root_flag) VALUES (:id,:id,'资料库',TRUE)").param("id", id).update();
+    }
+
+    private void video(long user, long id, String title, Long duration) {
+        jdbc.sql("""
+                INSERT INTO video(id,user_id,folder_id,title,original_filename,size_bytes,duration_ms,media_status)
+                VALUES (:id,:user,:user,:title,'example.mp4',1000,:duration,'READY')
+                """).param("id", id).param("user", user).param("title", title).param("duration", duration).update();
+    }
+}
