@@ -183,6 +183,7 @@ public class RecognitionService {
             var settings = modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
                     .put("audioOnly", audioOnly);
             if (excerpt) settings.put("excerptOffsetMs", request.startMs());
+            if (agentRemoteSpeech && whisper.configured()) settings.put("fallbackWhisperModel", whisper.model());
         }
         if (picture) {
             var scan = TesseractSubtitleAdapter.Scan.parse(request.options().getOrDefault("ocrRegion", "BOTTOM"),

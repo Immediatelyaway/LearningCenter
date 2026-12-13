@@ -2,6 +2,7 @@ package io.lingua.workspace.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.media.MediaAccessService;
 import io.lingua.workspace.subtitle.SubtitleDocument;
@@ -84,6 +85,9 @@ class RecognitionTaskHandler implements TaskHandler {
         var profile = AgentRecognitionEngine.profile(config.path("strength").asText("BALANCED"));
         boolean audioOnly = config.path("audioOnly").asBoolean();
         var checkpoint = execution.checkpoint();
+        String fallback = config.path("fallbackWhisperModel").asText("");
+        RecognitionEngine.Context speechContext = checkpoint.path("localSpeech").asBoolean()
+                ? localSpeech(context, fallback) : context;
         long position = checkpoint.path("nextAgentMs").asLong(context.startMs());
         int count = checkpoint.path("segmentCount").asInt();
         while (position < context.endMs()) {
@@ -92,7 +96,9 @@ class RecognitionTaskHandler implements TaskHandler {
             var connection = providers.subtitleConnection(task.userId(), model, audioOnly ? "ASSISTANT" : "AGENT");
             long complete = position - context.startMs();
             int prior = count;
-            var rows = agent.recognizeWindow(request, context, position, next, profile, connection,
+            List<SubtitleDocument.Segment> rows;
+            try {
+                rows = agent.recognizeWindow(request, speechContext, position, next, profile, connection,
                     model.path("modelIdentifier").asText(), config.path("translate").asBoolean(), task.userId(), task.id(), stage -> {
                         int progress = (int) (complete * 98 / total);
                         var trace = json.createObjectNode().put("startMs", context.startMs() + complete)
@@ -101,6 +107,17 @@ class RecognitionTaskHandler implements TaskHandler {
                         if ("TRANSLATION".equals(stage)) trace.put("targetLanguage", request.nativeLanguage());
                         execution.emit("STAGE_CHANGED", stage, progress, complete, total, prior, trace);
                     });
+            } catch (ApiException failure) {
+                // Only a missing transcription route permits local recovery. Never change the chat model.
+                if (!"ASR_ENDPOINT_UNAVAILABLE".equals(failure.code()) || !audioOnly || speechContext != context
+                        || fallback.isBlank() || !context.modelSnapshot().path("ASR").isObject()) throw failure;
+                execution.checkCancelled();
+                speechContext = localSpeech(context, fallback);
+                execution.emit("STAGE_CHANGED", "ASR_LOCAL_FALLBACK", (int) (complete * 98 / total), complete,
+                        total, prior, json.createObjectNode().put("model", fallback).put("startMs", position));
+                continue; // Repeat this uncommitted window at the same absolute offset, then stay local.
+            }
+            boolean localFallback = speechContext != context;
             count += rows.size();
             int confirmed = count;
             long processed = next - context.startMs();
@@ -113,12 +130,24 @@ class RecognitionTaskHandler implements TaskHandler {
                             row.status(), row.revision(), row.wordTimings(), row.evidenceRefs(), row.metadata(), null);
                     publish(execution, task.userId(), track, "AGENT_RECOGNITION", progress, processed, total, ++written, withTaskKey);
                 }
-                execution.checkpoint(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed));
+                execution.checkpoint(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed)
+                        .put("localSpeech", localFallback));
                 execution.emit("PROGRESS", "AGENT_RECOGNITION", progress, processed, total, confirmed, json.createObjectNode());
             });
             position = next;
         }
         if (count == 0) throw ApiException.badRequest("AGENT_NO_SUBTITLES", "选定范围内未识别到有依据的字幕或对白");
+    }
+
+    private RecognitionEngine.Context localSpeech(RecognitionEngine.Context source, String model) {
+        if (model.isBlank() || !whisper.configured() || !model.equals(whisper.model())) {
+            throw ApiException.conflict("ASR_MODEL_CHANGED", "本地 Whisper 配置已变更，请重新发起识别");
+        }
+        ObjectNode snapshot = source.modelSnapshot().deepCopy();
+        snapshot.remove("ASR");
+        snapshot.put("whisperModel", model);
+        return new RecognitionEngine.Context(source.taskId(), source.authorizedMedia(), source.startMs(), source.endMs(),
+                source.checkCancelled(), snapshot);
     }
 
     private void runTest(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,

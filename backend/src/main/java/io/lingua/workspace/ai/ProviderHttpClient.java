@@ -159,6 +159,10 @@ class ProviderHttpClient {
                             }
                             throw remoteError("AI_RATE_LIMITED", "供应商暂时限制了请求频率");
                         }
+                        if ("/audio/transcriptions".equals(path) && (status == 404 || status == 405 || status == 501)) {
+                            throw remoteError("ASR_ENDPOINT_UNAVAILABLE", "供应商的语音转写接口不可用（HTTP " + status
+                                    + "）。请检查 /audio/transcriptions 和模型名称，或选择本地 Whisper 转写。");
+                        }
                         if (status == 400 || status == 422 || status == 501) {
                             String error = errorBody(response.getEntity());
                             if (error.contains("response_format") || error.contains("json_object") || error.contains("json mode")) {
