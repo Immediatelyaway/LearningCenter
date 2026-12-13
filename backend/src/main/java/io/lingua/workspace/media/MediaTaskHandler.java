@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -100,14 +99,10 @@ public class MediaTaskHandler implements TaskHandler {
             }
             if (!audioOnly && media.findType(user,video,"COVER").isEmpty()) {
                 execution.emit("STAGE_CHANGED","COVER",null,null,info.duration(),null,null);
-                double sample = Math.min(30, info.duration() * 0.12 / 1000);
-                for (double position : new double[]{sample, 0}) {
-                    run(execution,ffmpeg,List.of("-ss",String.format(Locale.ROOT,"%.3f",position),
-                        "-i",input.toString(),"-map","0:v:0","-frames:v","1",
-                        "-vf","scale=640:-2:force_original_aspect_ratio=decrease","-q:v","5","-y",cover.toString()));
-                    if (Files.isRegularFile(cover) && Files.size(cover) > 0) break;
-                    Files.deleteIfExists(cover);
-                }
+                // Decode from the start, skipping any embedded artwork or thumbnail streams.
+                run(execution,ffmpeg,List.of("-i",input.toString(),"-map","0:V:0","-frames:v","1",
+                    "-vf","scale=640:-2:force_original_aspect_ratio=decrease","-q:v","5","-y",cover.toString()));
+                if (Files.isRegularFile(cover) && Files.size(cover)==0) Files.deleteIfExists(cover);
             }
             String audioWaveform=null;
             if (audioOnly) {
@@ -120,7 +115,7 @@ public class MediaTaskHandler implements TaskHandler {
                     save(user,video,"PLAYBACK",playback,audioOnly ? "playback.m4a" : "playback.mp4",
                             audioOnly ? "audio/mp4" : "video/mp4");
                 }
-                if (Files.isRegularFile(cover) && media.findType(user,video,"COVER").isEmpty()) {
+                if (Files.isRegularFile(cover) && media.needsDefaultCover(user,video)) {
                     save(user,video,"COVER",cover,"cover.jpg","image/jpeg");
                 }
                 db.sql("""

@@ -23,7 +23,7 @@ public class PlanService {
 
     public record Plan(String id, String parentId, String title, String notes, LocalDate startDate, LocalDate dueDate,
                        Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {}
-    public record Video(String id, String title, Long durationMs, boolean available) {}
+    public record Video(String id, String title, Long durationMs, boolean available, String mediaKind) {}
     public record Detail(Plan plan, List<Plan> children, Plan parent, boolean cancelledAncestor, boolean canAddChild) {}
 
     private static final int MAX_PLAN_DEPTH = 8;
@@ -31,7 +31,7 @@ public class PlanService {
             SELECT p.id, p.parent_id, p.title, p.notes, p.start_date, p.due_date, p.status, p.created_at, p.updated_at,
                    pv.video_id, COALESCE(v.title,pv.saved_title) AS video_title,
                    CASE WHEN v.id IS NULL THEN pv.saved_duration_ms ELSE v.duration_ms END AS video_duration_ms,
-                   (v.id IS NOT NULL) AS video_available
+                   (v.id IS NOT NULL) AS video_available, v.media_kind
             FROM learning_plan p
             LEFT JOIN learning_plan_video pv ON pv.plan_id=p.id
             LEFT JOIN video v ON v.id=pv.video_id AND v.user_id=p.user_id AND v.deleted_at IS NULL
@@ -192,9 +192,9 @@ public class PlanService {
         // Keep existing references valid after video removal without accepting new references to removed videos.
         for (var video : previous) byId.put(video.id(), video);
         var accessibleVideos = jdbc.sql("""
-                SELECT id,title,duration_ms FROM video WHERE user_id=:user AND deleted_at IS NULL AND id IN (:ids)
+                SELECT id,title,duration_ms,media_kind FROM video WHERE user_id=:user AND deleted_at IS NULL AND id IN (:ids)
                 """).param("user", user).param("ids", ids).query((rs, row) ->
-                new Video(rs.getString("id"), rs.getString("title"), rs.getObject("duration_ms", Long.class), true)).list();
+                new Video(rs.getString("id"), rs.getString("title"), rs.getObject("duration_ms", Long.class), true, rs.getString("media_kind"))).list();
         for (var video : accessibleVideos) byId.put(video.id(), video);
         var selected = new ArrayList<Video>();
         for (long number : ids) {
@@ -273,7 +273,7 @@ public class PlanService {
                 }
                 var videoId = rs.getString("video_id");
                 if (videoId != null) plan.videos().add(new Video(videoId, rs.getString("video_title"),
-                        rs.getObject("video_duration_ms", Long.class), rs.getBoolean("video_available")));
+                        rs.getObject("video_duration_ms", Long.class), rs.getBoolean("video_available"), rs.getString("media_kind")));
             }
             return List.copyOf(hydrated.values());
         });

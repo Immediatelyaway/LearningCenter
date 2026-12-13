@@ -104,6 +104,12 @@ public class MediaAccessService {
         catch(JsonProcessingException error) { throw new IllegalStateException("Stored audio waveform is invalid",error); }
     }
 
+    // Called inside the processing task's write transaction. Serialize with manual cover changes.
+    boolean needsDefaultCover(long user, long video) {
+        library.lockUser(user);
+        return findType(user,video,"COVER").isEmpty();
+    }
+
     public Map<String,Object> cover(long user,long video,MultipartFile file) throws IOException {
         library.requireAvailableVideo(user,video);
         if (file.getSize()<=0 || file.getSize()>10*1024*1024) {

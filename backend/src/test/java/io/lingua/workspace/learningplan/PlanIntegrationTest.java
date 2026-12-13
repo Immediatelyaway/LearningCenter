@@ -116,13 +116,14 @@ class PlanIntegrationTest {
         user(784);
         video(783, 791, "第一课", 34000L);
         video(783, 792, "第二课", null);
+        jdbc.sql("UPDATE video SET media_kind='AUDIO',original_filename='example.mp3' WHERE id=792").update();
         video(784, 793, "其他账号的视频", null);
 
         var item = plans.create(783, new PlanController.Create("精听", "跟读两次", null, DECEMBER, null, List.of("792", "791", "792")));
         long id = Long.parseLong(item.id());
         assertThat(item.startDate()).isEqualTo(DECEMBER);
-        assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true),
-                new PlanService.Video("791", "第一课", 34000L, true));
+        assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true, "AUDIO"),
+                new PlanService.Video("791", "第一课", 34000L, true, "VIDEO"));
         assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, null, List.of("793"), null)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
 
@@ -132,8 +133,8 @@ class PlanIntegrationTest {
         assertThat(changed.dueDate()).isEqualTo(JANUARY);
         assertThat(changed.title()).isEqualTo("复习");
         assertThat(changed.notes()).isEmpty();
-        assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false),
-                new PlanService.Video("792", "第二课新标题", 12000L, true));
+        assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false, null),
+                new PlanService.Video("792", "第二课新标题", 12000L, true, "AUDIO"));
         assertThat(plans.calendar(783, DECEMBER, DECEMBER.plusDays(7))).isEmpty();
         assertThat(plans.update(783, id, new PlanController.Update(null, null, null, null, List.of(), null)).videos()).isEmpty();
     }

@@ -23,7 +23,8 @@ public class StudyService {
     public record ProgressInput(Long positionMs, Double playbackRate, Double volume, String activeTrackId, Boolean completed) {}
     public record Progress(String videoId, long positionMs, double playbackRate, double volume, String activeTrackId,
                            Instant lastStudiedAt, boolean completed) {}
-    public record Recent(String videoId, String title, Long durationMs, String mediaKind, String coverUrl, long positionMs, double playbackRate,
+    public record Recent(String videoId, String title, Long durationMs, String mediaKind, String coverUrl,
+                         String localFileKey, long sizeBytes, long positionMs, double playbackRate,
                          double volume, String activeTrackId, Instant lastStudiedAt, boolean completed) {}
     public record RecentPage(List<Recent> items, long total) {}
     public record NoteInput(Long positionMs, String content, String segmentId) {
@@ -78,7 +79,7 @@ public class StudyService {
                 WHERE p.user_id=:user AND v.deleted_at IS NULL
                 """;
         List<Recent> items = jdbc.sql("""
-                SELECT p.*, v.title, v.duration_ms, v.media_kind,
+                SELECT p.*, v.title, v.duration_ms, v.media_kind, v.local_file_key, v.size_bytes,
                        (SELECT MIN(a.id) FROM media_asset a WHERE a.video_id=v.id AND a.user_id=v.user_id
                         AND a.asset_type='COVER' AND a.status='READY') AS cover_id
                 """ + predicate + " ORDER BY p.last_studied_at DESC,p.video_id DESC LIMIT :size OFFSET :offset")
@@ -87,7 +88,8 @@ public class StudyService {
                     Progress p = mapProgress(rs, row);
                     String cover = rs.getString("cover_id");
                     return new Recent(p.videoId(), rs.getString("title"), rs.getObject("duration_ms", Long.class), rs.getString("media_kind"),
-                            cover == null ? null : "/api/v1/media/" + cover + "/content", p.positionMs(), p.playbackRate(),
+                            cover == null ? null : "/api/v1/media/" + cover + "/content", rs.getString("local_file_key"), rs.getLong("size_bytes"),
+                            p.positionMs(), p.playbackRate(),
                             p.volume(), p.activeTrackId(), p.lastStudiedAt(), p.completed());
                 }).list();
         long total = jdbc.sql("SELECT COUNT(*) " + predicate).param("user", user).query(Long.class).single();

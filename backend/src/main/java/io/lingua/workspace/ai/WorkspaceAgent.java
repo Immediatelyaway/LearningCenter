@@ -1191,7 +1191,7 @@ class WorkspaceAgent implements TaskHandler {
         var videos = details.putArray("videos");
         for (var item : list.items()) {
             videos.addObject().put("id",item.videoId()).put("title",item.title()).put("coverUrl",item.coverUrl())
-                    .put("durationMs",item.durationMs()).put("positionMs",item.positionMs());
+                    .put("mediaKind",item.mediaKind()).put("durationMs",item.durationMs()).put("positionMs",item.positionMs());
         }
         String answer = list.total() == 0 ? "目前还没有学习记录。"
                 : "最近学习记录有 **" + list.total() + "** 个视频。" + shown(list.total(),list.items().size());

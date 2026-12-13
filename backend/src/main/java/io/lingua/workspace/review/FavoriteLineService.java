@@ -17,12 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FavoriteLineService {
     public record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
-                Instant createdAt, boolean videoAvailable, boolean playable, String coverUrl) {}
+                Instant createdAt, boolean videoAvailable, boolean playable, String mediaKind, String coverUrl) {}
     public record Page(List<Line> items, long total) {}
     record GroupPage(List<List<Line>> items, long total) {}
 
     private static final String COLUMNS = """
-            SELECT f.*,v.id IS NOT NULL AS video_available,
+            SELECT f.*,v.id IS NOT NULL AS video_available,v.media_kind,
                 cover.id AS cover_id,cover.storage_key AS cover_key,
                 v.id IS NOT NULL AND v.media_status='READY' AND EXISTS (
                     SELECT 1 FROM media_asset m WHERE m.video_id=v.id AND m.user_id=f.user_id AND m.status='READY'
@@ -195,7 +195,7 @@ public class FavoriteLineService {
         return new Line(rs.getString("id"), rs.getString("segment_id"), rs.getString("context_id"), snapshot,
                 rs.getTimestamp("created_at").toInstant(), rs.getBoolean("video_available"),
                 rs.getBoolean("media_available") && snapshot.startMs() != null && snapshot.endMs() != null
-                        && snapshot.endMs() > snapshot.startMs(),
+                        && snapshot.endMs() > snapshot.startMs(), rs.getString("media_kind"),
                 MediaAccessService.coverUrl(rs.getString("cover_id"), rs.getString("cover_key")));
     }
 
