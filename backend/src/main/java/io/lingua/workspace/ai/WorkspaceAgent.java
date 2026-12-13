@@ -1778,10 +1778,7 @@ class WorkspaceAgent implements TaskHandler {
     private record ModelCall(ProviderService.Connection connection, OpenAiClient.UsageContext usage) {}
 
     private ModelCall modelCall(Context ctx, ProviderService.ModelSnapshot model, String purpose, List<OpenAiClient.ChatImage> images) {
-        var snapshot = json.createObjectNode().put("id",model.id()).put("providerId",model.providerId())
-                .put("modelIdentifier",model.modelIdentifier()).put("apiProtocol",model.protocol())
-                .put("providerRevision",model.configVersion()).put("keyVersion",model.keyVersion());
-        var connection = providers.subtitleConnection(ctx.user(),snapshot,"ASSISTANT");
+        var connection = providers.checkedConnection(ctx.user(),model,"ASSISTANT");
         var usage = new OpenAiClient.UsageContext(ctx.user(),ctx.execution().task().id(),longId(model.providerId()),model.providerName(),purpose);
         if (!images.isEmpty() && models(ctx.user()).items().stream().noneMatch(item -> item.id().equals(model.id()) && item.vision())) {
             throw ApiException.badRequest("AGENT_VISION_REQUIRED","请为图片选择支持视觉的基座模型。");

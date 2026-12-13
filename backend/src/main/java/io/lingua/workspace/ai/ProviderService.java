@@ -338,6 +338,13 @@ public class ProviderService {
         return Map.of("status", "OK", "message", "模型文本调用成功", "modelIdentifier", model.modelIdentifier());
     }
 
+    Connection checkedConnection(long user, ModelSnapshot model, String purpose) {
+        var snapshot = json.createObjectNode().put("id",model.id()).put("providerId",model.providerId())
+                .put("modelIdentifier",model.modelIdentifier()).put("apiProtocol",model.protocol())
+                .put("providerRevision",model.configVersion()).put("keyVersion",model.keyVersion());
+        return subtitleConnection(user,snapshot,purpose);
+    }
+
     Connection subtitleConnection(long user, JsonNode snapshot, String purpose) {
         long modelId = numericId(snapshot.path("id").asText());
         var model = model(user, modelId);
