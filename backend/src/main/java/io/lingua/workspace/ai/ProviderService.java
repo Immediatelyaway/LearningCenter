@@ -235,6 +235,11 @@ public class ProviderService {
     }
 
     private static boolean supportsPurpose(JsonNode capabilities, String purpose) {
+        // A per-request selection, deliberately absent from the set of persistent model bindings.
+        if ("DOCUMENT_VISION".equals(purpose)) {
+            for (var capability : capabilities) if ("VISION".equals(capability.asText())) return true;
+            return false;
+        }
         var accepted = PURPOSES.get(purpose);
         if (accepted == null) return false;
         var actual = new java.util.HashSet<String>();

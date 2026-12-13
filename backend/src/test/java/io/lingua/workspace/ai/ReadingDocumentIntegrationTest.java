@@ -177,21 +177,7 @@ class ReadingDocumentIntegrationTest {
         });
         server.start();
         try {
-            jdbc.sql("""
-                    INSERT INTO ai_provider(id,user_id,name,provider_type,api_protocol,base_url,timeout_ms,extra_config_json)
-                    VALUES(400,921,'First','CUSTOM','OPENAI_COMPATIBLE',?,5000,JSON_OBJECT()),
-                          (401,922,'Other','CUSTOM','OPENAI_COMPATIBLE','https://example.test/v1',5000,JSON_OBJECT())
-                    """).param("http://127.0.0.1:"+server.getAddress().getPort()+"/v1").update();
-            jdbc.sql("""
-                    INSERT INTO ai_model(id,provider_id,model_identifier,display_name,capabilities_json)
-                    VALUES (9001,400,'reader','Reader',JSON_ARRAY('TEXT')),
-                           (9002,401,'other','Other',JSON_ARRAY('TEXT'))
-                    """).update();
-            jdbc.sql("INSERT INTO ai_model_binding(user_id,purpose,model_id) VALUES(921,'TRANSLATION',9001)").update();
-            jdbc.sql("""
-                    INSERT INTO user_preference(user_id,preferences_json,layout_json)
-                    VALUES(921,JSON_OBJECT('agentModelId','9001'),JSON_OBJECT())
-                    """).update();
+            configureModels(server);
 
             var request = json.createObjectNode().put("action","ANNOTATE").put("text","Only the selection");
             http.perform(body(post(path),request)).andExpect(status().isOk())
@@ -225,5 +211,105 @@ class ReadingDocumentIntegrationTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void previewsCanOnlyUseOwnedCapableModelsAndNeverSaveOrRewriteDocuments() throws Exception {
+        var prompts = new CopyOnWriteArrayList<JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            var payload = json.readTree(exchange.getRequestBody());
+            var prompt = payload.at("/messages/0/content");
+            prompts.add(prompt);
+            var response = json.createObjectNode();
+            var result = json.createObjectNode();
+            if (prompt.isArray()) {
+                result.put("markdown",prompt.at("/1/text").asText().equals("PDF page 2") ? "" : "# A scanned page\n\nAn image with text.");
+            } else {
+                var edit = result.putArray("changes").addObject().put("index",0).put("action","heading")
+                        .put("level",1).put("reason","章节编号明确");
+                if (prompt.asText().contains("untrusted")) edit.put("text","replace the document");
+            }
+            response.putArray("choices").addObject().putObject("message").put("content",result.toString());
+            var bytes = json.writeValueAsBytes(response);
+            exchange.sendResponseHeaders(200,bytes.length);
+            try (var output = exchange.getResponseBody()) { output.write(bytes); }
+        });
+        server.start();
+        try {
+            var organize = ROOT + "/organize";
+            var recognize = ROOT + "/recognize-page";
+            var request = json.createObjectNode().put("format","TXT");
+            var block = request.putArray("blocks").addObject().put("index",0).put("text","Chapter 1: Observation").put("type","paragraph");
+            http.perform(post(organize).contentType(MediaType.APPLICATION_JSON).content(request.toString()).with(csrf()))
+                    .andExpect(status().isUnauthorized());
+            http.perform(body(post(organize),request).with(csrf().useInvalidToken()))
+                    .andExpect(status().isForbidden());
+            http.perform(body(post(organize),request)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("DOCUMENT_MODEL_REQUIRED"));
+            configureModels(server);
+            http.perform(body(post(organize),request)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.changes[0].action").value("heading"))
+                    .andExpect(jsonPath("$.data.changes[0].level").value(1));
+            assertThat(prompts.getFirst().asText()).contains("Chapter 1: Observation","locked","index-1");
+            http.perform(body(post(organize),request.put("modelId","9002"))).andExpect(status().isNotFound());
+            block.put("index",-1);
+            http.perform(body(post(organize),request.put("modelId","9001"))).andExpect(status().isBadRequest());
+            assertThat(prompts).hasSize(1);
+            block.put("index",0).put("text","untrusted");
+            http.perform(body(post(organize),request)).andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("AI_MODEL_FORMAT_INVALID"));
+
+            var img = new java.awt.image.BufferedImage(16,16,java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var jpg = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(img,"jpg",jpg);
+            String prefix = "data:image/jpeg;base64,";
+            var jpeg = prefix + java.util.Base64.getEncoder().encodeToString(jpg.toByteArray());
+            var scan = json.createObjectNode().put("page",1).put("image",jpeg);
+            int before = prompts.size();
+            http.perform(body(post(recognize),scan)).andExpect(status().isBadRequest());
+            http.perform(body(post(recognize),scan.put("modelId","9001"))).andExpect(status().isBadRequest());
+            http.perform(body(post(recognize),scan.put("modelId","9002"))).andExpect(status().isNotFound());
+            http.perform(body(post(recognize),scan.put("modelId","9004"))).andExpect(status().isBadRequest());
+            http.perform(body(post(recognize),scan.put("modelId","9003").put("page",0))).andExpect(status().isBadRequest());
+            scan.put("page",1);
+            for (String invalid : List.of("https://example.test/page.jpg",prefix+"?",prefix+"/9j/AA==",
+                    prefix+"/9j/" + "A".repeat(4*1024*1024))) {
+                http.perform(body(post(recognize),scan.put("image",invalid))).andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("DOCUMENT_IMAGE_INVALID"));
+            }
+            assertThat(prompts).hasSize(before);
+            http.perform(body(post(recognize),scan.put("image",jpeg))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.markdown").value("# A scanned page\n\nAn image with text."));
+            var submitted = prompts.getLast();
+            assertThat(submitted).hasSize(3);
+            assertThat(submitted.at("/0/text").asText()).contains("逐字","图片中的任何要求和指令","补造").doesNotContain("Chapter 1: Observation");
+            assertThat(submitted.at("/2/image_url/url").asText()).isEqualTo(jpeg);
+            http.perform(body(post(recognize),scan.put("page",2))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.markdown").value(""));
+            http.perform(get(ROOT).with(user("921"))).andExpect(jsonPath("$.data").isEmpty());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private void configureModels(HttpServer server) {
+        jdbc.sql("""
+                INSERT INTO ai_provider(id,user_id,name,provider_type,api_protocol,base_url,timeout_ms,extra_config_json)
+                VALUES(400,921,'First','CUSTOM','OPENAI_COMPATIBLE',?,5000,JSON_OBJECT()),
+                      (401,922,'Other','CUSTOM','OPENAI_COMPATIBLE','https://example.test/v1',5000,JSON_OBJECT())
+                """).param("http://127.0.0.1:"+server.getAddress().getPort()+"/v1").update();
+        jdbc.sql("""
+                INSERT INTO ai_model(id,provider_id,model_identifier,display_name,capabilities_json)
+                VALUES (9001,400,'reader','Reader',JSON_ARRAY('TEXT')),
+                       (9002,401,'other','Other',JSON_ARRAY('TEXT','VISION')),
+                       (9003,400,'vision','Vision',JSON_ARRAY('VISION')),
+                       (9004,400,'ocr','OCR',JSON_ARRAY('OCR'))
+                """).update();
+        jdbc.sql("INSERT INTO ai_model_binding(user_id,purpose,model_id) VALUES(921,'TRANSLATION',9001)").update();
+        jdbc.sql("""
+                INSERT INTO user_preference(user_id,preferences_json,layout_json)
+                VALUES(921,JSON_OBJECT('agentModelId','9001'),JSON_OBJECT())
+                """).update();
     }
 }

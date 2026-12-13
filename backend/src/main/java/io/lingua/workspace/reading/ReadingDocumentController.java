@@ -1,5 +1,6 @@
 package io.lingua.workspace.reading;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.lingua.workspace.ai.ReadingAssistant;
 import io.lingua.workspace.common.Auth;
 import java.security.Principal;
@@ -46,6 +47,17 @@ class ReadingDocumentController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Principal principal, @PathVariable long id) {
         documents.delete(Auth.userId(principal), id);
+    }
+
+    // Import previews operate entirely on the supplied batch. Only POST /documents persists a document.
+    @PostMapping("/organize")
+    JsonNode organize(Principal principal, @RequestBody JsonNode request) {
+        return assistant.organize(Auth.userId(principal),request);
+    }
+
+    @PostMapping("/recognize-page")
+    JsonNode recognizePage(Principal principal, @RequestBody JsonNode request) {
+        return assistant.recognizePage(Auth.userId(principal),request);
     }
 
     @PostMapping("/{id}/assist")

@@ -106,6 +106,22 @@ class OpenAiClient {
 
     String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
                   UsageContext measure, Runnable checkCancelled, boolean jsonMode) {
+        return vision(config,model,prompt,images,measure,checkCancelled,jsonMode,MAX_IMAGE_BYTES);
+    }
+
+    // A single rasterized document page needs more resolution than each video frame.
+    String documentPage(ProviderService.Connection config, String model, String prompt, VisionImage page,
+                        UsageContext measure, Runnable checkCancelled, boolean jsonMode) {
+        try {
+            return vision(config,model,prompt,List.of(page),measure,checkCancelled,jsonMode,3 * 1024 * 1024);
+        } catch (ApiException ex) {
+            if (!"AI_VISION_INPUT_INVALID".equals(ex.code())) throw ex;
+            throw ApiException.badRequest("DOCUMENT_IMAGE_INVALID","请提供不超过 3 MiB 的完整 JPEG 页面。");
+        }
+    }
+
+    private String vision(ProviderService.Connection config, String model, String prompt, List<VisionImage> images,
+                          UsageContext measure, Runnable checkCancelled, boolean jsonMode, int maxImageBytes) {
         if (images.size() > MAX_FRAMES || prompt.length() > 160_000) throw invalidVisionInput();
         var content = json.createArrayNode();
         content.addObject().put("type", "text").put("text", prompt + "\nReply with one valid JSON object and no other text.");
@@ -113,11 +129,13 @@ class OpenAiClient {
         for (var image : images) {
             String url = image.dataUrl();
             if (url == null || !url.startsWith(JPEG_DATA_URL)
-                    || url.length() > JPEG_DATA_URL.length() + (MAX_IMAGE_BYTES + 2) / 3 * 4
+                    || url.length() > JPEG_DATA_URL.length() + (maxImageBytes + 2) / 3 * 4
                     || image.label() == null || image.label().length() > 250) throw invalidVisionInput();
             try {
                 byte[] jpeg = Base64.getDecoder().decode(url.substring(JPEG_DATA_URL.length()));
-                if (jpeg.length < 4 || jpeg.length > MAX_IMAGE_BYTES || (jpeg[0] & 0xff) != 0xff || (jpeg[1] & 0xff) != 0xd8) {
+                if (jpeg.length < 4 || jpeg.length > maxImageBytes || (jpeg[0] & 0xff) != 0xff || (jpeg[1] & 0xff) != 0xd8
+                        || (maxImageBytes != MAX_IMAGE_BYTES && ((jpeg[2] & 0xff) != 0xff
+                        || (jpeg[jpeg.length-2] & 0xff) != 0xff || (jpeg[jpeg.length-1] & 0xff) != 0xd9))) {
                     throw invalidVisionInput();
                 }
                 imageBytes += jpeg.length;

@@ -45,6 +45,28 @@ public class ReadingAssistant {
         this.free = free;
     }
 
+    public JsonNode organize(long user, JsonNode request) {
+        var batch = ReadingImport.validate(request);
+        var model = model(user,request.path("modelId").asText(null),"ASSISTANT");
+        var connection = providers.checkedConnection(user,model,"ASSISTANT");
+        String prompt = batch.prompt(request.get("blocks"));
+        return ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
+                ModelCalls.object(json,ai.structured(connection,model.modelIdentifier(),attempt.prompt(prompt),
+                        List.of(),usage(user,model,"DOCUMENT_ORGANIZE"),ACTIVE,attempt.jsonMode()),batch::validChanges,
+                        "智能体的排版建议无法与原文安全对应。请重试或保留原排版。"));
+    }
+
+    public JsonNode recognizePage(long user, JsonNode request) {
+        ReadingImport.validatePage(request);
+        var model = model(user,request.path("modelId").textValue(),"DOCUMENT_VISION");
+        var connection = providers.checkedConnection(user,model,"DOCUMENT_VISION");
+        var page = new OpenAiClient.VisionImage("PDF page " + request.path("page").intValue(),request.path("image").textValue());
+        return ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
+                ModelCalls.object(json,ai.documentPage(connection,model.modelIdentifier(),attempt.prompt(ReadingImport.TRANSCRIBE),
+                        page,usage(user,model,"DOCUMENT_VISION"),ACTIVE,attempt.jsonMode()),ReadingImport::validPage,
+                        "视觉模型返回了无法核对的页面内容，请重试或更换模型。"));
+    }
+
     public Answer assist(long user, Request request) {
         if (request.action() == null) throw invalid("请选择总结、批注、提问或翻译");
         if (request.action() == Action.TRANSLATE) return translate(user, request);
