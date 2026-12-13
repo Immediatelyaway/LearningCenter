@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatMenu from './ChatMenu.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
@@ -7,7 +8,7 @@ import { api, query } from '../../api/http'
 import { chatPage, useAgentChats, type AgentChat } from './agentChat'
 
 const open = defineModel<boolean>({ required:true })
-const emit = defineEmits<{ navigate: [] }>()
+const emit = defineEmits<{ action:[chat:AgentChat,kind:'open'|'edit'|'favorite'|'delete']; navigate: [] }>()
 const router = useRouter()
 const store = useAgentChats()
 const search = ref('')
@@ -129,12 +130,14 @@ function moveResult(event: KeyboardEvent) {
             <ul v-if="matches.length" ref="results" aria-label="聊天搜索结果" @keydown="moveResult">
               <li v-for="chat in matches" :key="chat.id">
                 <RouterLink :to="chatPage(chat.id)" custom v-slot="{href}">
+                  <ChatMenu :chat="chat" @action="(item,kind)=>emit('action',item,kind)">
                   <a :href="href" @click="choose(chat,$event)">
                     <MessageSquare :size="16" aria-hidden="true" />
                     <span class="agent-search-title">{{ chat.title }}</span>
                     <span v-if="groupName(chat)" class="agent-search-folder">{{ groupName(chat) }}</span>
                     <Star v-if="chat.favorited" :size="13" fill="currentColor" class="agent-search-star" aria-label="已收藏" />
                   </a>
+                  </ChatMenu>
                 </RouterLink>
               </li>
             </ul>

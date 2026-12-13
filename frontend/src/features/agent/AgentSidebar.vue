@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronDown, ChevronRight, Ellipsis, Folder, FolderPlus, Search, SquarePen, Star } from 'lucide-vue-next'
+import ActionMenu from '../../components/ActionMenu.vue'
+import { chatPage } from './agentChat'
+import { Pencil,Trash2,ChevronDown, ChevronRight, Ellipsis, Folder, FolderPlus, Search, SquarePen, Star } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import { useNotices } from '../../stores/notices'
@@ -24,6 +26,39 @@ const name = ref('')
 const busy = ref(false)
 const dragged = ref<string>()
 const dropGroup = ref<string>()
+
+const target=ref<AgentChat>()
+const chatDialog=ref(false)
+const deleting=ref(false)
+const title=ref('')
+function chatAction(chat:AgentChat,kind:'open'|'edit'|'favorite'|'delete') {
+  if(kind==='favorite') return favorite(chat)
+  searchOpen.value=false
+  if(kind==='open') {
+    void router.push(chatPage(chat.id))
+    emit('navigate')
+    return
+  }
+  if(chat.busy || busy.value) return
+  target.value=chat
+  title.value=chat.title
+  deleting.value=kind==='delete'
+  chatDialog.value=true
+}
+async function confirmChat() {
+  const chat=target.value
+  if(!chat || busy.value || (!deleting.value && !title.value.trim())) return
+  busy.value=true
+  try {
+    if(deleting.value) {
+      await store.removeChat(chat.id)
+      if(router.currentRoute.value.params.chatId===chat.id) await router.replace('/agent')
+      notices.show('聊天已永久删除')
+    } else await store.update(chat.id,{title:title.value.trim()})
+    chatDialog.value=false
+  } catch(error) { notices.failed(error) }
+  finally { busy.value=false }
+}
 
 const filtered = computed(() => store.chats.filter(chat => !favoritesOnly.value || chat.favorited))
 const grouped = computed(() => store.groups.map(group => ({
@@ -116,6 +151,11 @@ onMounted(() => void load())
     </p>
     <section v-for="group in grouped" :key="group.id" class="agent-chat-group" :class="{ 'agent-group-drop':dropGroup===group.id }"
       :aria-label="group.name" @dragover="hover($event,group.id)" @drop="drop($event,group.id)">
+      <ActionMenu :label="group.name" :actions="[
+        {label:'在此新建聊天',icon:SquarePen,run:()=>newChat(group.id)},
+        {label:'管理文件夹',icon:Pencil,run:()=>openGroup(group)},
+        {label:'删除文件夹',icon:Trash2,danger:true,run:()=>{ openGroup(group); removing=true }},
+      ]">
       <div class="agent-group-heading">
         <button type="button" class="agent-group-toggle" :aria-expanded="!collapsed.has(group.id)" :title="group.name" @click="toggle(group.id)">
           <component :is="collapsed.has(group.id) ? ChevronRight : ChevronDown" :size="13" aria-hidden="true" />
@@ -123,8 +163,9 @@ onMounted(() => void load())
         </button>
         <button type="button" class="agent-group-options" :aria-label="'管理文件夹 '+group.name" @click="openGroup(group)"><Ellipsis :size="16" /></button>
       </div>
+      </ActionMenu>
       <div v-if="!collapsed.has(group.id)" class="agent-group-items">
-        <AgentChatLink v-for="chat in group.chats" :key="chat.id" :chat="chat"
+        <AgentChatLink @action="chatAction" v-for="chat in group.chats" :key="chat.id" :chat="chat"
           @navigate="emit('navigate')" @favorite="favorite" @drag="drag" @drag-end="dragEnd" />
         <button v-if="!group.chats.length && !favoritesOnly" type="button" class="agent-group-new" @click="newChat(group.id)">在此新建聊天</button>
       </div>
@@ -132,13 +173,23 @@ onMounted(() => void load())
     <section v-if="ungrouped.length || dragged" aria-label="最近聊天" class="agent-ungrouped"
       :class="{ 'agent-group-drop':dropGroup==='recent' }" @dragover="hover($event,'recent')" @drop="drop($event,null)">
       <h2>{{ favoritesOnly ? '已收藏' : '最近聊天' }}</h2>
-      <AgentChatLink v-for="chat in ungrouped" :key="chat.id" :chat="chat"
+      <AgentChatLink @action="chatAction" v-for="chat in ungrouped" :key="chat.id" :chat="chat"
         @navigate="emit('navigate')" @favorite="favorite" @drag="drag" @drag-end="dragEnd" />
     </section>
   </nav>
 
-  <AgentChatSearch v-model="searchOpen" @navigate="emit('navigate')" />
+  <AgentChatSearch @action="chatAction" v-model="searchOpen" @navigate="emit('navigate')" />
 
+  <UiDialog v-model="chatDialog" :busy="busy" :title="deleting?'永久删除聊天？':'重命名聊天'">
+    <form class="form-stack" @submit.prevent="confirmChat">
+      <p v-if="deleting" style="overflow-wrap:anywhere">将永久删除「{{ target?.title }}」及全部消息，删除后无法恢复。</p>
+      <label v-else>聊天名称<input v-model="title" maxlength="120" required /></label>
+      <div class="dialog-footer">
+        <UiButton type="button" :disabled="busy" @click="chatDialog=false">取消</UiButton>
+        <UiButton type="submit" :variant="deleting?'danger':'primary'" :disabled="busy || (!deleting && !title.trim())">{{ deleting?'永久删除':'保存' }}</UiButton>
+      </div>
+    </form>
+  </UiDialog>
   <UiDialog v-model="groupOpen" :busy="busy" :title="removing ? '删除聊天文件夹' : editing ? '管理聊天文件夹' : '新建聊天文件夹'">
     <template v-if="removing">
       <p>删除「{{ editing?.name }}」后，其中的聊天会移入最近聊天。</p>

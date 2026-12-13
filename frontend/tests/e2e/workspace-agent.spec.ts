@@ -441,3 +441,37 @@ test('pasted subtitle batches match prior attachments, preserve existing tracks 
   expect(await readCues(7)).toHaveLength(0)
   expect(unexpected).toEqual([])
 })
+
+test('chat context menu targets the clicked chat and requires confirmation',async({page})=>{
+  await register(page)
+  const csrf=(await (await page.request.get('/api/v1/auth/csrf')).json()).data
+  const url='/api/v1/agent/chats'
+  const create=async(title:string)=>(await (await page.request.post(url,{headers:{[csrf.headerName]:csrf.token},data:{title}})).json()).data.id
+  const current=await create('当前对话')
+  const other=await create('其他对话')
+  await page.goto('/agent/'+current)
+  const action=async(title:string,name:string)=>{
+    await page.locator('.agent-history-link').filter({hasText:title}).click({button:'right'})
+    await page.getByRole('menuitem',{name,exact:true}).click()
+  }
+  await action('其他对话','永久删除聊天')
+  const dialog=page.getByRole('dialog',{name:'永久删除聊天？'})
+  await expect(dialog).toContainText('其他对话')
+  await dialog.getByRole('button',{name:'取消'}).click()
+  expect((await page.request.get(url+'/'+other)).ok()).toBeTruthy()
+  await action('其他对话','永久删除聊天')
+  await dialog.getByRole('button',{name:'永久删除'}).click()
+  await expect(dialog).toBeHidden()
+  expect((await page.request.get(url+'/'+other)).status()).toBe(404)
+  await expect(page).toHaveURL('/agent/'+current)
+  await action('当前对话','重命名')
+  await page.getByLabel('聊天名称').fill('新名称')
+  await page.getByRole('button',{name:'保存',exact:true}).click()
+  await expect(page.locator('h1').filter({hasText:'新名称'})).toBeVisible()
+  await page.getByRole('button',{name:'搜索聊天'}).click()
+  await page.locator('.agent-search-title').filter({hasText:'新名称'}).click({button:'right'})
+  await page.getByRole('menuitem',{name:'永久删除聊天'}).click()
+  await dialog.getByRole('button',{name:'永久删除'}).click()
+  await expect(page).toHaveURL('/agent')
+  expect((await page.request.get(url+'/'+current)).status()).toBe(404)
+})

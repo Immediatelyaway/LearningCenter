@@ -204,6 +204,12 @@ watch(chatId, () => {
   strength.value=defaultAgentStrength(session.preferences.preferences)
   if (chatId.value) void refresh(true)
 }, {immediate:true})
+watch(() => store.chats.find(item=>item.id===chatId.value), chat=>{
+  if(chat && detail.value?.chat.id===chat.id) {
+    detail.value.chat.title=chat.title
+    detail.value.chat.favorited=chat.favorited
+  }
+})
 watch(() => store.refreshVersion,()=>void refresh())
 watch(() => pending.value?.id,() => { question.value=''; manualFiles.value=[] })
 onMounted(() => { void store.loadModels().catch(notices.failed).finally(()=>{ checkingRememberedModel.value=false }) })
@@ -617,7 +623,7 @@ async function favoriteChat() {
 
   <UiDialog v-model="managing" :busy="active" :title="deleting ? '删除聊天' : '整理聊天'">
     <template v-if="deleting">
-      <p>删除「{{ detail?.chat.title }}」及其消息记录？</p>
+      <p>删除「{{ detail?.chat.title }}」及其消息记录？删除后无法恢复。</p>
       <div class="dialog-footer"><UiButton :disabled="active" @click="deleting=false">取消</UiButton><UiButton :disabled="active" variant="danger" @click="removeChat">删除聊天</UiButton></div>
     </template>
     <form v-else class="form-stack" @submit.prevent="saveChanges">

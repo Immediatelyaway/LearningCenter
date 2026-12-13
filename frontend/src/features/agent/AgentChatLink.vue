@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import ChatMenu from './ChatMenu.vue'
 import { Star } from 'lucide-vue-next'
 import { chatPage, type AgentChat } from './agentChat'
 
 defineProps<{ chat: AgentChat }>()
-const emit = defineEmits<{
+const emit = defineEmits<{ action:[chat:AgentChat,kind:'open'|'edit'|'favorite'|'delete'];
   navigate: []
   favorite: [chat: AgentChat]
   drag: [chat: AgentChat,event: DragEvent]
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
+  <ChatMenu :chat="chat" @action="(item,kind)=>emit('action',item,kind)">
   <div class="agent-history-row">
     <RouterLink :to="chatPage(chat.id)" class="agent-history-link" exact-active-class="active" :title="chat.title"
       draggable="true" @click="emit('navigate')" @dragstart="emit('drag',chat,$event)" @dragend="emit('dragEnd')">
@@ -24,6 +26,7 @@ const emit = defineEmits<{
       <Star :size="13" :fill="chat.favorited ? 'currentColor' : 'none'" />
     </button>
   </div>
+  </ChatMenu>
 </template>
 
 <style scoped>
