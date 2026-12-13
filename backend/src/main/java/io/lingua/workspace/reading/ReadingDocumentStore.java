@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.library.LibraryService;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -30,16 +31,18 @@ class ReadingDocumentStore {
     private static final Pattern LINK = Pattern.compile("(?i)^(?:https?://|mailto:)");
     private final JdbcClient jdbc;
     private final ObjectMapper json;
+    private final LibraryService library;
 
-    ReadingDocumentStore(JdbcClient jdbc, ObjectMapper json) {
+    ReadingDocumentStore(JdbcClient jdbc, ObjectMapper json, LibraryService library) {
         this.jdbc = jdbc;
         this.json = json;
+        this.library = library;
     }
 
     List<Summary> list(long user) {
         return jdbc.sql("""
                 SELECT id,title,source_format,revision,updated_at,folder_id FROM reading_document
-                WHERE user_id=? ORDER BY updated_at DESC,id DESC
+                WHERE user_id=? AND deleted_at IS NULL ORDER BY updated_at DESC,id DESC
                 """).param(user).query((rs,n) -> new Summary(rs.getString(1), rs.getString(2),
                     rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6))).list();
     }
@@ -47,14 +50,14 @@ class ReadingDocumentStore {
     Document read(long user, long id) {
         return jdbc.sql("""
                 SELECT id,title,source_format,revision,updated_at,folder_id,content_json FROM reading_document
-                WHERE user_id=? AND id=?
+                WHERE user_id=? AND id=? AND deleted_at IS NULL
                 """).params(user,id).query((rs,n) -> new Document(rs.getString(1), rs.getString(2),
                     rs.getString(3), rs.getLong(4), rs.getTimestamp(5).toInstant(), rs.getString(6), decode(rs.getString(7))))
                 .optional().orElseThrow(ApiException::notFound);
     }
 
     void requireOwned(long user, long id) {
-        if (jdbc.sql("SELECT 1 FROM reading_document WHERE user_id=? AND id=?")
+        if (jdbc.sql("SELECT 1 FROM reading_document WHERE user_id=? AND id=? AND deleted_at IS NULL")
                 .params(user,id).query(Integer.class).optional().isEmpty()) throw ApiException.notFound();
     }
 
@@ -87,7 +90,7 @@ class ReadingDocumentStore {
         if (input.revision() < 1) throw ApiException.badRequest("DOCUMENT_REVISION", "请提供编辑前的文档版本");
         int changed = jdbc.sql("""
                 UPDATE reading_document SET title=?,content_json=?,revision=revision+1
-                WHERE user_id=? AND id=? AND revision=?
+                WHERE user_id=? AND id=? AND revision=? AND deleted_at IS NULL
                 """).params(title(input.title()), encode(input.content()), user, id, input.revision()).update();
         if (changed == 0) {
             requireOwned(user,id);
@@ -97,8 +100,7 @@ class ReadingDocumentStore {
     }
 
     void delete(long user, long id) {
-        if (jdbc.sql("DELETE FROM reading_document WHERE user_id=? AND id=?")
-                .params(user,id).update() != 1) throw ApiException.notFound();
+        library.trash(user,List.of(new LibraryService.Item("document",id)));
     }
 
     private static String title(String value) {

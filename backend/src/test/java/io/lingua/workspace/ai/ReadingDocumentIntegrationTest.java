@@ -130,6 +130,65 @@ class ReadingDocumentIntegrationTest {
     }
 
     @Test
+    void documentsShareFolderSearchPagingMoveAndTrashWithMedia() throws Exception {
+        String base = "/api/v1";
+        String children = base + "/folders/";
+        var folder = http.perform(body(post(base + "/folders"),json.createObjectNode().put("name","混合资源")))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray();
+        long id = json.readTree(folder).at("/data/id").asLong();
+        long root = jdbc.sql("SELECT id FROM library_folder WHERE root_owner=921").query(Long.class).single();
+        jdbc.sql("INSERT INTO video(user_id,folder_id,title,original_filename,size_bytes,media_kind) VALUES(921,?,'2 练习.wav','2 练习.wav',100,'AUDIO')")
+                .param(id).update();
+        var draft = sample().put("title","10 练习").put("folderId",id);
+        var saved = http.perform(body(post(ROOT + "?summary=true"),draft))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsByteArray();
+        long doc = json.readTree(saved).at("/data/id").asLong();
+        String document = ROOT + "/" + doc;
+        String directory = children + id + "/children?includeDocuments=true&size=1";
+        http.perform(get(directory + "&sort=name,asc").with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2)).andExpect(jsonPath("$.data.items[0].type").value("video"));
+        http.perform(get(directory + "&sort=name,asc&revealDocument=" + doc).with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(2)).andExpect(jsonPath("$.data.items[0].type").value("document"))
+                .andExpect(jsonPath("$.data.items[0].format").value("DOCX")).andExpect(jsonPath("$.data.items[0].content").doesNotExist());
+        http.perform(get(directory + "&sort=sizeBytes,desc&revealDocument=" + doc).with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(2)).andExpect(jsonPath("$.data.items[0].id").value("" + doc));
+        var search = json.createObjectNode().put("keyword","练习").put("folderId",root).put("recursive",true).put("sort","name,asc");
+        http.perform(body(post(base + "/library/search?includeDocuments=true"),search)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2)).andExpect(jsonPath("$.data.items[1].id").value("" + doc));
+        http.perform(body(post(base + "/library/search?includeDocuments=true"),search).with(user("922")))
+                .andExpect(status().isNotFound());
+        http.perform(body(post(base + "/library/search?includeDocuments=true"),search.put("minDurationMs",1)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        http.perform(get(children + id + "/children").with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1));
+
+        var move = json.createObjectNode().put("folderId",root);
+        move.putArray("items").addObject().put("type","document").put("id",doc);
+        http.perform(body(post(base + "/library/batch-move"),move).with(user("922"))).andExpect(status().isNotFound());
+        http.perform(body(post(base + "/library/batch-move"),move)).andExpect(status().isNoContent());
+        http.perform(get(document).with(user("921"))).andExpect(jsonPath("$.data.folderId").value("" + root));
+        http.perform(body(post(base + "/library/batch-move"),move.put("folderId",id))).andExpect(status().isNoContent());
+        var folderTrash = json.createObjectNode();
+        folderTrash.putArray("items").addObject().put("type","folder").put("id",id);
+        http.perform(body(post(base + "/library/batch-trash"),folderTrash)).andExpect(status().isNoContent());
+        http.perform(get(document).with(user("921"))).andExpect(status().isNotFound());
+        http.perform(get(base + "/trash?includeDocuments=true").with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1)).andExpect(jsonPath("$.data.items[0].type").value("folder"));
+        http.perform(body(post(base + "/trash/restore"),folderTrash)).andExpect(status().isNoContent());
+        http.perform(get(document).with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.folderId").value("" + id)).andExpect(jsonPath("$.data.content.notes[0].body").value("Private note"));
+        http.perform(body(post(base + "/library/batch-trash"),move)).andExpect(status().isNoContent());
+        http.perform(get(base + "/trash?includeDocuments=true").with(user("921"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].type").value("document"));
+        http.perform(body(post(base + "/trash/restore"),move)).andExpect(status().isNoContent());
+        http.perform(get(document).with(user("921"))).andExpect(status().isOk());
+
+        http.perform(body(post(base + "/library/batch-trash"),folderTrash)).andExpect(status().isNoContent());
+        http.perform(delete(base + "/trash/folder/" + id).with(user("921")).with(csrf())).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("SELECT id FROM reading_document WHERE id=?").param(doc).query(Long.class).optional()).isEmpty();
+    }
+
+    @Test
     void rejectsInvalidEditorStateAndNeverImplicitlyForwardsToFreeProvider() throws Exception {
         http.perform(body(post(ROOT),sample().put("format","HTML"))).andExpect(status().isBadRequest());
         var invalid = sample();

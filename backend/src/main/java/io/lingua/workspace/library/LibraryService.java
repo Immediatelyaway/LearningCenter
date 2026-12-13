@@ -33,6 +33,10 @@ public class LibraryService {
     private static final Pattern FOLDER_SYMBOL = Pattern.compile("\\X");
     private static final Pattern FOLDER_COLOR = Pattern.compile("#[0-9a-fA-F]{6}");
     private static final String RECENT_FIRST = "updated_at DESC,id DESC";
+    private static final String DOCUMENT_ENTRY = """
+        UNION ALL
+        SELECT d.id,'document',d.title,d.updated_at,NULL,NULL FROM reading_document d
+        """;
     private static final String FOLDER = """
         SELECT f.*, EXISTS(SELECT 1 FROM library_folder child
              WHERE child.parent_id=f.id AND child.deleted_at IS NULL) AS has_children FROM library_folder f
@@ -61,7 +65,7 @@ public class LibraryService {
 
     public record Item(String type, Long id) {}
     private record NamedItem(Item item, String name) {}
-    private record ItemPage(List<Item> items, long total) {}
+    private record ItemPage(List<Item> items, long total, int number) {}
     public record Search(String keyword, Long folderId, Boolean recursive, List<Long> tagIds,
                          String tagMatch, String mediaStatus, String subtitleStatus, String studyStatus,
                          Long minDurationMs, Long maxDurationMs, Instant createdAfter, Instant createdBefore,
@@ -143,6 +147,11 @@ public class LibraryService {
 
     @Transactional(readOnly = true)
     public Map<String,Object> children(long user, long folder, int page, int size, String sort) {
+        return children(user,folder,page,size,sort,false,null);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String,Object> children(long user, long folder, int page, int size, String sort, boolean includeDocuments, Long revealDocument) {
         List<Map<String,Object>> path = directoryPath(user, folder);
         Page window = new Page(page,size);
         String entries = """
@@ -152,15 +161,22 @@ public class LibraryService {
             SELECT v.id, 'video', v.title, v.updated_at, v.size_bytes, v.duration_ms
               FROM video v WHERE v.user_id=:user AND v.folder_id=:folder AND v.deleted_at IS NULL
             """;
+        long root = includeDocuments ? Long.parseLong(path.getFirst().get("id").toString()) : 0;
+        if (includeDocuments) {
+            entries += DOCUMENT_ENTRY + " WHERE d.user_id=:user AND d.deleted_at IS NULL AND ";
+            entries += folder == root ? "(d.folder_id=:folder OR d.folder_id IS NULL)" : "d.folder_id=:folder";
+        }
         var params = Map.of("user", user, "folder", folder);
-        var result = itemPage("", entries, params, window, sort, true, RECENT_FIRST);
+        var result = itemPage("", entries, params, window, sort, true, RECENT_FIRST,
+            includeDocuments && revealDocument != null ? new Item("document",revealDocument) : null);
         return Map.of("items", details(user, result.items()), "total", result.total(),
-            "page", window.number(), "size", window.size(), "path", path);
+            "page", result.number(), "size", window.size(), "path", path);
     }
 
     private List<Map<String,Object>> details(long user, List<Item> keys) {
         List<Long> folders = keys.stream().filter(item -> item.type().equals("folder")).map(Item::id).toList();
         List<Long> videos = keys.stream().filter(item -> item.type().equals("video")).map(Item::id).toList();
+        List<Long> documents = keys.stream().filter(item -> item.type().equals("document")).map(Item::id).toList();
         Map<String,Map<String,Object>> resolved = new LinkedHashMap<>();
         if (!folders.isEmpty()) db.sql(FOLDER + " WHERE f.user_id=:user AND f.id IN (:ids)")
             .param("user", user).param("ids", folders).query(this::mapFolder).list()
@@ -171,11 +187,21 @@ public class LibraryService {
             attachTags(user, rows);
             rows.forEach(row -> resolved.put("video" + row.get("id"), row));
         }
+        if (!documents.isEmpty()) db.sql("""
+            SELECT id,title,source_format,folder_id,created_at,updated_at,deleted_at FROM reading_document
+               WHERE user_id=:user AND id IN (:ids)
+            """).param("user",user).param("ids",documents).query(this::mapDocument).list()
+            .forEach(row -> resolved.put("document" + row.get("id"), row));
         return keys.stream().map(item -> resolved.get(item.type() + item.id())).filter(Objects::nonNull).toList();
     }
 
     @Transactional
     public Map<String,Object> search(long user, Search search) {
+        return search(user,search,false);
+    }
+
+    @Transactional
+    public Map<String,Object> search(long user, Search search, boolean includeDocuments) {
         Page page = new Page(Objects.requireNonNullElse(search.page(), 1), Objects.requireNonNullElse(search.size(), 50));
         StringBuilder sql = new StringBuilder(" WHERE v.user_id=:user AND v.deleted_at IS NULL");
         Map<String, Object> params = new LinkedHashMap<>();
@@ -228,22 +254,52 @@ public class LibraryService {
         String entries = """
             SELECT v.id, 'video' AS entry_type, v.title AS name, v.updated_at, v.size_bytes, v.duration_ms FROM video v
             """ + sql;
+        if (includeDocuments && !params.containsKey("tags") && !hasMediaFilters(search)) {
+            StringBuilder documentFilters = new StringBuilder("""
+                WHERE d.user_id=:user AND d.deleted_at IS NULL
+                  AND (d.folder_id IS NULL OR EXISTS(SELECT 1 FROM library_folder f WHERE f.id=d.folder_id AND f.user_id=:user AND f.deleted_at IS NULL))
+                """);
+            if (search.folderId() != null) {
+                documentFilters.append(" AND (");
+                documentFilters.append(Boolean.FALSE.equals(search.recursive()) ? "d.folder_id=:folder" : "d.folder_id IN (SELECT id FROM subtree)");
+                if (Objects.equals(params.get("folder"),rootId(user))) documentFilters.append(" OR d.folder_id IS NULL");
+                documentFilters.append(")");
+            }
+            if (params.containsKey("keyword")) documentFilters.append(" AND LOCATE(LOWER(:keyword),LOWER(d.title))>0");
+            addFilter(documentFilters,params,"d.created_at>=:createdAfter","createdAfter",timestamp(search.createdAfter()));
+            addFilter(documentFilters,params,"d.created_at<=:createdBefore","createdBefore",timestamp(search.createdBefore()));
+            addFilter(documentFilters,params,"d.updated_at>=:updatedAfter","updatedAfter",timestamp(search.updatedAfter()));
+            addFilter(documentFilters,params,"d.updated_at<=:updatedBefore","updatedBefore",timestamp(search.updatedBefore()));
+            entries += DOCUMENT_ENTRY + documentFilters;
+        }
         var result = itemPage(prefix, entries, params, page, search.sort(), false, RECENT_FIRST);
         return Map.of("items", details(user, result.items()), "total", result.total(), "page", page.number(), "size", page.size());
+    }
+
+    private static boolean hasMediaFilters(Search search) {
+        return search.mediaStatus() != null && !search.mediaStatus().isBlank()
+            || search.subtitleStatus() != null && !search.subtitleStatus().isBlank()
+            || search.studyStatus() != null && !search.studyStatus().isBlank()
+            || search.minDurationMs() != null || search.maxDurationMs() != null;
     }
 
     private Timestamp timestamp(Instant value) { return value == null ? null : Timestamp.from(value); }
 
     private ItemPage itemPage(String prefix, String entries, Map<String,?> params, Page page, String sort,
                               boolean foldersFirst, String defaultOrder) {
+        return itemPage(prefix,entries,params,page,sort,foldersFirst,defaultOrder,null);
+    }
+
+    private ItemPage itemPage(String prefix, String entries, Map<String,?> params, Page page, String sort,
+                              boolean foldersFirst, String defaultOrder, Item reveal) {
         String from = " FROM (" + entries + ") entries";
         String mode = Objects.requireNonNullElse(sort, "").strip().toLowerCase(Locale.ROOT);
         switch (mode) {
             case "name", "name,asc", "title,asc", "name_asc" -> {
-                return pageByName(prefix, from, params, page, foldersFirst, false);
+                return pageByName(prefix, from, params, page, foldersFirst, false, reveal);
             }
             case "name,desc", "title,desc", "name_desc" -> {
-                return pageByName(prefix, from, params, page, foldersFirst, true);
+                return pageByName(prefix, from, params, page, foldersFirst, true, reveal);
             }
             default -> { }
         }
@@ -257,24 +313,38 @@ public class LibraryService {
             default -> RECENT_FIRST;
         };
         long total = db.sql(prefix + " SELECT COUNT(*)" + from).params(params).query(Long.class).single();
-        String grouping = foldersFirst ? "entry_type," : "";
-        var items = db.sql(prefix + " SELECT id,entry_type" + from + " ORDER BY " + grouping + order
-                + " LIMIT :size OFFSET :offset")
+        String queryOrder = (foldersFirst ? "(entry_type<>'folder')," : "") + order + ",entry_type";
+        if (reveal != null) {
+            var row = db.sql(prefix + " SELECT rank_no FROM (SELECT id,entry_type,ROW_NUMBER() OVER (ORDER BY "
+                    + queryOrder + ") rank_no" + from + ") ranked WHERE id=:revealId AND entry_type=:revealType")
+                    .params(params).param("revealId",reveal.id()).param("revealType",reveal.type()).query(Long.class).optional();
+            if (row.isPresent()) page = new Page((int)((row.get()-1)/page.size()+1), page.size());
+        }
+        var items = db.sql(prefix + " SELECT id,entry_type" + from + " ORDER BY " + queryOrder + " LIMIT :size OFFSET :offset")
             .params(params).param("size", page.size()).param("offset", page.offset())
             .query(this::mapItem).list();
-        return new ItemPage(items, total);
+        return new ItemPage(items, total, page.number());
     }
 
     private ItemPage pageByName(String prefix, String from, Map<String,?> params, Page page,
-                                boolean foldersFirst, boolean descending) {
+                                boolean foldersFirst, boolean descending, Item reveal) {
         var matches = db.sql(prefix + " SELECT id,entry_type,name" + from).params(params)
             .query((row, index) -> new NamedItem(mapItem(row,index),row.getString("name"))).list();
         Comparator<NamedItem> order = Comparator.comparing(NamedItem::name, new LibraryNameOrder())
             .thenComparingLong(row -> row.item().id()).thenComparing(row -> row.item().type());
         if (descending) order = order.reversed();
-        if (foldersFirst) order = Comparator.comparing((NamedItem row) -> row.item().type()).thenComparing(order);
-        var items = matches.stream().sorted(order).skip(page.offset()).limit(page.size()).map(NamedItem::item).toList();
-        return new ItemPage(items, matches.size());
+        if (foldersFirst) order = Comparator.comparing((NamedItem row) -> !row.item().type().equals("folder")).thenComparing(order);
+        matches = matches.stream().sorted(order).toList();
+        if (reveal != null) {
+            for (int index=0; index<matches.size(); index++) {
+                if (reveal.equals(matches.get(index).item())) {
+                    page = new Page(index/page.size()+1,page.size());
+                    break;
+                }
+            }
+        }
+        var items = matches.stream().skip(page.offset()).limit(page.size()).map(NamedItem::item).toList();
+        return new ItemPage(items, matches.size(), page.number());
     }
 
     private Item mapItem(ResultSet row, int index) throws SQLException {
@@ -395,8 +465,16 @@ public class LibraryService {
         lockUser(user);
         long target = folderId(user,destination);
         for (Item item : items(requested)) {
-            if (item.type().equals("folder")) updateFolder(user,item.id(),null,target);
-            else updateVideo(user,item.id(),null,target,null);
+            switch (item.type()) {
+                case "folder" -> updateFolder(user,item.id(),null,target);
+                case "video" -> updateVideo(user,item.id(),null,target,null);
+                case "document" -> {
+                    requireAvailableDocument(user,item.id());
+                    db.sql("UPDATE reading_document SET folder_id=:folder WHERE user_id=:user AND id=:id AND deleted_at IS NULL")
+                        .param("folder",target).param("user",user).param("id",item.id()).update();
+                }
+                default -> throw new IllegalStateException("Unexpected library item");
+            }
         }
     }
 
@@ -414,7 +492,11 @@ public class LibraryService {
                 db.sql("SELECT id FROM video WHERE user_id=:user AND folder_id IN (:ids) AND deleted_at IS NULL")
                     .param("user",user).param("ids",ids).query(Long.class).list()
                     .forEach(id -> selected.add(new Item("video",id)));
-            } else requireAvailableVideo(user,item.id());
+                db.sql("SELECT id FROM reading_document WHERE user_id=:user AND folder_id IN (:ids) AND deleted_at IS NULL")
+                    .param("user",user).param("ids",ids).query(Long.class).list()
+                    .forEach(id -> selected.add(new Item("document",id)));
+            } else if (item.type().equals("document")) requireAvailableDocument(user,item.id());
+            else requireAvailableVideo(user,item.id());
         }
         for (Item item : request) {
             if (selected.contains(item)) continue;
@@ -423,8 +505,16 @@ public class LibraryService {
                 List<Long> ids = descendants(user,item.id());
                 markTrash("library_folder", "id", user, ids, batch);
                 markTrash("video", "folder_id", user, ids, batch);
-            } else markTrash("video", "id", user, List.of(item.id()), batch);
+                markTrash("reading_document", "folder_id", user, ids, batch);
+            } else {
+                markTrash(item.type().equals("document") ? "reading_document" : "video", "id", user, List.of(item.id()), batch);
+            }
         }
+    }
+
+    private void requireAvailableDocument(long user, long id) {
+        db.sql("SELECT id FROM reading_document WHERE id=:id AND user_id=:user AND deleted_at IS NULL")
+            .param("id",id).param("user",user).query(Long.class).optional().orElseThrow(ApiException::notFound);
     }
 
     private void markTrash(String table, String column, long user, List<Long> ids, String batch) {
@@ -438,6 +528,11 @@ public class LibraryService {
 
     @Transactional(readOnly = true)
     public Map<String,Object> trashPage(long user, int page, int size, String sort) {
+        return trashPage(user,page,size,sort,false);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String,Object> trashPage(long user, int page, int size, String sort, boolean includeDocuments) {
         Page window = new Page(page,size);
         String entries = """
             SELECT f.id,'folder' AS entry_type,f.name,f.deleted_at,f.updated_at,0 AS duration_ms,0 AS size_bytes FROM library_folder f
@@ -446,6 +541,11 @@ public class LibraryService {
             UNION ALL
             SELECT v.id,'video',v.title,v.deleted_at,v.updated_at,v.duration_ms,v.size_bytes FROM video v JOIN library_folder p ON p.id=v.folder_id
               WHERE v.user_id=:user AND v.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>v.trash_batch_id)
+            """;
+        if (includeDocuments) entries += """
+            UNION ALL
+            SELECT d.id,'document',d.title,d.deleted_at,d.updated_at,NULL,NULL FROM reading_document d LEFT JOIN library_folder p ON p.id=d.folder_id
+               WHERE d.user_id=:user AND d.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>d.trash_batch_id)
             """;
         var result = itemPage("", entries, Map.of("user",user), window, sort, false, "deleted_at DESC,id DESC");
         return Map.of("items",details(user,result.items()),"total",result.total(),"page",window.number(),"size",window.size());
@@ -458,6 +558,11 @@ public class LibraryService {
             if (item.type().equals("video")) {
                 var row = deletedVideo(user,item.id());
                 restoreVideo(user,item.id(), usableParent(user, (Long) row.get("folder_id")),row.get("title").toString());
+                continue;
+            }
+            if (item.type().equals("document")) {
+                var row = deletedDocument(user,item.id());
+                restoreDocument(user,item.id(),usableParent(user,(Long)row.get("folder_id")));
                 continue;
             }
             var row = deletedFolder(user,item.id());
@@ -475,6 +580,10 @@ public class LibraryService {
                 SELECT id,folder_id,title FROM video WHERE user_id=:user AND folder_id IN (:ids) AND trash_batch_id=:batch
                 """).param("user",user).param("ids",subtree).param("batch",batch).query().listOfRows();
             for (var video : videos) restoreVideo(user,(Long)video.get("id"),(Long)video.get("folder_id"),video.get("title").toString());
+            db.sql("""
+                UPDATE reading_document SET deleted_at=NULL,trash_batch_id=NULL WHERE user_id=:user
+                   AND folder_id IN (:ids) AND trash_batch_id=:batch
+                """).param("user",user).param("ids",subtree).param("batch",batch).update();
         }
     }
 
@@ -486,6 +595,11 @@ public class LibraryService {
     private void restoreVideo(long user, long id, long folder, String title) {
         db.sql("UPDATE video SET folder_id=:folder,title=:title,deleted_at=NULL,trash_batch_id=NULL WHERE id=:id AND user_id=:user")
             .param("folder",folder).param("title",availableName("video",user,folder,title)).param("id",id).param("user",user).update();
+    }
+
+    private void restoreDocument(long user, long id, long folder) {
+        db.sql("UPDATE reading_document SET folder_id=:folder,deleted_at=NULL,trash_batch_id=NULL WHERE id=:id AND user_id=:user")
+            .param("folder",folder).param("id",id).param("user",user).update();
     }
 
     private long usableParent(long user, Long parent) {
@@ -503,11 +617,21 @@ public class LibraryService {
             deleteVideos(user,List.of(item.id()));
             return;
         }
-        deletedFolder(user,item.id());
+        if (item.type().equals("document")) {
+            deletedDocument(user,item.id());
+            db.sql("DELETE FROM reading_document WHERE id=:id AND user_id=:user")
+                .param("id",item.id()).param("user",user).update();
+            return;
+        }
+        var folder = deletedFolder(user,item.id());
         List<Long> folders = new ArrayList<>(descendants(user,item.id()));
         var videos = db.sql("SELECT id FROM video WHERE user_id=:user AND folder_id IN (:ids)")
             .param("user",user).param("ids",folders).query(Long.class).list();
         if (!videos.isEmpty()) deleteVideos(user,videos);
+        // Delete only documents placed in the bin with this folder. Older or separately
+        // removed documents retain their existing state and fall back to the root.
+        db.sql("DELETE FROM reading_document WHERE user_id=:user AND folder_id IN (:ids) AND trash_batch_id=:batch")
+            .param("user",user).param("ids",folders).param("batch",folder.get("trash_batch_id")).update();
         Collections.reverse(folders);
         for (Long id : folders) {
             cleanup.enqueue(db.sql("""
@@ -541,6 +665,11 @@ public class LibraryService {
 
     private Map<String,Object> deletedVideo(long user,long id) {
         return db.sql("SELECT id,folder_id,title FROM video WHERE user_id=:user AND id=:id AND deleted_at IS NOT NULL")
+            .param("user",user).param("id",id).query().listOfRows().stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private Map<String,Object> deletedDocument(long user,long id) {
+        return db.sql("SELECT id,folder_id FROM reading_document WHERE user_id=:user AND id=:id AND deleted_at IS NOT NULL")
             .param("user",user).param("id",id).query().listOfRows().stream().findFirst().orElseThrow(ApiException::notFound);
     }
 
@@ -642,7 +771,7 @@ public class LibraryService {
                 throw ApiException.badRequest("INVALID_RESOURCE","资源类型或标识无效");
             }
             String type = item.type().toLowerCase(Locale.ROOT);
-            if (!List.of("folder","video").contains(type)) throw ApiException.badRequest("INVALID_RESOURCE","资源类型无效");
+            if (!List.of("folder","video","document").contains(type)) throw ApiException.badRequest("INVALID_RESOURCE","资源类型无效");
             clean.add(new Item(type,item.id()));
         }
         return List.copyOf(clean);
@@ -711,6 +840,15 @@ public class LibraryService {
         result.put("updatedAt",iso(row.getTimestamp("updated_at"))); result.put("createdAt",iso(row.getTimestamp("created_at")));
         result.put("deletedAt",iso(row.getTimestamp("deleted_at")));
         result.put("coverUrl", MediaAccessService.coverUrl(row.getString("cover_id"), row.getString("cover_key")));
+        return result;
+    }
+
+    private Map<String,Object> mapDocument(ResultSet row,int index) throws SQLException {
+        var result = new LinkedHashMap<String,Object>();
+        result.put("id",row.getString("id")); result.put("type","document"); result.put("name",row.getString("title"));
+        result.put("format",row.getString("source_format")); result.put("folderId",row.getString("folder_id"));
+        result.put("createdAt",iso(row.getTimestamp("created_at"))); result.put("updatedAt",iso(row.getTimestamp("updated_at")));
+        result.put("deletedAt",iso(row.getTimestamp("deleted_at")));
         return result;
     }
 

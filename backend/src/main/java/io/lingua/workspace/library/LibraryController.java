@@ -33,9 +33,10 @@ public class LibraryController {
     }
     @GetMapping("/folders/{id}/children")
     public Map<String,Object> children(Principal p,@PathVariable long id, @RequestParam(defaultValue="1") int page,
-            @RequestParam(defaultValue="50") int size,@RequestParam(required=false) String sort) {
+            @RequestParam(defaultValue="50") int size,@RequestParam(required=false) String sort,
+            @RequestParam(defaultValue="false") boolean includeDocuments, @RequestParam(required=false) Long revealDocument) {
         long user = Auth.userId(p);
-        return library.children(user,library.folderId(user,id),page,size,sort);
+        return library.children(user,library.folderId(user,id),page,size,sort,includeDocuments,revealDocument);
     }
     @PostMapping("/folders")
     @ResponseStatus(HttpStatus.CREATED)
@@ -80,8 +81,9 @@ public class LibraryController {
         library.trash(Auth.userId(p),List.of(new LibraryService.Item("video",id)));
     }
     @PostMapping("/library/search")
-    public Map<String,Object> search(Principal p,@RequestBody LibraryService.Search input) {
-        return library.search(Auth.userId(p),input);
+    public Map<String,Object> search(Principal p,@RequestBody LibraryService.Search input,
+            @RequestParam(defaultValue="false") boolean includeDocuments) {
+        return library.search(Auth.userId(p),input,includeDocuments);
     }
     @PostMapping("/library/batch-move")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -95,8 +97,9 @@ public class LibraryController {
     }
     @GetMapping("/trash")
     public Map<String,Object> trash(Principal p,@RequestParam(defaultValue="1") int page,
-            @RequestParam(defaultValue="50") int size, @RequestParam(required=false) String sort) {
-        return library.trashPage(Auth.userId(p),page,size,sort);
+            @RequestParam(defaultValue="50") int size, @RequestParam(required=false) String sort,
+            @RequestParam(defaultValue="false") boolean includeDocuments) {
+        return library.trashPage(Auth.userId(p),page,size,sort,includeDocuments);
     }
     @PostMapping("/trash/restore")
     @ResponseStatus(HttpStatus.NO_CONTENT)
