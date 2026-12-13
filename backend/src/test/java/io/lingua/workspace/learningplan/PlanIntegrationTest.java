@@ -171,7 +171,7 @@ class PlanIntegrationTest {
         user(788);
         user(789);
         video(788, 794, "精听素材", 34000L);
-        var root = create(788, "学习目标", DECEMBER, null);
+        var root = plans.create(788, new PlanController.Create("学习目标", "", null, DECEMBER, null, List.of("794")));
         var child = plans.create(788, new PlanController.Create("精听", "", null, JANUARY, root.id(), List.of("794")));
         var grandchild = create(788, "阶段复习", JANUARY.plusMonths(1), child.id());
         var sibling = create(788, "口语练习", JANUARY, root.id());
@@ -192,6 +192,33 @@ class PlanIntegrationTest {
         assertThat(jdbc.sql("SELECT COUNT(*) FROM learning_plan_video WHERE plan_id=:id")
                 .param("id", childId).query(Long.class).single()).isZero();
         assertThat(jdbc.sql("SELECT COUNT(*) FROM video WHERE id=794").query(Long.class).single()).isOne();
+    }
+
+    @Test
+    void limitsChildResourcesAndProtectsTheParentSelection() {
+        user(780);
+        video(780, 795, "父计划视频", 34000L);
+        video(780, 796, "其他视频", 34000L);
+        var root = plans.create(780, new PlanController.Create("目标", "", null, DECEMBER, null, List.of("795")));
+        long rootId = Long.parseLong(root.id());
+        assertThatThrownBy(() -> plans.create(780, new PlanController.Create("子计划", "", null, DECEMBER, root.id(), List.of("796"))))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("INVALID_LEARNING_PLAN"));
+        var child = plans.create(780, new PlanController.Create("子计划", "", null, DECEMBER, root.id(), List.of("795")));
+        long childId = Long.parseLong(child.id());
+        var outside = new PlanController.Update(null, null, null, null, List.of("796"), null);
+        assertThatThrownBy(() -> plans.update(780, childId, outside))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("INVALID_LEARNING_PLAN"));
+        assertThatThrownBy(() -> plans.update(780, rootId, outside))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("LEARNING_PLAN_VIDEO_IN_CHILD"));
+
+        // Reproduce a reference saved by a legacy version, outside its ancestor's selection.
+        jdbc.sql("INSERT INTO learning_plan_video(plan_id,video_id,display_order,saved_title) VALUES (:plan,796,1,'其他视频')")
+                .param("plan", childId).update();
+        assertThat(plans.detail(780, rootId).children()).containsExactly(child);
+        assertThat(plans.detail(780, childId).plan()).isEqualTo(child);
+        assertThat(plans.calendar(780, DECEMBER, DECEMBER)).containsExactly(root, child);
+        plans.update(780, childId, new PlanController.Update(null, null, null, null, List.of(), null));
+        assertThat(plans.update(780, rootId, outside).videos()).extracting(PlanService.Video::id).containsExactly("796");
     }
 
     private PlanService.Plan create(long user, String title, LocalDate due, String parent) {

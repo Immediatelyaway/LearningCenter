@@ -4,6 +4,8 @@ import io.lingua.workspace.common.ApiException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,23 +54,27 @@ public class PlanService {
 
     public List<Plan> calendar(long user, LocalDate from, LocalDate to) {
         validRange(from, to);
-        return views(ANCESTORS.formatted("start_date <= :to AND due_date >= :from") + PLAN_DETAILS + """
+        var plans = views(ANCESTORS.formatted("start_date <= :to AND due_date >= :from") + PLAN_DETAILS + """
                 JOIN ancestors a ON a.id=p.id
                 WHERE p.user_id=:user
                 """ + PLAN_ORDER, Map.of("user", user, "from", from, "to", to));
+        scopeVideos(plans);
+        return plans;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail detail(long user, long id) {
-        var plan = find(user, id);
-        var children = views(PLAN_DETAILS + " WHERE p.user_id=:user AND p.parent_id=:id " + PLAN_ORDER,
-                Map.of("user", user, "id", id));
+        var branch = new ArrayList<>(branch(user, id));
+        var children = children(user, id);
+        branch.addAll(children);
+        var byId = scopeVideos(branch);
+        var plan = byId.get(Long.toString(id));
+        if (plan == null) throw ApiException.notFound();
         boolean active = plan.status() != Status.CANCELLED;
         if (plan.parentId() == null) return new Detail(plan, children, null, false, active);
 
-        long parentId = id(plan.parentId());
-        var parent = find(user, parentId);
-        var statuses = ancestorStatuses(user, parentId);
+        var parent = byId.get(plan.parentId());
+        var statuses = ancestorStatuses(user, id(plan.parentId()));
         boolean cancelledAncestor = statuses.contains(Status.CANCELLED);
         boolean canAddChild = active && !cancelledAncestor && statuses.size() + 1 < MAX_PLAN_DEPTH;
         return new Detail(plan, children, parent, cancelledAncestor, canAddChild);
@@ -86,6 +92,7 @@ public class PlanService {
             requireActiveBranch(parents);
         }
         var videos = references(user, input.videoIds(), List.of());
+        if (parent != null) requireParentVideos(videos, find(user, parent));
         var key = new GeneratedKeyHolder();
         jdbc.sql("""
                 INSERT INTO learning_plan(user_id,parent_id,title,notes,start_date,due_date)
@@ -113,6 +120,15 @@ public class PlanService {
         var due = Objects.requireNonNullElse(input.dueDate(), existing.dueDate());
         validRange(start, due);
         var videos = input.videoIds() == null ? null : references(user, input.videoIds(), existing.videos());
+        if (videos != null) {
+            if (existing.parentId() != null) requireParentVideos(videos, find(user, id(existing.parentId())));
+            var removed = videoIds(existing.videos());
+            removed.removeAll(videoIds(videos));
+            if (!removed.isEmpty() && children(user, id).stream().flatMap(child -> child.videos().stream())
+                    .anyMatch(video -> removed.contains(video.id()))) {
+                throw ApiException.conflict("LEARNING_PLAN_VIDEO_IN_CHILD", "部分视频仍被子计划使用，请先在子计划中移除这些视频。");
+            }
+        }
         jdbc.sql("""
                 UPDATE learning_plan SET title=:title,notes=:notes,start_date=:start,due_date=:due,status=:status,updated_at=CURRENT_TIMESTAMP(3)
                 WHERE id=:id AND user_id=:user
@@ -200,9 +216,47 @@ public class PlanService {
         }
     }
 
+    private static HashSet<String> videoIds(List<Video> videos) {
+        var ids = new HashSet<String>();
+        for (var video : videos) ids.add(video.id());
+        return ids;
+    }
+
+    private void requireParentVideos(List<Video> videos, Plan parent) {
+        if (!videoIds(parent.videos()).containsAll(videoIds(videos))) {
+            throw invalid("子计划只能选择父计划中的视频。");
+        }
+    }
+
+    private Map<String, Plan> scopeVideos(List<Plan> plans) {
+        var byId = new HashMap<String, Plan>();
+        for (var plan : plans) byId.put(plan.id(), plan);
+        // Older plans may reference videos outside their branch. Keep those saved references while exposing only the valid subset.
+        for (var plan : plans) {
+            for (String id = plan.parentId(); id != null; ) {
+                var parent = byId.get(id);
+                var allowed = videoIds(parent.videos());
+                plan.videos().removeIf(video -> !allowed.contains(video.id()));
+                id = parent.parentId();
+            }
+        }
+        return byId;
+    }
+
+    private List<Plan> children(long user, long id) {
+        return views(PLAN_DETAILS + " WHERE p.user_id=:user AND p.parent_id=:id " + PLAN_ORDER,
+                Map.of("user", user, "id", id));
+    }
+
+    private List<Plan> branch(long user, long id) {
+        return views(ANCESTORS.formatted("id=:id") + PLAN_DETAILS + " JOIN ancestors a ON a.id=p.id WHERE p.user_id=:user " + PLAN_ORDER,
+                Map.of("user", user, "id", id));
+    }
+
     private Plan find(long user, long id) {
-        return views(PLAN_DETAILS + " WHERE p.user_id=:user AND p.id=:id " + PLAN_ORDER,
-                Map.of("user", user, "id", id)).stream().findFirst().orElseThrow(ApiException::notFound);
+        var plan = scopeVideos(branch(user, id)).get(Long.toString(id));
+        if (plan == null) throw ApiException.notFound();
+        return plan;
     }
 
     private List<Plan> views(String sql, Map<String, ?> parameters) {
