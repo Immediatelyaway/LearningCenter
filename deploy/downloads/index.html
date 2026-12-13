@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下载桌面版 · 映语</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.6 system-ui,sans-serif}
+body{margin:0;background:light-dark(#f6f7fa,#18191e);color:light-dark(#202231,#eceef5)}
+main{max-width:650px;padding:clamp(18px,5vw,48px);margin:4vh auto}
+a{color:inherit;text-decoration:none}header,article{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header a{margin-left:auto}h1{font-size:30px;margin:44px 0 8px}h2{font-size:18px;margin:0}p,small{color:light-dark(#565d73,#bdc3d3);margin:0}
+section{margin:28px 0;padding:0 22px;border:1px solid #8883;background:light-dark(white,#23252c);border-radius:16px}
+article{padding:22px 0}article+article{border-top:1px solid #8883}article div{flex:1 1 230px}
+article a{padding:9px 18px;background:light-dark(#181922,#e8eaf0);color:light-dark(white,#14151a);border-radius:9px;font-weight:600}
+a:hover{text-decoration:underline}footer{margin-top:24px;font-size:14px}footer a{text-decoration:underline}
+</style>
+<main>
+<header><img src="/mark.svg" width="38" alt=""><b>映语</b><a href="/">返回网页版 ↗</a></header>
+<h1>下载桌面版</h1>
+<p>版本 {{VERSION}} · {{SERVICE}}</p>
+<section>
+<article><div><h2>macOS</h2><small>macOS 14 及以上 · Apple 芯片和 Intel</small></div><a download href="Lingua-macOS.zip" aria-label="下载 macOS 版">↓ 下载 ZIP</a></article>
+<article><div><h2>Windows</h2><small>Windows 10 / 11 · x64 · 需要 WebView2 和 .NET Framework 4.8</small></div><a download href="Lingua-Windows-x64.zip" aria-label="下载 Windows 版">↓ 下载 ZIP</a></article>
+</section>
+<p>解压后，Mac 打开「映语.app」，Windows 打开「Lingua.exe」并保留同目录的组件。应用启动时会检查更新，也可以在 Mac 的「映语」菜单或 Windows 顶部工具栏手动检查。</p>
+<footer>当前为测试版，Mac 尚未公证，Windows 未签名。<a href="SHA256SUMS">查看 SHA-256 校验值</a></footer>
+</main></html>

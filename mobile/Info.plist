@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>映语</string>
+<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict>
+<key>UIApplicationSupportsMultipleScenes</key><false/>
+<key>UISceneConfigurations</key><dict>
+<key>UIWindowSceneSessionRoleApplication</key><array><dict>
+<key>UISceneConfigurationName</key><string>Workspace</string>
+<key>UISceneDelegateClassName</key><string>$(PRODUCT_MODULE_NAME).WorkspaceScene</string>
+</dict></array>
+</dict></dict>
+<key>UIApplicationShortcutItems</key><array><dict>
+<key>UIApplicationShortcutItemType</key><string>server</string>
+<key>UIApplicationShortcutItemTitle</key><string>更改映语地址</string>
+<key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeCompose</string>
+</dict></array>
+<key>NSCameraUsageDescription</key><string>在你选择拍摄视频作为学习资源时使用相机。</string>
+<key>NSMicrophoneUsageDescription</key><string>在你选择录制视频或音频作为学习资源时录音。</string>
+<key>NSPhotoLibraryUsageDescription</key><string>导入你选择的学习视频和图片。</string>
+<key>NSLocalNetworkUsageDescription</key><string>连接你在 Mac 上开启的映语服务，访问同一份资料库。</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>UISupportedInterfaceOrientations</key><array>
+<string>UIInterfaceOrientationPortrait</string>
+<string>UIInterfaceOrientationPortraitUpsideDown</string>
+<string>UIInterfaceOrientationLandscapeLeft</string>
+<string>UIInterfaceOrientationLandscapeRight</string>
+</array>
+</dict></plist>

@@ -1,0 +1,15 @@
+services:
+  mysql:
+    command: ["--performance-schema=OFF", "--innodb-buffer-pool-size=64M", "--max-connections=30"]
+  backend:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms48m -Xmx320m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -Xss512k"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+      COOKIE_SECURE: "true"
+      API_DOCS_ENABLED: "false"
+      AI_TEST_ENGINE: "false"
+      AI_ALLOWED_PRIVATE_HOSTS: ""
+      AI_LOCAL_OLLAMA_URL: ""
+  web:
+    volumes:
+      - ${LINGUA_TLS_DIR:?set certificate directory}:/etc/lingua-tls:ro

@@ -1,0 +1,58 @@
+import {expect,test} from '@playwright/test'
+import {skipQuickSetup} from './quickSetup'
+
+test('finished replies retain feedback and branch only through the selected turn',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.addInitScript(()=>{
+    Object.defineProperty(window,'speechSynthesis',{value:{
+      speak:(utterance:SpeechSynthesisUtterance)=>sessionStorage.setItem('spoken-reply',utterance.text),
+      cancel:()=>sessionStorage.removeItem('spoken-reply'),
+    }})
+  })
+  const name='reply_'+Date.now()
+  await page.goto('/register')
+  await page.getByLabel('用户名',{exact:true}).fill(name)
+  await page.getByLabel('邮箱',{exact:true}).fill(name+'@example.test')
+  await page.locator('input[autocomplete=new-password]').fill('local-browser-test-password')
+  await page.getByRole('button',{name:'创建账户'}).click()
+  await expect(page).toHaveURL(/\/library$/)
+  await skipQuickSetup(page)
+  await page.goto('/agent')
+  const composer=page.getByRole('form',{name:'智能体消息'})
+  const send=async(text:string)=>{
+    await composer.getByRole('textbox',{name:'聊天消息'}).fill(text)
+    await composer.getByRole('button',{name:'发送消息'}).click()
+  }
+  await send('目前我有多少视频？')
+  const actions=page.locator('.reply-actions').first()
+  await expect(actions).toBeVisible()
+  const source=page.url()
+  await page.locator('.turn-history summary').first().click()
+  await expect(page.getByRole('article',{name:'工具执行记录'}).first()).toBeVisible()
+  await actions.getByLabel('复制回复',{exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain('资料库')
+  await actions.getByLabel('朗读回复').click()
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('spoken-reply'))).toContain('资料库')
+  await actions.getByLabel('停止朗读').click()
+  await actions.getByLabel('复制回复链接').click()
+  const replyLink=await page.evaluate(()=>navigator.clipboard.readText())
+  expect(replyLink).toMatch(/#reply-\d+$/)
+  await actions.getByLabel('点赞').click()
+  await expect(actions.getByLabel('点赞')).toHaveAttribute('aria-pressed','true')
+  await page.reload()
+  await expect(actions.getByLabel('点赞')).toHaveAttribute('aria-pressed','true')
+  await send('查看最近学习')
+  await expect(page.locator('.reply-actions')).toHaveCount(2)
+  await actions.getByLabel('更多操作').click()
+  await page.getByRole('menuitem',{name:'分支到新聊天'}).click()
+  await expect(page).not.toHaveURL(source)
+  await expect(page.locator('.reply-actions')).toHaveCount(1)
+  await expect(page.getByRole('article',{name:'你的消息'}).getByText('目前我有多少视频？',{exact:true})).toBeVisible()
+  await expect(page.getByText('查看最近学习',{exact:true})).toHaveCount(0)
+  await send('浏览资料库')
+  await expect(page.locator('.reply-actions')).toHaveCount(2)
+  await page.goto(replyLink)
+  await expect(page.locator(new URL(replyLink).hash)).toBeInViewport()
+  await expect(page.locator('.reply-actions')).toHaveCount(2)
+  await expect(page.getByText('查看最近学习',{exact:true})).toBeVisible()
+})

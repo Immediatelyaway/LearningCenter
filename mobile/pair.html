@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<title>映语</title>
+<style>
+:root{font:16px system-ui;color-scheme:light dark}
+body{margin:0;display:grid;place-items:center;min-height:100svh}
+main{width:min(84%,360px);padding-block:32px}
+h1{font-size:28px;margin:0}p{line-height:1.65;opacity:.72}
+input,button{box-sizing:border-box;font:inherit;width:100%;min-height:48px;border-radius:12px}
+input{padding-inline:12px;border:1px solid #8888;font-size:20px;letter-spacing:.1em}
+button{margin-top:14px;border:none;font-weight:600;background:CanvasText;color:Canvas}
+</style>
+<main><h1>连接映语</h1><p>请保持 Mac 和此设备连接到同一个可信 Wi-Fi，输入 Mac 上显示的临时连接码。</p>
+<form><input aria-label="连接码" autocomplete="off" inputmode="numeric" required pattern="[0-9]{10}" maxlength="10" placeholder="10 位连接码">
+<button>连接工作空间</button></form><p role="status"></p></main>
+<script>
+const form=document.querySelector('form'), field=form.querySelector('input'), statusText=document.querySelector('[role=status]')
+async function pair(e) {
+  e.preventDefault()
+  statusText.textContent='正在连接…'
+  try {
+    const response=await fetch('/_pair',{method:'POST',headers:{'X-Pair-Code':field.value}})
+    if(response.status===204){ location.replace('/library');return }
+    statusText.textContent=response.status===429?'尝试过于频繁，请稍后再试。':'连接码有误，请查看 Mac 上的最新连接码。'
+  } catch {statusText.textContent='连接中断，请检查 Mac 上的共享窗口。'}
+}
+form.addEventListener('submit',pair)
+if(/^#[0-9]{10}$/.test(location.hash)){
+  field.value=location.hash.slice(1)
+  history.replaceState(null,'','/')
+  form.requestSubmit()
+}
+</script></html>

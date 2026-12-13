@@ -1,0 +1,51 @@
+services:
+  backend:
+    environment:
+      ASR_WHISPER_URL: http://whisper:8080/inference
+      ASR_WHISPER_MODEL: ${ASR_WHISPER_MODEL:-Whisper Base (Q5)}
+    networks:
+      - default
+      - whisper-private
+    depends_on:
+      whisper:
+        condition: service_healthy
+
+  whisper:
+    image: "${WHISPER_IMAGE:?Set WHISPER_IMAGE with scripts/whisper-image.sh}"
+    restart: unless-stopped
+    entrypoint: ["/app/build/bin/whisper-server"]
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8080"
+      - --model
+      - /models/whisper.bin
+      - --no-gpu
+      - --threads
+      - "${WHISPER_THREADS:-4}"
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: "${WHISPER_MODEL_FILE:-../models/ggml-base-q5_1.bin}"
+        target: /models/whisper.bin
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - whisper-private
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+networks:
+  whisper-private:
+    internal: true

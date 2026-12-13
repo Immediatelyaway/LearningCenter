@@ -1,0 +1,43 @@
+映语字幕导入说明
+
+格式支持 .srt、.vtt 和 .json，文件上限为 12 MiB，最多 50,000 条字幕。
+建议使用 UTF-8。也可选择 GB18030、UTF-16LE 或 UTF-16BE。
+开始时间不得小于零，结束时间必须晚于开始时间，且不得超过视频时长。
+原文和译文至少填写一项，每项最多 12,000 个字符。
+在导入窗口选择原文和译文语言，检查文件原文、时间和双语预览，再点「确认导入」。
+
+SRT 示例
+1
+00:00:01,000 --> 00:00:03,250
+A significant challenge.
+一个重大的挑战。
+
+WebVTT 示例
+WEBVTT
+
+00:00:01.000 --> 00:00:03.250
+A significant challenge.
+一个重大的挑战。
+
+SRT、WebVTT 各条字幕之间留一个空行。双语默认以第一个换行分隔；
+如果两种语言在同一行，可指定分隔符。只有单一语言时选择「仅原文」或「仅译文」。
+
+JSON 示例
+{
+  "schemaVersion": "1.0",
+  "track": {
+    "title": "双语字幕",
+    "learningLanguage": "en",
+    "nativeLanguage": "zh-CN"
+  },
+  "segments": [
+    {
+      "startMs": 1000,
+      "endMs": 3250,
+      "learningText": "A significant challenge.",
+      "nativeText": "一个重大的挑战。"
+    }
+  ]
+}
+
+JSON 的 startMs 和 endMs 是整数毫秒。原文和译文使用各自的字段，无需分隔符。

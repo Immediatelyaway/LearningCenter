@@ -1,0 +1,204 @@
+:root {
+  --safe-top:env(safe-area-inset-top,0px);
+  --safe-bottom:env(safe-area-inset-bottom,0px);
+  --safe-left:env(safe-area-inset-left,0px);
+  --safe-right:env(safe-area-inset-right,0px);
+  --app-height:100dvh;
+  --app-top:0px;
+  -webkit-text-size-adjust:100%;
+}
+:root.typing { --app-height:var(--keyboard-height); --app-top:var(--keyboard-top); --safe-bottom:0px }
+.workspace { height:var(--app-height); padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left) }
+.typing .workspace { position:fixed; top:var(--app-top) }
+.auth-shell { padding:calc(14px + var(--safe-top)) calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left)) }
+.rail .tab-label,.rail .phone-more,.avatar-pop .phone-entry { display:none }
+.account-dismiss { position:fixed; inset:0; z-index:11; cursor:default }
+.avatar-pop { overflow-wrap:anywhere; max-width:min(300px,78vw); max-height:calc(var(--app-height) - 78px); overflow:auto }
+@media (pointer:coarse) {
+  .workspace { position:relative }
+  .dialog-layer .dialog-card {
+    --dialog-pad:16px;
+    top:calc(var(--app-top) + (var(--app-height) + var(--safe-top) - var(--safe-bottom)) / 2);
+    max-height:calc(var(--app-height) - var(--safe-top) - var(--safe-bottom) - 16px);
+    max-width:calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
+  }
+  .dialog-heading>div { min-width:0; overflow-wrap:anywhere }
+  .dialog-heading .icon-button { width:40px; height:40px; margin:-7px -7px 0 0 }
+  .dialog-footer { gap:6px }
+  body :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,select) { font-size:16px!important }
+  .rail-link,.workspace .icon-button,.workspace .ui-button.icon { width:40px; height:40px }
+  .ui-button:not(.icon),.select-option,.context-menu button,.side-link,.side-tree-item,.avatar-pop a,.avatar-pop button { min-height:42px }
+  .workspace .side-tree-item button,.library-page .segmented button { min-height:38px }
+  .study-page.is-study-fullscreen { padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left) }
+  .study-board .player-control-row .ui-button.icon { width:36px; height:38px }
+  .study-board .study-resizer { touch-action:none }
+  .workspace .file-card-label .ui-button,.workspace .table-wrap .ui-button { opacity:1; visibility:visible }
+  .workspace .context-menu { max-height:calc(var(--app-height) - 26px); overflow:auto }
+  .study-sidebar-tabs button { padding:0 4px }
+  .sidebar-resizer { width:10px }
+  .rail-primary .rail-link,.rail-home { touch-action:manipulation }
+}
+@media (max-width:880px) {
+  .resource-sidebar.sidebar-collapsed { visibility:hidden; box-shadow:none }
+  .resource-sidebar { top:var(--safe-top); bottom:var(--safe-bottom); left:calc(var(--safe-left) + 56px); --effective-sidebar-width:min(310px,calc(100vw - var(--safe-left) - var(--safe-right) - 66px)) }
+  .main-view .page { padding-inline:14px }
+  .workspace-main:has(.library-page,.study-page) .sidebar-expand { position:absolute; top:12px; left:10px; margin:0; z-index:2 }
+  .library-page .page-heading h1 { padding-left:44px; font-size:1.38rem; line-height:40px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  .library-page .page-heading>div:first-child { min-width:0; max-width:100% }
+  .library-page .page-heading p { display:none }
+  .library-page .page-heading { margin-bottom:12px; align-items:center }
+  .main-view .library-page { padding-top:12px }
+  .library-toolbar .search-bar { flex:auto; min-width:min(100%,245px); max-width:100% }
+  .library-toolbar .toolbar-spacer { display:none }
+  .main-view:has(.library-page) .library-scroll { scroll-padding-top:48px }
+  .workspace-main .study-header .study-title { padding-left:40px }
+  .workspace-main .study-page.is-study-fullscreen .study-title { padding-left:0 }
+  .auth-shell { display:block }
+  .auth-content { min-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 28px) }
+  .auth-preview { display:none }
+}
+@media (max-width:720px) {
+  .workspace { flex-direction:column; --tab-height:58px; padding-bottom:0 }
+  .workspace-main { min-height:0 }
+  .workspace .rail {
+    order:1; flex:none; width:auto; height:calc(var(--tab-height) + var(--safe-bottom));
+    display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px;
+    border:0; border-top:1px solid var(--border); padding:5px 7px calc(5px + var(--safe-bottom)); background:var(--surface);
+  }
+  .rail .rail-links { display:contents }
+  .rail .avatar { display:none }
+  .rail .tab-label,.rail .phone-more,.avatar-pop .phone-entry { display:flex }
+  .workspace .rail :is(.rail-link,.phone-more) {
+    position:relative; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center;
+    font-size:11px; line-height:14px; font-weight:550; width:100%; height:46px; margin:0; border-radius:12px;
+  }
+  .rail .phone-more { color:var(--muted) }
+  .rail .phone-more.selected { color:var(--on-accent); background:var(--accent-fill) }
+  .rail .avatar-pop { left:auto; right:8px; bottom:calc(100% + 6px); width:224px }
+  .rail .avatar-pop .phone-entry+strong { border-top:1px solid var(--border); padding-top:8px }
+  .workspace .resource-sidebar { left:var(--safe-left); --effective-sidebar-width:min(318px,86vw); z-index:15 }
+  .workspace .mobile-sidebar-backdrop { z-index:14 }
+  .workspace.immersive .rail,.typing .workspace .rail { display:none }
+  .workspace.immersive,.typing .workspace { --tab-height:0px; padding-bottom:var(--safe-bottom) }
+  .main-view .page { padding-inline:12px }
+  .library-page .page-heading { align-items:flex-start; gap:6px }
+  .library-page .heading-actions { width:100%; gap:6px }
+  .library-page .heading-actions label { margin-left:auto }
+  .library-page .heading-actions .ui-button,.library-toolbar .ui-button { padding-inline:9px }
+  .library-toolbar { gap:6px; margin-bottom:10px }
+  .library-toolbar .search-bar { flex:1 0 100% }
+  .library-toolbar .segmented { margin-left:auto }
+  .library-toolbar .segmented button { padding-inline:8px }
+  .library-scroll .file-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  .library-scroll .file-card-label { padding:7px 4px 7px 9px; gap:2px }
+  .library-scroll .file-card-label .ui-button.icon { width:34px }
+  .library-scroll .media-list-table { width:100%!important; min-width:0!important }
+  .library-scroll .media-list-table :is(col,th,td):first-child { width:auto!important }
+  .library-scroll .media-list-table :is(col,th,td):not(:first-child,:last-child) { display:none }
+  .library-scroll .media-list-table :is(col,th,td):last-child { width:48px!important }
+  .library-scroll .media-list-table td { padding-inline:4px }
+  .library-scroll .media-list-table .table-title { gap:9px }
+  .study-board .study-sidebar { height:max(320px,48dvh) }
+  .study-board .player-controls { padding-inline:6px }
+  .study-board .player-control-row { gap:2px }
+  .study-page .study-header h1 { font-size:1.25rem }
+  .workspace-main .study-page .study-header .page-heading { align-items:stretch; gap:4px }
+  .dialog-layer .dialog-card { --dialog-pad:13px }
+  .dialog-footer .ui-button { padding-inline:9px }
+}
+@media (max-height:500px) {
+  .workspace .rail { overflow-y:auto }
+  .workspace .rail>.rail-primary { overflow:visible; flex-shrink:0 }
+  .workspace .rail .avatar-pop { position:fixed; top:6px; bottom:auto; max-height:calc(var(--app-height) - 12px); left:calc(var(--safe-left) + 54px) }
+  .workspace:has(.study-page)>.rail,.workspace:has(.study-page) .sidebar-expand { display:none }
+  .workspace-main .study-page .study-title { padding:0 }
+  .main-view .study-page { padding-block:4px }
+  .main-view .study-page .page-heading { margin-bottom:4px }
+  .study-header .study-time { display:none }
+  .dialog-layer .dialog-card { --dialog-pad:10px }
+  .dialog-card .dialog-heading p { max-height:3em; overflow:auto }
+}
+@media (max-width:720px) {
+  .workspace .rail .bottom>.rail-link { display:none }
+  .workspace-main:has(.learning-plans-page,.practice-create-page) .sidebar-expand { position:absolute; top:12px; left:10px; margin:0; z-index:2 }
+  .main-view .learning-plans-page { padding-top:12px }
+  .main-view .plans-heading { padding-left:44px }
+  .main-view .practice-create-heading { min-height:42px; padding-inline:40px }
+  .workspace .plans-heading h1 { font-size:1.38rem }
+  .workspace .library-page .library-toolbar { flex-wrap:wrap }
+}
+@media (max-width:380px) {
+  .library-page .heading-actions,.library-page .library-toolbar { gap:3px }
+  .library-page .heading-actions .ui-button,.library-page .library-toolbar .ui-button { padding-inline:6px; gap:4px }
+  .library-page .library-toolbar .segmented button { padding-inline:6px }
+}
+@media (max-height:520px) {
+  .main-view .learning-plans-page { height:auto; min-height:100%; grid-template-rows:auto auto 330px }
+  .main-view .library-page .library-scroll { min-height:0 }
+  .library-page .library-scroll .fill-table-region { min-height:135px }
+}
+/* A portrait tablet has room for a full-width movie over the study tools. */
+@media (pointer:coarse) and (orientation:portrait) and (min-width:721px) and (max-width:1100px) {
+  .study-page .study-board:not(.captions-top,.captions-bottom) {
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto minmax(270px,1fr);
+    grid-template-areas:"player" "captions";
+    gap:10px;
+    min-height:min-content;
+  }
+  .study-board:not(.captions-top,.captions-bottom) :is(.study-resizer,.dock-target) { display:none }
+  .study-page .study-board:not(.captions-top,.captions-bottom) :is(.player-column,.player-panel,.player-frame:not(:fullscreen)) { display:block }
+  .study-page .study-board:not(.captions-top,.captions-bottom) .player-frame:not(:fullscreen) .video-viewport { aspect-ratio:16/9 }
+}
+@media (pointer:coarse) {
+  .player-control-row .player-volume { display:none }
+  .player-controls { container-type:inline-size }
+  .player-control-row .select-trigger { min-height:36px }
+  .reader-root .reading-actions button,.reader-root .view-edit button { min-height:38px }
+  .reader-root .reader-aside { overscroll-behavior:contain }
+  .player-controls .seek-slider { min-height:18px }
+}
+@media (max-width:720px) {
+  .study-page .study-header .heading-actions { gap:5px; justify-content:space-between }
+  .study-page .study-header .heading-actions .ui-button:not(.icon) { gap:5px; padding-inline:8px }
+  .study-board .player-control-row { justify-content:space-between }
+  .study-board .player-control-row .toolbar-spacer { flex:1 0 100%; height:0 }
+  .study-board .player-time { margin-left:auto }
+  .study-header .study-title h1 { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .main-view .study-header .page-heading { margin-bottom:3px }
+  .study-board .study-sidebar-tabs { gap:10px; padding-inline:8px }
+}
+@media (max-width:365px) {
+  .study-page .study-header .heading-actions .ui-button:not(.icon) svg { display:none }
+}
+
+@container (min-width:430px) and (max-width:560px) {
+  .study-board .player-control-row { gap:2px }
+  .study-board .player-control-row .ui-button.icon { width:32px }
+  .player-control-row .select-trigger { padding-inline:5px }
+}
+/* Size the default list against the space left by the sidebar, including
+   Split View. The optional detailed view keeps its resizable columns. */
+@media (pointer:coarse) {
+  .library-scroll .table-wrap { container:files / inline-size }
+  .library-scroll .detail-table :is(td,th):last-child { position:sticky; right:0; background:var(--surface); padding-inline:6px }
+  .library-scroll .detail-table th:last-child { z-index:3 }
+}
+@container files (max-width:895px) {
+  .library-scroll .media-list-table { min-width:0!important; width:100% }
+  .library-scroll .media-list-table col[data-field=name] { width:auto!important }
+  .library-scroll .media-list-table col[data-field=duration] { width:80px!important }
+  .library-scroll .media-list-table col[data-field=tags] { width:15%!important }
+  .library-scroll .media-list-table col[data-field=status] { width:90px!important }
+  .library-scroll .media-list-table col[data-field=updated] { width:148px!important }
+  .library-scroll .media-list-table col.detail-actions-col { width:48px }
+  .library-scroll .media-list-table :is(th,td) { padding-inline:6px }
+  .library-scroll .media-list-table .table-resize-grip { display:none }
+  .library-scroll .media-list-table .list-thumbnail { width:76px }
+}
+@container files (max-width:695px) {
+  .media-list-table :is([data-field=tags],[data-field=status]) { display:none }
+}
+@container files (max-width:540px) {
+  .media-list-table [data-field=updated] { display:none }
+}
