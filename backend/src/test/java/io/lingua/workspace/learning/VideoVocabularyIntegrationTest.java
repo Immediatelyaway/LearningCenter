@@ -45,6 +45,7 @@ class VideoVocabularyIntegrationTest {
         user(702);
         video(701);
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
+        assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.NO_READY_TRACK);
 
         long selected = track("Original", "en-US");
         long alternative = track("French", "fr");
@@ -72,8 +73,36 @@ class VideoVocabularyIntegrationTest {
         assertThatThrownBy(() -> vocabulary.analyze(702, 701)).isInstanceOf(ApiException.class);
         changeMastery(701, "unknown", "MASTERED");
         assertThat(vocabulary.analyze(701, 701).tokenCounts()).containsEntry(MASTERED, 4L).containsEntry(UNASSESSED, 0L);
+        jdbc.sql("""
+                INSERT INTO vocabulary_category(code,name,group_name)
+                VALUES ('TOPIC_TEST','测试主题','主题'),('CEFR_B1','CEFR B1','词汇级别')
+                """).update();
+        jdbc.sql("""
+                INSERT INTO dictionary_entry_category(entry_id,category_id,source_id)
+                SELECT e.id,c.id,e.source_id FROM dictionary_entry e JOIN vocabulary_category c
+                WHERE e.language='en' AND e.normalized_lemma='challenge' AND c.code IN ('TOPIC_TEST','CEFR_B1')
+                """).update();
+        cue(selected, "many-words", 4000, "Amber basil cedar daisy elm fern ginger hazel iris jade kale lily mint");
+        var distribution = vocabulary.distribution(701, 701);
+        assertThat(distribution.trackId()).isEqualTo(Long.toString(selected));
+        assertThat(distribution.totalTokens()).isEqualTo(19);
+        assertThat(distribution.uniqueWords()).isEqualTo(17);
+        assertThat(distribution.words()).hasSize(17).anySatisfy(word -> {
+            assertThat(word.lemma()).isEqualTo("challenge");
+            assertThat(word.occurrences()).isEqualTo(2);
+            assertThat(word.startMs()).isEqualTo(1000);
+            assertThat(word.tagCodes()).contains("TOPIC_TEST", "CEFR_B1");
+        }).anySatisfy(word -> {
+            assertThat(word.lemma()).isEqualTo("unknown");
+            assertThat(word.tagCodes()).isEmpty();
+        });
+        assertThat(distribution.tags()).contains(
+                new VideoVocabularyService.Tag("TOPIC_TEST", "测试主题", "主题", VideoVocabularyService.TagKind.TOPIC, 1),
+                new VideoVocabularyService.Tag("CEFR_B1", "CEFR B1", "词汇级别", VideoVocabularyService.TagKind.LEVEL, 1));
+        assertThatThrownBy(() -> vocabulary.distribution(702, 701)).isInstanceOf(ApiException.class);
         subtitles.setCorpusTrack(701, 701, alternative);
         assertThat(vocabulary.analyze(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
+        assertThat(vocabulary.distribution(701, 701).status()).isEqualTo(VideoVocabularyService.Status.UNSUPPORTED_LANGUAGE);
         jdbc.sql("UPDATE video SET deleted_at=CURRENT_TIMESTAMP WHERE id=701").update();
         assertThatThrownBy(() -> vocabulary.analyze(701, 701)).isInstanceOf(ApiException.class);
     }

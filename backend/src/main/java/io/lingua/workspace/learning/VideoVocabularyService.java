@@ -21,9 +21,14 @@ public class VideoVocabularyService {
 
     public enum Status { READY, NO_READY_TRACK, UNSUPPORTED_LANGUAGE }
     public enum Mastery { MASTERED, LEARNING, UNLEARNED, UNASSESSED }
+    public enum TagKind { TOPIC, LEVEL }
     public record Word(String lemma, long occurrences, long startMs, Mastery mastery) {}
     public record Analysis(Status status, String trackId, String trackTitle, String language, long totalTokens,
                            int uniqueWords, Map<Mastery, Long> tokenCounts, List<Word> preview) {}
+    public record Usage(String lemma, long occurrences, long startMs, List<String> tagCodes) {}
+    public record Tag(String code, String name, String groupName, TagKind kind, long words) {}
+    public record Distribution(Status status, String trackId, String trackTitle, String language, long totalTokens,
+                               int uniqueWords, List<Usage> words, List<Tag> tags) {}
 
     private record Track(String id, String title, String language) {}
     private record Frequency(long occurrences, long firstStartMs) {
@@ -43,28 +48,13 @@ public class VideoVocabularyService {
 
     @Transactional(readOnly = true)
     public Analysis analyze(long userId, long videoId) {
-        var track = jdbc.sql("""
-                SELECT t.id,t.title,t.learning_language
-                FROM video v
-                LEFT JOIN subtitle_track t ON t.id=v.corpus_track_id AND t.video_id=v.id
-                    AND t.user_id=v.user_id AND t.status='READY'
-                WHERE v.id=:video AND v.user_id=:user AND v.deleted_at IS NULL
-                """).param("video", videoId).param("user", userId)
-                .query((rs, row) -> new Track(rs.getString(1), rs.getString(2), rs.getString(3)))
-                .optional().orElseThrow(ApiException::notFound);
+        var track = track(userId, videoId);
         if (track.id() == null) return empty(Status.NO_READY_TRACK, track);
 
         String baseLanguage = Locale.forLanguageTag(track.language()).getLanguage();
         if (!baseLanguage.equals("en")) return empty(Status.UNSUPPORTED_LANGUAGE, track);
 
-        Map<String, Frequency> forms = countForms(Long.parseLong(track.id()));
-        Map<String, List<String>> candidates = dictionary.corpusLemmaCandidates(forms.keySet(), baseLanguage);
-        var words = new HashMap<String, Frequency>();
-        forms.forEach((form, frequency) -> {
-            var matches = candidates.getOrDefault(form, List.of());
-            String lemma = matches.size() == 1 ? matches.getFirst() : form;
-            words.merge(lemma, frequency, Frequency::merge);
-        });
+        var words = countWords(track, baseLanguage);
 
         var mastery = loadMastery(userId, track.language(), baseLanguage, List.copyOf(words.keySet()));
         var counts = emptyCounts();
@@ -83,6 +73,63 @@ public class VideoVocabularyService {
                 .sorted(Comparator.comparingLong(Word::occurrences).reversed().thenComparing(Word::lemma))
                 .limit(PREVIEW_LIMIT).toList();
         return new Analysis(Status.READY, track.id(), track.title(), track.language(), total, words.size(), counts, upcoming);
+    }
+
+    @Transactional(readOnly = true)
+    public Distribution distribution(long userId, long videoId) {
+        var track = track(userId, videoId);
+        if (track.id() == null) return new Distribution(Status.NO_READY_TRACK, null, null, null, 0, 0, List.of(), List.of());
+        String baseLanguage = Locale.forLanguageTag(track.language()).getLanguage();
+        if (!baseLanguage.equals("en")) {
+            return new Distribution(Status.UNSUPPORTED_LANGUAGE, track.id(), track.title(), track.language(), 0, 0, List.of(), List.of());
+        }
+
+        var words = countWords(track, baseLanguage);
+        var categories = dictionary.categoriesForLemmas(words.keySet(), baseLanguage);
+        var tagCounts = new HashMap<DictionaryService.Category, Long>();
+        var usages = words.entrySet().stream().map(entry -> {
+            var tags = categories.getOrDefault(entry.getKey(), List.of());
+            tags.forEach(tag -> tagCounts.merge(tag, 1L, Long::sum));
+            var frequency = entry.getValue();
+            return new Usage(entry.getKey(), frequency.occurrences(), frequency.firstStartMs(),
+                    tags.stream().map(DictionaryService.Category::code).toList());
+        }).sorted(Comparator.comparingLong(Usage::occurrences).reversed().thenComparing(Usage::lemma)).toList();
+        var tags = tagCounts.entrySet().stream().map(entry -> {
+            var tag = entry.getKey();
+            return new Tag(tag.code(), tag.name(), tag.groupName(),
+                    isTopic(tag.code()) ? TagKind.TOPIC : TagKind.LEVEL, entry.getValue());
+        })
+                .sorted(Comparator.comparingLong(Tag::words).reversed().thenComparing(Tag::code)).toList();
+        long total = usages.stream().mapToLong(Usage::occurrences).sum();
+        return new Distribution(Status.READY, track.id(), track.title(), track.language(), total, words.size(), usages, tags);
+    }
+
+    private Track track(long userId, long videoId) {
+        return jdbc.sql("""
+                SELECT t.id,t.title,t.learning_language
+                FROM video v
+                LEFT JOIN subtitle_track t ON t.id=v.corpus_track_id AND t.video_id=v.id
+                    AND t.user_id=v.user_id AND t.status='READY'
+                WHERE v.id=:video AND v.user_id=:user AND v.deleted_at IS NULL
+                """).param("video", videoId).param("user", userId)
+                .query((rs, row) -> new Track(rs.getString(1), rs.getString(2), rs.getString(3)))
+                .optional().orElseThrow(ApiException::notFound);
+    }
+
+    private Map<String, Frequency> countWords(Track track, String baseLanguage) {
+        var forms = countForms(Long.parseLong(track.id()));
+        var candidates = dictionary.corpusLemmaCandidates(forms.keySet(), baseLanguage);
+        var words = new HashMap<String, Frequency>();
+        forms.forEach((form, frequency) -> {
+            var matches = candidates.getOrDefault(form, List.of());
+            String lemma = matches.size() == 1 ? matches.getFirst() : form;
+            words.merge(lemma, frequency, Frequency::merge);
+        });
+        return words;
+    }
+
+    private static boolean isTopic(String code) {
+        return code.startsWith("TOPIC_") || code.startsWith("DOMAIN_");
     }
 
     private Map<String, Frequency> countForms(long track) {

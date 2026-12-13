@@ -69,4 +69,21 @@ class DictionarySearchIntegrationTest {
         assertThat(queried.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
         assertThat(categorized.items()).extracting(WordbookService.Word::id).containsExactly(saved.id());
     }
+
+    @Test
+    void resolvesAndRemovesOnlyTheCurrentAccountsFavorite() {
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES(811,'favorite-fixture','favorite-fixture@example.test','test-fixture-hash','Favorite fixture')
+                """).update();
+        var saved = wordbook.add(811, new WordbookService.Save("1", null, null, null, null));
+        assertThat(wordbook.favoriteId(811, null, "ＣＨＡＬＬＥＮＧＥＳ", "en")).contains(saved.id());
+        assertThat(wordbook.favoriteId(811, "1", null, null)).contains(saved.id());
+        assertThat(wordbook.favoriteId(812, "1", null, null)).isEmpty();
+        assertThat(wordbook.highlights(811).get("en")).contains("challenge", "challenges");
+        wordbook.delete(811, Long.parseLong(saved.id()));
+        assertThat(wordbook.favoriteId(811, "1", null, null)).isEmpty();
+        assertThat(wordbook.favorites(811, java.util.List.of("1"))).isEmpty();
+        assertThat(wordbook.highlights(811)).isEmpty();
+    }
 }

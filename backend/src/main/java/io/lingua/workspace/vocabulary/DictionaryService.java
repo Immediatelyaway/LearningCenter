@@ -175,6 +175,27 @@ public class DictionaryService {
         return candidates;
     }
 
+    public Map<String, List<Category>> categoriesForLemmas(Collection<String> lemmas, String language) {
+        var terms = lemmas.stream().distinct().toList();
+        Map<String, List<Category>> categories = new LinkedHashMap<>();
+        final int batchSize = 500;
+        for (int start = 0; start < terms.size(); start += batchSize) {
+            var batch = terms.subList(start, Math.min(terms.size(), start + batchSize));
+            var rows = jdbc.sql("""
+                    SELECT DISTINCT e.normalized_lemma,c.id,c.code,c.name,c.description,c.group_name
+                    FROM dictionary_entry e JOIN dictionary_entry_category ec ON ec.entry_id=e.id
+                    JOIN vocabulary_category c ON c.id=ec.category_id
+                    WHERE e.language=:language AND e.normalized_lemma IN (:lemmas)
+                    ORDER BY c.id
+                    """).param("language", language).param("lemmas", batch)
+                    .query((rs, row) -> new Keyed<>(rs.getString(1),
+                            new Category(rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6))))
+                    .list();
+            rows.forEach(row -> categories.computeIfAbsent(row.entryId(), key -> new ArrayList<>()).add(row.item()));
+        }
+        return categories;
+    }
+
     public Entry entry(long id) {
         List<Entry> entries = entries(List.of(Long.toString(id)));
         if (entries.isEmpty()) throw ApiException.notFound();

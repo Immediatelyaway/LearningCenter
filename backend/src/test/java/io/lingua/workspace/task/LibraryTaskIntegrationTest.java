@@ -144,6 +144,15 @@ class LibraryTaskIntegrationTest {
         assertThat(tasks.events(owner, task, after).stream().map(event -> event.path("type").asText()))
             .containsExactly("TASK_STATE", "TASK_CANCELLED");
         assertThat(tasks.retry(owner, task).status()).isEqualTo("QUEUED");
+
+        long video = id(accepted.get("videoId"));
+        tasks.enqueue(owner, video, "UPLOAD_FINALIZE", JSON.createObjectNode(), null);
+        tasks.enqueue(owner, video, "AI_RECOGNITION", JSON.createObjectNode(), null);
+        assertThat(tasks.page(owner, "QUEUED", "MEDIA_PROCESS", 1, 1))
+            .containsEntry("total", 2L).containsEntry("size", 1);
+        assertThat(tasks.page(owner, null, "AI_RECOGNITION", 1, 20)).containsEntry("total", 1L);
+        assertThat(tasks.page(owner, "FAILED", "MEDIA_PROCESS", 1, 20)).containsEntry("total", 0L);
+        assertThat(tasks.page(outsider, null, "MEDIA_PROCESS", 1, 20)).containsEntry("total", 0L);
     }
 
     private void connectServices() {

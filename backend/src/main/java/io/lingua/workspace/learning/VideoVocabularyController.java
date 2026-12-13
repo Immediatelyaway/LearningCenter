@@ -20,4 +20,9 @@ class VideoVocabularyController {
     VideoVocabularyService.Analysis analyze(Principal principal, @PathVariable long videoId) {
         return vocabulary.analyze(Auth.userId(principal), videoId);
     }
+
+    @GetMapping("/{videoId}/vocabulary-distribution")
+    VideoVocabularyService.Distribution distribution(Principal principal, @PathVariable long videoId) {
+        return vocabulary.distribution(Auth.userId(principal), videoId);
+    }
 }

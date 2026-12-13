@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -74,8 +75,20 @@ public class WordbookService {
         if (entryIds.isEmpty()) return List.of();
         if (entryIds.size() > 100) throw invalid("最多查询 100 个词库词条");
         var ids = entryIds.stream().map(WordbookService::id).distinct().toList();
-        return jdbc.sql("SELECT entry_id FROM user_word WHERE user_id=:user AND entry_id IN (:ids)")
+        return jdbc.sql("""
+                SELECT e.id FROM dictionary_entry e JOIN user_word w
+                  ON w.user_id=:user AND w.language=e.language AND w.normalized_lemma=e.normalized_lemma
+                WHERE e.id IN (:ids)
+                """)
                 .param("user", user).param("ids", ids).query(Long.class).list().stream().map(String::valueOf).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<String> favoriteId(long user, String entryId, String lemma, String language) {
+        var identity = dictionary.identity(optionalId(entryId), language, lemma);
+        return jdbc.sql("SELECT id" + OWNED + " AND w.language=:language AND w.normalized_lemma=:lemma")
+                .param("user", user).param("language", identity.language()).param("lemma", identity.normalizedLemma())
+                .query(Long.class).optional().map(String::valueOf);
     }
 
     @Transactional(readOnly = true)

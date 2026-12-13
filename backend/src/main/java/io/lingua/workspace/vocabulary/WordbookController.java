@@ -43,6 +43,14 @@ public class WordbookController {
         return words.favorites(Auth.userId(principal), entryIds);
     }
 
+    @GetMapping("/lookup")
+    Map<String, String> lookup(@RequestParam(required = false) String entryId,
+                               @RequestParam(required = false) String lemma,
+                               @RequestParam(required = false) String language, Principal principal) {
+        return words.favoriteId(Auth.userId(principal), entryId, lemma, language)
+                .map(id -> Map.of("id", id)).orElseGet(Map::of);
+    }
+
     @GetMapping("/highlights")
     Map<String, List<String>> highlights(Principal principal) {
         return words.highlights(Auth.userId(principal));
