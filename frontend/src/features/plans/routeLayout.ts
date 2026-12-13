@@ -102,3 +102,19 @@ export function arrow(a:Box,b:Box) {
 export function zoomOrigin(origin:Point,ratio:number,focus:Point,target=focus) {
   return {x:target.x-(focus.x-origin.x)*ratio,y:target.y-(focus.y-origin.y)*ratio}
 }
+
+// Rectangle and nodes are in world coordinates. Node Y is relative to its lane.
+export function routeSelection(lanes:Lane[], a:Point, b:Point) {
+  const keys=new Set<string>()
+  for(const lane of lanes) for(const n of lane.nodes) {
+    if(!lane.locked && n.x<Math.max(a.x,b.x) && n.x+n.width>Math.min(a.x,b.x)
+      && lane.top+n.y<Math.max(a.y,b.y) && lane.top+n.y+n.height>Math.min(a.y,b.y)) keys.add(n.key)
+  }
+  return keys
+}
+
+export function moveSelection(nodes:RouteNode[], dx:number, dy:number):Record<string,Box> {
+  const x=Math.max(Math.round(dx),...nodes.map(n=>8-n.x))
+  const y=Math.max(Math.round(dy),...nodes.map(n=>36-n.y))
+  return Object.fromEntries(nodes.map(n=>[n.key,{x:n.x+x,y:n.y+y,width:n.width,height:n.height}]))
+}

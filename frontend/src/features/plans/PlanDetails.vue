@@ -22,10 +22,12 @@ const emit=defineEmits<{
   edit:[plan:LearningPlan]
   delete:[plan:LearningPlan]
   completion:[videoId:string,completed:boolean]
+  group:[target:LearningPlan, ids:string[]]
   refresh:[]
   inspect:[plan:LearningPlan]
 }>()
 
+const dropTarget=ref<string>()
 const treeOpen=ref(true)
 const isCancelled=computed(()=>props.plan.status==='CANCELLED' || props.cancelledAncestor)
 const mayAddChild=computed(()=>!isCancelled.value && props.canAddChild!==false)
@@ -84,14 +86,14 @@ function drag(source:VideoDrag) {
           :disabled="busy" @click="emit('add',plan)"><Plus :size="18" aria-hidden="true" /></UiButton>
       </header>
       <div v-show="treeOpen">
-        <PlanBranches :plan="plan" :branches="tree" :today="today" :back="back"
+        <PlanBranches :drop-target="dropTarget" :plan="plan" :branches="tree" :today="today" :back="back"
         :busy="busy" :cancelled="!!isCancelled" @inspect="emit('inspect',$event)"
         @completion="(id,done)=>emit('completion',id,done)" @drag-video="drag" />
         <p v-if="!plan.videos.length" class="muted empty-videos">暂无视频，可在编辑计划中添加。</p>
       </div>
     </section>
   </div>
-  <RouteCanvas ref="canvas" :plan="plan" :branches="tree" :back="back" :busy="busy||!!isCancelled" @refresh="emit('refresh')"/></div>
+  <RouteCanvas ref="canvas" @hover="dropTarget=$event" @group="(target,ids)=>emit('group',target,ids)" :plan="plan" :branches="tree" :back="back" :busy="busy||!!isCancelled" @refresh="emit('refresh')"/></div>
 </template>
 
 <style scoped>

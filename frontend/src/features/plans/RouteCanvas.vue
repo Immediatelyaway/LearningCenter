@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { Minus, Plus, Type } from 'lucide-vue-next'
+import { Hand, SquareDashedMousePointer, Minus, Plus, Type } from 'lucide-vue-next'
 import { api,errorText } from '../../api/http'
 import { useSession } from '../../stores/session'
-import type { LearningPlan,VideoDrag } from './plans'
+import { directVideos, type LearningPlan,type VideoDrag } from './plans'
 import RouteNotes from './RouteNotes.vue'
-import { arrow, placement, placedPositions, routeLanes, zoomOrigin,
+import { moveSelection, routeSelection, arrow, placement, placedPositions, routeLanes, zoomOrigin,
   type Box, type Lane, type Point, type RouteNode } from './routeLayout'
 
 const props=defineProps<{plan:LearningPlan;branches:Record<string,LearningPlan[]>;back:string;busy:boolean}>()
-const emit=defineEmits<{refresh:[]}>()
+const emit=defineEmits<{refresh:[]; hover:[id?:string]; group:[child:LearningPlan,ids:string[]]}>()
 const storage='plan-layout-v1/'+useSession().user?.id+'/'+props.plan.id
 function read():Record<string,Box> {
   try { return JSON.parse(localStorage.getItem(storage)||'{}')||{} } catch { return {} }
@@ -18,9 +18,26 @@ const positions=shallowRef(read())
 const status=ref(''), saving=ref(false), viewport=ref<HTMLElement>()
 const lanes=computed(()=>routeLanes(props.plan,props.branches,positions.value))
 const preview=shallowRef<ReturnType<typeof placement>>()
+const selected=shallowRef(new Set<string>())
+const moving=shallowRef<Record<string,Box>>({})
+const marquee=ref<{left:number;top:number;width:number;height:number}>()
+const mode=ref<'pan'|'select'>(matchMedia('(pointer:coarse)').matches?'pan':'select')
+function world(pt:Point) {
+  return {x:(pt.x-origin.value.x)/scale.value,y:(pt.y-origin.value.y)/scale.value}
+}
+function groupTarget(e:PointerEvent,g:Drag) {
+  if(!g.lane || !g.node || g.resize || props.busy) return
+  const id=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-drop-plan]')?.dataset.dropPlan
+  const children=props.branches[g.lane.plan.id]||[]
+  const child=children.find(c=>c.id===id)
+  if(!child) return
+  const ids=(g.group||[g.node]).map(n=>n.id)
+  const free=new Set(directVideos(g.lane.plan,children).map(v=>v.id))
+  if(ids.every(v=>free.has(v)) && (!g.group || g.group.every(n=>g.lane!.nodes.includes(n)))) return {child,ids}
+}
 const display=computed(()=>lanes.value.map(lane=>{
   const drag=preview.value?.lane===lane ? preview.value : undefined
-  const nodes=lane.nodes.map(n=>drag?.node===n ? {...n,x:drag.x,y:drag.y,width:drag.width,height:drag.height} : n)
+  const nodes=lane.nodes.map(n=>drag?.node===n ? {...n,x:drag.x,y:drag.y,width:drag.width,height:drag.height} : moving.value[n.key] ? {...n,...moving.value[n.key]} : n)
   const index=new Map(nodes.map(n=>[n.id,n]))
   const paths=(lane.plan.dependencies||[]).flatMap(({from,to})=>{
     const a=index.get(from),b=index.get(to)
@@ -36,11 +53,14 @@ function notify(message:string) {
   clearTimeout(timer)
   timer=setTimeout(()=>status.value='',4000)
 }
+function savePositions(changes:Record<string,Box>) {
+  positions.value={...positions.value,...changes}
+  try { localStorage.setItem(storage,JSON.stringify(positions.value)) } catch { notify('此设备无法保存布局') }
+}
 async function commit(drop:ReturnType<typeof placement>) {
   const {lane,node,anchor}=drop
   if(saving.value || props.busy || !lanes.value.includes(lane)) return
-  positions.value={...positions.value,...placedPositions(drop)}
-  try { localStorage.setItem(storage,JSON.stringify(positions.value)) } catch { notify('此设备无法保存布局') }
+  savePositions(placedPositions(drop))
   const edges=lane.plan.dependencies||[]
   if(!anchor || edges.some(e=>e.from===anchor.id && e.to===node.id)) return
   saving.value=true
@@ -119,7 +139,7 @@ function safariGesture(e:Event) {
   if(safariScale && event.scale) zoom(safariScale*event.scale,local(event))
 }
 
-type Drag={id:number;start:Point;origin:Point;lane?:Lane;node?:RouteNode;external:boolean;moved:boolean;resize:boolean}
+type Drag={select:boolean;group?:RouteNode[];id:number;start:Point;origin:Point;lane?:Lane;node?:RouteNode;external:boolean;moved:boolean;resize:boolean}
 let gesture:Drag|undefined
 const touches=new Map<number,Point>()
 function fingers() {
@@ -135,7 +155,7 @@ function startVideo({event,planId,videoId}:VideoDrag) {
 defineExpose({startVideo})
 function down(e:PointerEvent,lane?:Lane,id?:string,external=false,resize=false) {
   tip.value=undefined
-  if(e.button!==0 || (gesture && (e.pointerType!=='touch' || gesture.external || external))) return
+  if((e.button!==0 && (e.button!==1 || lane)) || (gesture && (e.pointerType!=='touch' || gesture.external || external))) return
   const node=lane?.nodes.find(n=>n.id===id)
   if(lane && (!node || lane.locked || saving.value || props.busy) && !touches.size) return
   const target=e.currentTarget as Element
@@ -145,12 +165,41 @@ function down(e:PointerEvent,lane?:Lane,id?:string,external=false,resize=false) 
     touches.set(e.pointerId,start)
     if(touches.size>=2) {
       preview.value=undefined
+      marquee.value=undefined
+      moving.value={}
       gesture=undefined
       pinch=fingers()
       return
     }
   }
-  gesture={id:e.pointerId,start,origin:origin.value,lane,node,external,moved:false,resize}
+  const select=!lane && e.button===0 && (mode.value==='select' || e.shiftKey)
+  if((node && !selected.value.has(node.key)) || select) selected.value=new Set()
+  const group=node && !resize && selected.value.size>1
+    ? lanes.value.flatMap(l=>l.nodes.filter(n=>selected.value.has(n.key))) : undefined
+  gesture={select,group,id:e.pointerId,start,origin:origin.value,lane,node,external,moved:false,resize}
+}
+// Pointer capture keeps events on the source link while the list scrolls underneath.
+let scrollFrame=0
+function scrollTree(e:PointerEvent,g:Drag) {
+  cancelAnimationFrame(scrollFrame)
+  const panel=viewport.value?.closest('.plan-split')?.querySelector<HTMLElement>('.plan-details')
+  if(!panel || panel.scrollHeight<=panel.clientHeight) return
+  const rect=panel.getBoundingClientRect()
+  if(e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom) return
+  const edge=Math.min(48,rect.height/4)
+  const speed=Math.max(0,e.clientY-rect.bottom+edge)-Math.max(0,rect.top+edge-e.clientY)
+  if(!speed) return
+  function tick() {
+    if(gesture!==g || !panel) return
+    const before=panel.scrollTop
+    panel.scrollTop+=Math.sign(speed)*Math.ceil(Math.abs(speed)/4)
+    if(panel.scrollTop===before) return
+    const target=groupTarget(e,g)
+    emit('hover',target?.child.id)
+    if(ghost.value) ghost.value.title=target?'加入「'+target.child.title+'」':g.node!.title
+    scrollFrame=requestAnimationFrame(tick)
+  }
+  scrollFrame=requestAnimationFrame(tick)
 }
 function move(e:PointerEvent) {
   if(!gesture && !pinch) return
@@ -169,9 +218,13 @@ function move(e:PointerEvent) {
   g.moved=true
   const {lane,node}=g
   if(!lane || !node) {
-    origin.value={x:g.origin.x+dx,y:g.origin.y+dy}
+    if(g.select) {
+      marquee.value={left:Math.min(point.x,g.start.x),top:Math.min(point.y,g.start.y),width:Math.abs(dx),height:Math.abs(dy)}
+      selected.value=routeSelection(lanes.value,world(g.start),world(point))
+    } else origin.value={x:g.origin.x+dx,y:g.origin.y+dy}
     return
   }
+  if(!g.resize) scrollTree(e,g)
   const view=viewport.value!
   const z=scale.value
   if(g.resize) {
@@ -181,10 +234,18 @@ function move(e:PointerEvent) {
   }
   if(point.x<0 || point.x>view.clientWidth || point.y<0 || point.y>view.clientHeight) {
     preview.value=undefined
-    if(g.external) ghost.value={title:node.title,point}
+    const target=groupTarget(e,g)
+    emit('hover',target?.child.id)
+    moving.value={}
+    if(g.external || target) ghost.value={title:target?'加入「'+target.child.title+'」':node.title,point}
     return
   }
+  emit('hover')
   ghost.value=undefined
+  if(g.group && !g.external) {
+    moving.value=moveSelection(g.group,dx/z,dy/z)
+    return
+  }
   if(g.external) {
     // Bring the video's own track into view without changing its plan membership.
     const top=origin.value.y+lane.top*z
@@ -214,11 +275,22 @@ function end(e:PointerEvent) {
   }
   if(touches.size<2) pinch=undefined
   if(!g || g.id!==e.pointerId) return
+  cancelAnimationFrame(scrollFrame)
   gesture=undefined
   ghost.value=undefined
+  emit('hover')
+  marquee.value=undefined
+  const batch=moving.value
+  moving.value={}
   const drop=preview.value
   preview.value=undefined
-  if(e.type==='pointerup' && drop) void commit(drop)
+  const target=g.moved && e.type==='pointerup' && groupTarget(e,g)
+  if(target) {
+    selected.value=new Set()
+    origin.value=g.origin
+    emit('group',target.child,target.ids)
+  } else if(e.type==='pointerup' && Object.keys(batch).length) savePositions(batch)
+  else if(e.type==='pointerup' && drop) void commit(drop)
   else if(g.external) origin.value=g.origin
 }
 onMounted(()=>{
@@ -229,6 +301,7 @@ onMounted(()=>{
   for(const type of ['gesturestart','gesturechange','gestureend']) viewport.value!.addEventListener(type,safariGesture,{passive:false})
 })
 onBeforeUnmount(()=>{
+  cancelAnimationFrame(scrollFrame)
   clearTimeout(timer)
   window.removeEventListener('pointermove',move)
   window.removeEventListener('pointerup',end)
@@ -239,13 +312,13 @@ onBeforeUnmount(()=>{
 
 <template>
   <div class="route-work">
-    <div ref="viewport" class="viewport" role="region" aria-label="学习路线" tabindex="0"
+    <div ref="viewport" class="viewport" :class="{selecting:mode==='select'}" role="region" aria-label="学习路线" tabindex="0"
       :style="{backgroundPosition:origin.x+'px '+origin.y+'px',backgroundSize:16*scale+'px '+16*scale+'px'}"
       @dblclick="addNote($event)" @wheel.prevent="wheel" @pointerdown="down($event)">
       <div class="world" :style="{transform:'translate('+origin.x+'px,'+origin.y+'px) scale('+scale+')'}">
         <div v-for="{lane,nodes,paths,drag} in display" :data-lane="lane.plan.id" :key="lane.plan.id"
           class="lane" :style="{height:lane.height+'px'}">
-          <b>{{ lane.plan.title }} · {{ lane.plan.progressPercent }}%</b>
+          <b v-if="!branches[lane.plan.id]?.length">{{ lane.plan.title }} · {{ lane.plan.progressPercent }}%</b>
           <svg aria-hidden="true">
             <defs>
               <marker :id="'tip'+lane.plan.id" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
@@ -257,7 +330,7 @@ onBeforeUnmount(()=>{
           </svg>
           <component v-for="n in nodes" :key="n.key" :id="'route-'+lane.plan.id+'-'+n.id"
             :is="n.available?'RouterLink':'div'" :to="{path:'/study/'+n.id,query:{back}}" draggable="false"
-            class="card" :class="{ready:n.ready&&!n.completed,done:n.completed,target:drag?.anchor?.id===n.id,moving:drag?.node.id===n.id}"
+            class="card" :class="{selected:selected.has(n.key),ready:n.ready&&!n.completed,done:n.completed,target:drag?.anchor?.id===n.id,moving:drag?.node.id===n.id}"
             :style="{left:n.x+'px',top:n.y+'px',width:n.width+'px',height:n.height+'px','--lines':Math.max(1,Math.floor((n.height-28)/17))}"
             @mouseenter="showTitle($event,n.title)" @mouseleave="tip=undefined" @focus="showTitle($event,n.title)" @blur="tip=undefined"
             :aria-label="n.title+' · '+n.percent+'% · '+(n.completed?'已完成':!n.available?'资源不可用':n.ready?'下一步可学':'等待前置视频')"
@@ -270,9 +343,13 @@ onBeforeUnmount(()=>{
         <RouteNotes ref="notes" :storage="storage" :scale="scale" :locked="busy" @error="notify"/>
       </div>
     </div>
+    <div v-if="marquee" class="marquee" :style="{left:marquee.left+'px',top:marquee.top+'px',width:marquee.width+'px',height:marquee.height+'px'}"/>
     <div v-if="tip" ref="tooltip" role="tooltip" :style="{left:tip.x+'px',top:tip.y+'px'}">{{ tip.text }}</div>
     <span v-if="ghost" class="drag-label" :style="{left:ghost.point.x+'px',top:ghost.point.y+'px'}">{{ ghost.title }}</span>
     <div class="zoom" role="group" aria-label="路线缩放">
+      <span v-if="selected.size" role="status">已选 {{ selected.size }}</span>
+      <button type="button" aria-label="框选节点" title="拖动框选节点" :aria-pressed="mode==='select'" @click="mode='select'"><SquareDashedMousePointer :size="16"/></button>
+      <button type="button" aria-label="平移画布" title="拖动平移画布" :aria-pressed="mode==='pan'" @click="mode='pan'"><Hand :size="16"/></button>
       <button type="button" aria-label="添加文本标注" title="添加文本标注，也可双击画布空白处" :disabled="busy" @click="addNote()"><Type :size="16"/></button>
       <button type="button" aria-label="缩小路线" :disabled="scale<=minZoom" @click="zoom(scale/1.2)"><Minus :size="16"/></button>
       <button type="button" aria-label="重置路线视图" title="重置路线视图" @click="reset">{{ Math.round(scale*100) }}%</button>
@@ -317,5 +394,10 @@ onBeforeUnmount(()=>{
 .card:hover .resize,.card:focus .resize { opacity:1; }
 @media(pointer:coarse) { .resize { width:24px; height:24px; opacity:.75; } .resize::after { inset:12px 3px 3px 12px; } }
 [role=tooltip] { position:absolute; z-index:6; max-width:min(370px,95%); padding:8px 12px; border-radius:7px; font-size:13px; line-height:1.5; overflow-wrap:anywhere; pointer-events:none; background:var(--text); color:var(--surface); box-shadow:0 3px 14px #0002; }
-.zoom { z-index:5; }
+.zoom { z-index:5; max-width:calc(100% - 24px); flex-wrap:wrap; align-items:center; }
+.zoom span { padding:0 6px; font-size:12px; }
+.zoom button[aria-pressed=true] { background:var(--accent-wash); color:var(--accent); }
+.viewport.selecting { cursor:crosshair; }
+.card.selected { outline:2px solid var(--accent); outline-offset:2px; }
+.marquee { position:absolute; pointer-events:none; border:1px solid var(--accent); background:var(--accent-wash); z-index:4; }
 </style>

@@ -14,7 +14,7 @@ import PlanDetails from './PlanDetails.vue'
 import PlanMonthCalendar from './PlanMonthCalendar.vue'
 import PlanVideoPicker from './PlanVideoPicker.vue'
 import { isPlanDate, longDateLabel, monthRange, shiftMonths, todayKey } from './planDates'
-import { coversPlanDate, createPlan, deletePlan, editPlan, groupPlansByParent, planStatus, readActivity, readPlanDetail, readPlans, setVideoCompletion, withoutPlanBranch, type LearningActivity, type LearningPlan, type PlanDetail, type PlanInput } from './plans'
+import { appendToChild, coversPlanDate, createPlan, deletePlan, editPlan, groupPlansByParent, planStatus, readActivity, readPlanDetail, readPlans, setVideoCompletion, withoutPlanBranch, type LearningActivity, type LearningPlan, type PlanDetail, type PlanInput } from './plans'
 
 const notices=useNotices()
 const route=useRoute()
@@ -253,6 +253,18 @@ async function removePlan(item:LearningPlan) {
   } finally { saving.value=false }
 }
 
+async function groupVideos(child:LearningPlan,ids:string[]) {
+  if (!ids.length || saving.value || detailLoading.value) return
+  saving.value=true
+  try {
+    await appendToChild(child,ids)
+    if (!pageActive) return
+    notices.show('已将 '+ids.length+' 个视频加入「'+child.title+'」')
+    await Promise.all([loadPlans(),loadDetail()])
+  } catch(error) { notices.failed(error) }
+  finally { saving.value=false }
+}
+
 async function updateVideo(videoId:string, completed:boolean) {
   const planId=selectedPlanId.value
   if (!planId || saving.value || detailLoading.value) return
@@ -325,7 +337,7 @@ async function updateVideo(videoId:string, completed:boolean) {
           <PlanDetails v-else-if="detail" :key="selectedPlanId" :plan="detail.plan" :children="detail.children" :branches="detail.branches"
             :parent="detail.parent ?? undefined" :cancelled-ancestor="detail.cancelledAncestor" :can-add-child="detail.canAddChild" :back="detailBack"
             :busy="saving || detailLoading" :today="today"
-            @refresh="loadDetail()" @inspect="inspectCalendarPlan($event.id,date)" @add="add" @edit="edit" @delete="askDelete" @completion="updateVideo" />
+            @group="groupVideos" @refresh="loadDetail()" @inspect="inspectCalendarPlan($event.id,date)" @add="add" @edit="edit" @delete="askDelete" @completion="updateVideo" />
           <p v-else class="muted plan-dialog-feedback" role="status">正在读取计划详情…</p>
         </template>
         <template v-else-if="dayListOpen">

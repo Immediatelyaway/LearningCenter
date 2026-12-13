@@ -1,6 +1,6 @@
 import { describe,expect,it } from 'vitest'
 import type { LearningPlan } from '../../src/features/plans/plans'
-import { routeLanes,placement,placedPositions,zoomOrigin,overlaps } from '../../src/features/plans/routeLayout'
+import { moveSelection,routeSelection,routeLanes,placement,placedPositions,zoomOrigin,overlaps } from '../../src/features/plans/routeLayout'
 
 function plan(id:string,ids:string[]):LearningPlan {
   return {id,title:id,notes:'',status:'PLANNED',startDate:'',dueDate:'',parentId:null,
@@ -8,6 +8,18 @@ function plan(id:string,ids:string[]):LearningPlan {
     videos:ids.map(id=>({id,title:id,positionMs:2500,durationMs:10000,playbackCompleted:false,completed:false,available:true}))}
 }
 describe('route canvas',()=>{
+  it('selects backwards across lane offsets, excluding locked plans',()=>{
+    const root=plan('root',['a','b','c'])
+    const lanes=routeLanes(root,{root:[plan('first',['b']),{...plan('second',['c']),status:'CANCELLED'}]}, {})
+    expect([...routeSelection(lanes,{x:100,y:360},{x:0,y:50})]).toEqual(['root/a','first/b'])
+    expect([...routeSelection(lanes,{x:100,y:190},{x:0,y:140})]).toEqual(['first/b'])
+  })
+  it('keeps selected card sizes and spacing at the canvas boundary',()=>{
+    const {nodes}=routeLanes(plan('p',['a','b']),{}, {'p/b':{x:213,y:80,width:203,height:70}})[0]
+    const moved=moveSelection(nodes,-500,-600)
+    expect(moved['p/a']).toMatchObject({x:8,y:36})
+    expect(moved['p/b']).toEqual({x:203,y:76,width:203,height:70})
+  })
   it('groups by subplan, retaining unassigned videos and saved parent links',()=>{
     const p=plan('root',['a','b','c']), c=plan('child',['a','b'])
     const tree={root:[c]}

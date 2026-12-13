@@ -11,6 +11,7 @@ const props=defineProps<{
   cancelled:boolean
   branches:Record<string, LearningPlan[]>
   today:string
+  dropTarget?:string
   busy:boolean
 }>()
 const emit=defineEmits<{
@@ -21,20 +22,21 @@ const emit=defineEmits<{
 const items=computed(()=>props.branches[props.plan.id] || [])
 const videos=computed(()=>directVideos(props.plan,items.value))
 const isCancelled=computed(()=>props.cancelled || props.plan.status==='CANCELLED')
-const folded=ref(new Set<string>())
+const expanded=ref(new Set<string>())
 function toggle(id:string) {
-  if (!folded.value.delete(id)) folded.value.add(id)
+  if (!expanded.value.delete(id)) expanded.value.add(id)
 }
 </script>
 
 <template>
   <ul v-if="items.length" class="plan-tree">
     <li v-for="child in items" :key="child.id">
-      <div class="branch-row">
+      <div class="branch-row" :class="{ receiving:dropTarget===child.id }"
+        :data-drop-plan="!isCancelled && child.status!=='CANCELLED' && !busy ? child.id : undefined">
         <button v-if="child.videos.length || branches[child.id]?.length" class="branch-toggle" type="button"
-          :aria-label="(folded.has(child.id) ? '展开' : '收起')+child.title" :aria-expanded="!folded.has(child.id)"
+          :aria-label="(expanded.has(child.id) ? '收起' : '展开')+child.title" :aria-expanded="expanded.has(child.id)"
           @click="toggle(child.id)">
-          <ChevronDown v-if="!folded.has(child.id)" :size="15" /><ChevronRight v-else :size="15" />
+          <ChevronDown v-if="expanded.has(child.id)" :size="15" /><ChevronRight v-else :size="15" />
         </button>
         <button type="button" class="plan-child-link" :aria-label="'查看子计划：'+child.title" :disabled="busy"
           @click="$emit('inspect',child)">
@@ -55,8 +57,8 @@ function toggle(id:string) {
           <ChevronRight class="muted" :size="15" aria-hidden="true" />
         </button>
       </div>
-      <PlanBranches v-if="!folded.has(child.id)" :plan="child" :branches="branches"
-        :today="today" :busy="busy" :back="back" :cancelled="isCancelled"
+      <PlanBranches v-if="expanded.has(child.id)" :plan="child" :branches="branches"
+        :drop-target="dropTarget" :today="today" :busy="busy" :back="back" :cancelled="isCancelled"
         @inspect="emit('inspect',$event)" @drag-video="emit('dragVideo',$event)"
         @completion="(id,done)=>emit('completion',id,done)" />
     </li>
@@ -87,6 +89,7 @@ function toggle(id:string) {
 </template>
 
 <style scoped>
+.branch-row.receiving { background:var(--accent-wash); outline:2px dashed var(--accent); outline-offset:-2px; border-radius:9px; }
 .plan-tree { list-style:none; margin:0; padding:0; min-width:0; }
 .plan-tree > li { position:relative; padding-left:16px; min-width:0; }
 .plan-tree > li::before,.branch-row::before { content:""; position:absolute; left:9px; border-left:1px solid var(--strong-border); pointer-events:none; }

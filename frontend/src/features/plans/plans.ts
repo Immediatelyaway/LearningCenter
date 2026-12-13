@@ -84,6 +84,15 @@ export async function editPlan(id:string, input:PlanInput) {
   return saved
 }
 
+export async function appendToChild(child:LearningPlan, ids:string[]) {
+  // PATCH replaces membership. Merge with the latest child without rewriting its edges or metadata.
+  const {plan}=await readPlanDetail(child.id,new AbortController().signal)
+  if(plan.status==='CANCELLED' || plan.parentId!==child.parentId) throw new Error('子计划已变更，请刷新后重试。')
+  const videoIds=[...new Set([...plan.videos.map(v=>v.id),...ids])]
+  await api(plans+'/'+encodeURIComponent(plan.id),{method:'PATCH',body:{videoIds}})
+  planChanges.value={}
+}
+
 export async function setVideoCompletion(planId:string, videoId:string, completed:boolean) {
   const saved=await api<PlanDetail>(plans+'/'+encodeURIComponent(planId)+'/videos/'+encodeURIComponent(videoId)+'/completion', {
     method:'PUT',body:{completed},
