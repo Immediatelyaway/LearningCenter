@@ -1,5 +1,6 @@
 package io.lingua.workspace.learningplan;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.lingua.workspace.common.ApiException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -22,19 +23,42 @@ public class PlanService {
     public enum Status { PLANNED, COMPLETED, CANCELLED }
 
     public record Plan(String id, String parentId, String title, String notes, LocalDate startDate, LocalDate dueDate,
-                       Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {}
-    public record Video(String id, String title, Long durationMs, boolean available, String mediaKind) {}
-    public record Detail(Plan plan, List<Plan> children, Plan parent, boolean cancelledAncestor, boolean canAddChild) {}
+                       Status status, List<Video> videos, Instant createdAt, Instant updatedAt) {
+        // Compute from unique resources after applying the parent scope, including for calendar reads.
+        public Status status() {
+            if (status == Status.CANCELLED || videos.isEmpty()) return status;
+            return videos.stream().allMatch(Video::completed) ? Status.COMPLETED : Status.PLANNED;
+        }
+
+        @JsonProperty
+        public int progressPercent() {
+            if (status() == Status.COMPLETED) return 100;
+            return Math.min(99, (int) Math.round(100 * videos.stream().mapToDouble(Video::credit).average().orElse(0)));
+        }
+    }
+    public record Video(String id, String title, Long durationMs, boolean available, String mediaKind,
+                        long positionMs, boolean playbackCompleted, boolean completed) {
+        private double credit() {
+            if (completed) return 1;
+            // Clearing a finished video removes its credit without rewinding the player.
+            if (playbackCompleted || durationMs == null || durationMs <= 0) return 0;
+            return (double) positionMs / durationMs;
+        }
+    }
+    public record Detail(Plan plan, List<Plan> children, Plan parent, boolean cancelledAncestor, boolean canAddChild,
+                         Map<String, List<Plan>> branches) {}
 
     private static final int MAX_PLAN_DEPTH = 8;
     private static final String PLAN_DETAILS = """
             SELECT p.id, p.parent_id, p.title, p.notes, p.start_date, p.due_date, p.status, p.created_at, p.updated_at,
                    pv.video_id, COALESCE(v.title,pv.saved_title) AS video_title,
                    CASE WHEN v.id IS NULL THEN pv.saved_duration_ms ELSE v.duration_ms END AS video_duration_ms,
-                   (v.id IS NOT NULL) AS video_available, v.media_kind
+                   (v.id IS NOT NULL) AS video_available, v.media_kind, pv.completion_override,
+                   sp.position_ms, sp.completed AS playback_completed
             FROM learning_plan p
             LEFT JOIN learning_plan_video pv ON pv.plan_id=p.id
             LEFT JOIN video v ON v.id=pv.video_id AND v.user_id=p.user_id AND v.deleted_at IS NULL
+            LEFT JOIN study_progress sp ON sp.video_id=v.id AND sp.user_id=p.user_id
             """;
     private static final String ANCESTORS = """
             WITH RECURSIVE ancestors AS (
@@ -65,19 +89,48 @@ public class PlanService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail detail(long user, long id) {
         var branch = new ArrayList<>(branch(user, id));
-        var children = children(user, id);
-        branch.addAll(children);
+        var descendants = views("""
+                WITH RECURSIVE tree AS (
+                    SELECT id FROM learning_plan WHERE user_id=:user AND parent_id=:id
+                    UNION ALL
+                    SELECT p.id FROM learning_plan p JOIN tree t ON p.parent_id=t.id WHERE p.user_id=:user
+                )
+                """ + PLAN_DETAILS + " JOIN tree t ON t.id=p.id WHERE p.user_id=:user " + PLAN_ORDER,
+                Map.of("user", user, "id", id));
+        branch.addAll(descendants);
         var byId = scopeVideos(branch);
         var plan = byId.get(Long.toString(id));
         if (plan == null) throw ApiException.notFound();
         boolean active = plan.status() != Status.CANCELLED;
-        if (plan.parentId() == null) return new Detail(plan, children, null, false, active);
-
+        var branches = new LinkedHashMap<String, List<Plan>>();
+        for (var child : descendants) branches.computeIfAbsent(child.parentId(), key -> new ArrayList<>()).add(child);
+        var children = branches.getOrDefault(plan.id(), List.of());
+        branches.remove(plan.id());
         var parent = byId.get(plan.parentId());
-        var statuses = ancestorStatuses(user, id(plan.parentId()));
-        boolean cancelledAncestor = statuses.contains(Status.CANCELLED);
-        boolean canAddChild = active && !cancelledAncestor && statuses.size() + 1 < MAX_PLAN_DEPTH;
-        return new Detail(plan, children, parent, cancelledAncestor, canAddChild);
+        int depth = 1;
+        boolean cancelledAncestor = false;
+        for (var ancestor = parent; ancestor != null; ancestor = byId.get(ancestor.parentId())) {
+            depth++;
+            if (ancestor.status() == Status.CANCELLED) cancelledAncestor = true;
+        }
+        return new Detail(plan, children, parent, cancelledAncestor, active && !cancelledAncestor && depth < MAX_PLAN_DEPTH, branches);
+    }
+
+    @Transactional
+    public Detail setVideoCompletion(long user, long planId, long videoId, boolean completed) {
+        lockOwner(user);
+        var branch = branch(user, planId);
+        var plan = scopeVideos(branch).get(Long.toString(planId));
+        if (plan == null) throw ApiException.notFound();
+        requireActiveBranch(branch.stream().map(Plan::status).toList());
+        var video = plan.videos().stream().filter(item -> item.id().equals(Long.toString(videoId)))
+                .findFirst().orElseThrow(ApiException::notFound);
+        var root = branch.stream().filter(item -> item.parentId() == null).findFirst().orElseThrow(ApiException::notFound);
+        jdbc.sql("""
+                UPDATE learning_plan_video SET completion_override=:override WHERE plan_id=:root AND video_id=:video
+                """).param("root", id(root.id())).param("video", videoId)
+                .param("override", completed == video.playbackCompleted() ? null : completed, java.sql.Types.BOOLEAN).update();
+        return detail(user, planId);
     }
 
     @Transactional
@@ -109,12 +162,8 @@ public class PlanService {
     public Plan update(long user, long id, PlanController.Update input) {
         lockOwner(user);
         var existing = find(user, id);
-        var status = Objects.requireNonNullElse(input.status(), existing.status());
-        if (existing.status() == Status.CANCELLED && status != Status.CANCELLED) {
-            throw ApiException.conflict("LEARNING_PLAN_CANCELLED", "这项计划已取消。");
-        }
-        if (status == Status.PLANNED && existing.status() != Status.PLANNED && existing.parentId() != null) {
-            requireActiveBranch(ancestorStatuses(user, id(existing.parentId())));
+        if (input.status() != null && input.status() != Status.CANCELLED) {
+            throw invalid("计划完成状态按视频进度自动计算，请在计划视频中勾选或取消完成。");
         }
         var start = Objects.requireNonNullElse(input.startDate(), existing.startDate());
         var due = Objects.requireNonNullElse(input.dueDate(), existing.dueDate());
@@ -130,16 +179,19 @@ public class PlanService {
             }
         }
         jdbc.sql("""
-                UPDATE learning_plan SET title=:title,notes=:notes,start_date=:start,due_date=:due,status=:status,updated_at=CURRENT_TIMESTAMP(3)
+                UPDATE learning_plan SET title=:title,notes=:notes,start_date=:start,due_date=:due,status=COALESCE(:status,status),updated_at=CURRENT_TIMESTAMP(3)
                 WHERE id=:id AND user_id=:user
                 """).param("title", input.title() == null ? existing.title() : title(input.title()))
                 .param("notes", Objects.requireNonNullElse(input.notes(), existing.notes())).param("start", start).param("due", due)
-                .param("status", status.name()).param("id", id).param("user", user).update();
+                .param("status", input.status() == null ? null : input.status().name(), java.sql.Types.VARCHAR).param("id", id).param("user", user).update();
         if (videos != null) {
-            jdbc.sql("DELETE FROM learning_plan_video WHERE plan_id=:plan").param("plan", id).update();
+            var delete = jdbc.sql("DELETE FROM learning_plan_video WHERE plan_id=:plan" +
+                    (videos.isEmpty() ? "" : " AND video_id NOT IN (:keep)")).param("plan", id);
+            if (!videos.isEmpty()) delete.param("keep", videos.stream().map(video -> id(video.id())).toList());
+            delete.update();
             storeVideos(id, videos);
         }
-        if (status == Status.CANCELLED) cancelDescendants(user, id);
+        if (input.status() == Status.CANCELLED) cancelDescendants(user, id);
         return find(user, id);
     }
 
@@ -194,7 +246,7 @@ public class PlanService {
         var accessibleVideos = jdbc.sql("""
                 SELECT id,title,duration_ms,media_kind FROM video WHERE user_id=:user AND deleted_at IS NULL AND id IN (:ids)
                 """).param("user", user).param("ids", ids).query((rs, row) ->
-                new Video(rs.getString("id"), rs.getString("title"), rs.getObject("duration_ms", Long.class), true, rs.getString("media_kind"))).list();
+                new Video(rs.getString("id"), rs.getString("title"), rs.getObject("duration_ms", Long.class), true, rs.getString("media_kind"), 0, false, false)).list();
         for (var video : accessibleVideos) byId.put(video.id(), video);
         var selected = new ArrayList<Video>();
         for (long number : ids) {
@@ -210,7 +262,9 @@ public class PlanService {
             var video = videos.get(index);
             jdbc.sql("""
                     INSERT INTO learning_plan_video(plan_id,video_id,display_order,saved_title,saved_duration_ms)
-                    VALUES (:plan,:video,:position,:title,:duration)
+                    VALUES (:plan,:video,:position,:title,:duration) AS incoming
+                    ON DUPLICATE KEY UPDATE display_order=incoming.display_order,
+                        saved_title=incoming.saved_title,saved_duration_ms=incoming.saved_duration_ms
                     """).param("plan", plan).param("video", id(video.id())).param("position", index)
                     .param("title", video.title()).param("duration", video.durationMs()).update();
         }
@@ -231,13 +285,18 @@ public class PlanService {
     private Map<String, Plan> scopeVideos(List<Plan> plans) {
         var byId = new HashMap<String, Plan>();
         for (var plan : plans) byId.put(plan.id(), plan);
-        // Older plans may reference videos outside their branch. Keep those saved references while exposing only the valid subset.
+        // A video has one check state within a tree. Other roots can track the same video independently.
+        var resources = new HashMap<String, Map<String, Video>>();
         for (var plan : plans) {
-            for (String id = plan.parentId(); id != null; ) {
-                var parent = byId.get(id);
-                var allowed = videoIds(parent.videos());
-                plan.videos().removeIf(video -> !allowed.contains(video.id()));
-                id = parent.parentId();
+            var items = new HashMap<String, Video>();
+            for (var video : plan.videos()) items.put(video.id(), video);
+            resources.put(plan.id(), items);
+        }
+        for (var plan : plans) {
+            for (String id = plan.parentId(); id != null; id = byId.get(id).parentId()) {
+                var allowed = resources.get(id);
+                plan.videos().removeIf(video -> !allowed.containsKey(video.id()));
+                plan.videos().replaceAll(video -> allowed.get(video.id()));
             }
         }
         return byId;
@@ -272,8 +331,15 @@ public class PlanService {
                     hydrated.put(planId, plan);
                 }
                 var videoId = rs.getString("video_id");
-                if (videoId != null) plan.videos().add(new Video(videoId, rs.getString("video_title"),
-                        rs.getObject("video_duration_ms", Long.class), rs.getBoolean("video_available"), rs.getString("media_kind")));
+                if (videoId != null) {
+                    Long duration = rs.getObject("video_duration_ms", Long.class);
+                    long position = rs.getLong("position_ms");
+                    boolean watched = rs.getBoolean("playback_completed") || duration != null && duration > 0 && position >= duration;
+                    boolean checked = rs.getBoolean("completion_override");
+                    if (rs.wasNull()) checked = watched;
+                    plan.videos().add(new Video(videoId, rs.getString("video_title"), duration,
+                            rs.getBoolean("video_available"), rs.getString("media_kind"), position, watched, checked));
+                }
             }
             return List.copyOf(hydrated.values());
         });

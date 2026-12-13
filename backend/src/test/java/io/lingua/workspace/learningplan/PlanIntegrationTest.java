@@ -45,7 +45,7 @@ class PlanIntegrationTest {
         var completed = create(781, "复习生词", DECEMBER.plusDays(7), first.id());
         var grandchild = create(781, "复述", DECEMBER.plusDays(8), completed.id());
         var independent = create(781, "新计划", JANUARY, null);
-        plans.update(781, Long.parseLong(completed.id()), status(COMPLETED));
+        legacyCompleted(completed.id());
 
         var selected = plans.calendar(781, DECEMBER, DECEMBER.plusDays(6));
         assertThat(selected).extracting(PlanService.Plan::id).containsExactly(first.id(), parent.id());
@@ -62,7 +62,7 @@ class PlanIntegrationTest {
                 .extracting(PlanService.Plan::id).containsExactly(first.id(), completed.id(), grandchild.id(), parent.id());
         assertThat(plans.calendar(781, JANUARY, JANUARY)).extracting(PlanService.Plan::id).containsExactly(parent.id(), independent.id());
         assertThatThrownBy(() -> plans.update(781, Long.parseLong(completed.id()), status(PLANNED)))
-                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("LEARNING_PLAN_PARENT_CANCELLED"));
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("INVALID_LEARNING_PLAN"));
         assertThatThrownBy(() -> create(781, "已取消计划下的新增事项", DECEMBER, completed.id()))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("LEARNING_PLAN_PARENT_CANCELLED"));
     }
@@ -90,8 +90,8 @@ class PlanIntegrationTest {
         assertThatThrownBy(() -> plans.detail(787, rootId))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
 
-        plans.update(786, laterId, status(COMPLETED));
-        plans.update(786, grandchildId, status(COMPLETED));
+        legacyCompleted(later.id());
+        legacyCompleted(grandchild.id());
         plans.update(786, rootId, status(CANCELLED));
         var completedGrandchild = plans.detail(786, grandchildId);
         assertThat(completedGrandchild.plan().status()).isEqualTo(COMPLETED);
@@ -122,8 +122,8 @@ class PlanIntegrationTest {
         var item = plans.create(783, new PlanController.Create("精听", "跟读两次", null, DECEMBER, null, List.of("792", "791", "792")));
         long id = Long.parseLong(item.id());
         assertThat(item.startDate()).isEqualTo(DECEMBER);
-        assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true, "AUDIO"),
-                new PlanService.Video("791", "第一课", 34000L, true, "VIDEO"));
+        assertThat(item.videos()).containsExactly(new PlanService.Video("792", "第二课", null, true, "AUDIO", 0, false, false),
+                new PlanService.Video("791", "第一课", 34000L, true, "VIDEO", 0, false, false));
         assertThatThrownBy(() -> plans.update(783, id, new PlanController.Update(null, null, null, null, List.of("793"), null)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
 
@@ -133,8 +133,8 @@ class PlanIntegrationTest {
         assertThat(changed.dueDate()).isEqualTo(JANUARY);
         assertThat(changed.title()).isEqualTo("复习");
         assertThat(changed.notes()).isEmpty();
-        assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false, null),
-                new PlanService.Video("792", "第二课新标题", 12000L, true, "AUDIO"));
+        assertThat(changed.videos()).containsExactly(new PlanService.Video("791", "第一课", 34000L, false, null, 0, false, false),
+                new PlanService.Video("792", "第二课新标题", 12000L, true, "AUDIO", 0, false, false));
         assertThat(plans.calendar(783, DECEMBER, DECEMBER.plusDays(7))).isEmpty();
         assertThat(plans.update(783, id, new PlanController.Update(null, null, null, null, List.of(), null)).videos()).isEmpty();
     }
@@ -178,7 +178,7 @@ class PlanIntegrationTest {
         var sibling = create(788, "口语练习", JANUARY, root.id());
         long childId = Long.parseLong(child.id());
         long grandchildId = Long.parseLong(grandchild.id());
-        plans.update(788, grandchildId, status(COMPLETED));
+        legacyCompleted(grandchild.id());
 
         assertThatThrownBy(() -> plans.delete(789, childId))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("NOT_FOUND"));
@@ -220,6 +220,54 @@ class PlanIntegrationTest {
         assertThat(plans.calendar(780, DECEMBER, DECEMBER)).containsExactly(root, child);
         plans.update(780, childId, new PlanController.Update(null, null, null, null, List.of(), null));
         assertThat(plans.update(780, rootId, outside).videos()).extracting(PlanService.Video::id).containsExactly("796");
+    }
+
+    @Test
+    void tracksEachVideoOncePerRootAndKeepsOverridesSeparateFromPlayback() {
+        user(790);
+        user(799);
+        video(790, 801, "上", 60000L);
+        video(790, 802, "下", 60000L);
+        var root = plans.create(790, new PlanController.Create("课程", "", null, DECEMBER, null, List.of("801","802")));
+        var child = plans.create(790, new PlanController.Create("单元", "", null, JANUARY, root.id(), List.of("801")));
+        var nested = plans.create(790, new PlanController.Create("练习", "", null, JANUARY, child.id(), List.of("801")));
+        var other = plans.create(790, new PlanController.Create("另一个计划", "", null, DECEMBER, null, List.of("801")));
+        long id = Long.parseLong(root.id()), subId = Long.parseLong(child.id());
+        assertThatThrownBy(() -> plans.update(790, id, status(COMPLETED)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("INVALID_LEARNING_PLAN"));
+        assertThatThrownBy(() -> plans.setVideoCompletion(799, id, 801, true))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("NOT_FOUND"));
+        assertThatThrownBy(() -> plans.setVideoCompletion(790, subId, 802, true))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("NOT_FOUND"));
+        jdbc.sql("""
+                INSERT INTO study_progress(user_id,video_id,position_ms,completed) VALUES
+                    (790,801,30000,false),(790,802,60000,false)
+                """).update();
+        var partial = plans.detail(790, id);
+        assertThat(partial.plan().progressPercent()).isEqualTo(75);
+        assertThat(partial.children().getFirst().progressPercent()).isEqualTo(50);
+        assertThat(partial.branches().get(child.id()).getFirst().id()).isEqualTo(nested.id());
+        assertThat(partial.plan().videos().getLast().completed()).isTrue();
+        plans.setVideoCompletion(790, subId, 801, true);
+        assertThat(plans.detail(790, id).plan().status()).isEqualTo(COMPLETED);
+        assertThat(plans.detail(790, Long.parseLong(other.id())).plan().status()).isEqualTo(PLANNED);
+        var reverted = plans.setVideoCompletion(790, id, 801, false);
+        assertThat(reverted.children().getFirst().progressPercent()).isEqualTo(50);
+        jdbc.sql("UPDATE study_progress SET completed=true,position_ms=9000 WHERE user_id=790 AND video_id=801").update();
+        assertThat(plans.calendar(790, DECEMBER, DECEMBER).getFirst().status()).isEqualTo(COMPLETED);
+        plans.setVideoCompletion(790, Long.parseLong(nested.id()), 801, false);
+        plans.update(790, id, new PlanController.Update("新标题", null, null, null, List.of("802","801"), null));
+        var unchecked = plans.detail(790, id);
+        assertThat(unchecked.plan().status()).isEqualTo(PLANNED);
+        assertThat(unchecked.plan().progressPercent()).isEqualTo(50);
+        assertThat(unchecked.children().getFirst().videos().getFirst().completed()).isFalse();
+        assertThat(unchecked.plan().videos().getLast().positionMs()).isEqualTo(9000);
+        assertThat(plans.detail(790, Long.parseLong(other.id())).plan().status()).isEqualTo(COMPLETED);
+        assertThat(plans.setVideoCompletion(790, id, 801, true).plan().progressPercent()).isEqualTo(100);
+    }
+
+    private void legacyCompleted(String planId) {
+        jdbc.sql("UPDATE learning_plan SET status='COMPLETED' WHERE id=:id").param("id", Long.parseLong(planId)).update();
     }
 
     private PlanService.Plan create(long user, String title, LocalDate due, String parent) {

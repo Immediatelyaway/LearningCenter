@@ -44,6 +44,14 @@ public class PlanController {
         return plans.create(Auth.userId(principal), input);
     }
 
+    record Completion(@NotNull Boolean completed) {}
+
+    @PutMapping("/{id}/videos/{videoId}/completion")
+    PlanService.Detail completion(Principal principal, @PathVariable long id, @PathVariable long videoId,
+                                  @Valid @RequestBody Completion input) {
+        return plans.setVideoCompletion(Auth.userId(principal), id, videoId, input.completed());
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Principal principal, @PathVariable long id) {
