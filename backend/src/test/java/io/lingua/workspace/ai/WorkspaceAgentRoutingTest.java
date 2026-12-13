@@ -36,6 +36,19 @@ class WorkspaceAgentRoutingTest {
     }
 
     @Test
+    void usesPreferredSubtitleLanguagesWhenUnspecifiedAndKeepsExplicitChoices() {
+        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶","en","en","ja","zh-CN"))
+                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja",""));
+        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶并翻译","en","en","ja","zh-CN"))
+                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja","zh-CN"));
+        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：山顶，源语言为韩语，翻译成法语","en","","ja","zh-CN"))
+                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ko","fr"));
+        assertThat(WorkspaceAgent.recognitionLanguages("识别字幕：「怎样翻译短语」，不用翻译","en","en","ja","zh-CN"))
+                .isEqualTo(new WorkspaceAgent.RecognitionLanguages("ja",""));
+        assertThat(WorkspaceAgent.simple("识别字幕：山顶，源语言为韩语，翻译成法语").query()).isEqualTo("山顶");
+    }
+
+    @Test
     void sendsValidatedPngAsInlineImageAndPreservesPlainMarkdownAnswers() throws Exception {
         var json = new ObjectMapper();
         var received = new AtomicReference<JsonNode>();

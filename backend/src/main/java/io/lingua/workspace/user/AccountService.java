@@ -43,8 +43,8 @@ public class AccountService {
             throw ApiException.conflict("ACCOUNT_EXISTS", "用户名或邮箱已被使用");
         }
         long user = id.getKey().longValue();
-        jdbc.sql("INSERT INTO user_preference(user_id,preferences_json,layout_json) VALUES (?,JSON_OBJECT(),JSON_OBJECT())")
-                .param(user).update();
+        jdbc.sql("INSERT INTO user_preference(user_id,preferences_json,layout_json) VALUES (?,?,JSON_OBJECT())")
+                .params(user, "{\"quickSetupPending\":true}").update();
         return profile(user);
     }
 
