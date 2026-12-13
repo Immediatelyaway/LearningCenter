@@ -2,6 +2,8 @@
 
 管理自己的视频，用本地 Whisper 生成字幕，跨视频查找并回听原声，在工作台查词、收藏和预习。历史版本见 [源码归档](docs/history.md)，当前完成情况和实测结果见 [开发进度](docs/implementation-progress.md)。
 
+[维护指南](docs/architecture.md) 说明了智能体工具、文件导入和播放布局的扩展方式与回归测试。
+
 ## iPhone 和 iPad
 
 打开 [连接说明](mobile/README.md) 可使用 Safari 主屏幕版或 iOS 通用工程。移动端、Mac 和浏览器从同一服务加载同一版本的映语。
