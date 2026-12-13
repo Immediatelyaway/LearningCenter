@@ -7,7 +7,7 @@ import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { Captions, ChevronLeft, CircleAlert, Crosshair, Download, ImagePlus, LayoutTemplate, ListChecks, NotebookPen, Pencil, Maximize, Minimize, Pause, Play, Plus, Repeat2, RotateCcw, RotateCw, ScanLine, Search, SkipBack, SkipForward, Sparkles, Rows3, Volume2, X } from 'lucide-vue-next'
 import { api, apiPath, query } from '../../api/http'
-import { desktopAudioExcerpt, desktopLocalMedia, extractLocalAudio, openLocalMedia } from '../../app/localMedia'
+import { desktopAudioExcerpt, desktopLocalMedia, extractLocalAudio } from '../../app/localMedia'
 import { useSession } from '../../stores/session'
 import { useLibrary } from '../../stores/library'
 import { useNotices } from '../../stores/notices'
@@ -35,10 +35,11 @@ import StudyDictation from './StudyDictation.vue'
 import StudyDictationList from './StudyDictationList.vue'
 import StudyTranscript from './StudyTranscript.vue'
 import StudyWordLine from './StudyWordLine.vue'
-import StudyLayoutDialog, { type StudyLayout } from './StudyLayoutDialog.vue'
+import StudyLayoutDialog from './StudyLayoutDialog.vue'
+import { useStudyLayout } from './useStudyLayout'
 import TimelineTrack from './TimelineTrack.vue'
 import AudioWaveform from './AudioWaveform.vue'
-import { readWaveform } from './waveform'
+import { useStudyMedia, type Playback } from './useStudyMedia'
 import ClipRangePreview from './ClipRangePreview.vue'
 import AgentRecognitionControls, { type AgentStrength } from './AgentRecognitionControls.vue'
 import RecognitionThread from '../agent/RecognitionThread.vue'
@@ -68,83 +69,16 @@ const returnLabel = computed(() => fromPlans.value ? '返回学习计划' : from
   : route.query.back ? '返回字幕检索' : '返回资料库')
 const player = ref<HTMLMediaElement>()
 const playerFrame = ref<HTMLElement>()
-const board = ref<HTMLElement>()
 const list = ref<HTMLElement>()
 const video = ref<Video>()
 const isAudio = computed(() => video.value?.mediaKind==='AUDIO')
 const studyTotalMs = useVideoPlaybackActivity(player, () => video.value?.id)
 const minuteFormat = new Intl.NumberFormat('zh-CN')
 const coverSaving = ref(false)
-type Playback = { url?: string; coverUrl?: string; downloadUrl?: string; waveform?: number[] }
-const media = ref<Playback>()
-const locatingLocal = ref(false)
-const localHint = ref('')
-async function resolveLocalSource(action: 'playback' | 'find' | 'relink') {
-  const resource = video.value
-  const account = session.user?.id
-  if (!resource?.localFileKey || !account || locatingLocal.value) return
-  const request = generation
-  locatingLocal.value = true
-  localHint.value = ''
-  try {
-    const url = await openLocalMedia(account,resource,action)
-    if (request !== generation) return
-    if (url && media.value) media.value={...media.value,url,waveform:undefined}
-    else if (action==='find') localHint.value='未恢复链接。你可以手动选择源文件。'
-  } catch (error) {
-    if (request === generation) localHint.value=error instanceof Error ? error.message : '无法打开本地文件。'
-  } finally { if (request === generation) locatingLocal.value=false }
-}
-let temporarySource=''
-function releaseSource() {
-  if (temporarySource) URL.revokeObjectURL(temporarySource)
-  temporarySource=''
-}
-function chooseSource(input:HTMLInputElement) {
-  const file=input.files?.[0]
-  input.value=''
-  const item=video.value
-  if(!file || !media.value || !item?.localFileKey || desktopLocalMedia) return
-  if(file.size!==Number(item.sizeBytes) || file.name.normalize()!==item.originalFilename.normalize()) {
-    localHint.value='名称或大小不一致，请选择原文件「'+item.originalFilename+'」。'
-    return
-  }
-  releaseSource()
-  temporarySource=URL.createObjectURL(file)
-  media.value={...media.value,url:temporarySource}
-  localHint.value='已在当前页面关联，源文件不会上传。'
-}
-function playbackFailed() {
-  stopListening()
-  if (video.value?.localFileKey && media.value) {
-    media.value={...media.value,url:undefined}
-    localHint.value='本机无法读取或播放此文件。请确认文件位置和媒体格式。'
-  } else notices.show('浏览器无法打开媒体。',true)
-}
-const waveformLoading = ref(false)
-const waveformError = ref('')
-const waveformAttempt = ref(0)
-watch([() => media.value, waveformAttempt], async ([playback,attempt], _, cleanup) => {
-  const resource = video.value
-  waveformError.value = ''
-  waveformLoading.value = false
-  if (!resource || resource.mediaKind!=='AUDIO' || !playback?.url || playback.waveform?.length) return
-  const controller = new AbortController()
-  cleanup(() => controller.abort())
-  waveformLoading.value = true
-  try {
-    const saved = attempt && !resource.localFileKey
-      ? (await api<Playback>('/videos/'+resource.id+'/playback',{signal:controller.signal})).waveform : undefined
-    const peaks = saved?.length ? saved : await readWaveform(resource,playback.url,session.user?.id,controller.signal)
-    if (!peaks.length) throw new Error('未能读取波形。')
-    if (media.value===playback && !controller.signal.aborted) playback.waveform = peaks
-  } catch (error) {
-    if (!controller.signal.aborted) waveformError.value = error instanceof Error && /^[\u4e00-\u9fff]/.test(error.message)
-      ? error.message : '暂时无法读取波形，仍可拖动定位。'
-  } finally {
-    if (!controller.signal.aborted) waveformLoading.value = false
-  }
-})
+const {
+  media, localHint, locatingLocal, resolveLocalSource, chooseSource, playbackFailed,
+  waveformLoading, waveformError, waveformAttempt, resetSource,
+} = useStudyMedia(video, stopListening)
 const progress = ref<StudyProgress>()
 const track = ref<Track>()
 const trackId = computed(() => track.value?.id ?? '')
@@ -187,11 +121,7 @@ const dictationLoop = ref(false)
 const listeningClip = ref<(TimeRange & { loop:boolean })>()
 const listeningResume = ref<{ positionMs:number; completed:boolean }>()
 let listeningTimer: number | undefined
-const leftSidebar = ref(session.preferences.layoutVersion === 1 && session.preferences.layout.studyCaptionSide === 'left')
-const dockBottom = ref(session.preferences.layoutVersion === 1 && session.preferences.layout.studyCaptionDock === 'bottom')
-const dockTop = ref(session.preferences.layoutVersion === 1 && session.preferences.layout.studyCaptionDock === 'top')
-const split = ref(session.preferences.layoutVersion === 1 ? Number(session.preferences.layout.studyRatio ?? 64) : 64)
-const captionHeight = ref(session.preferences.layoutVersion === 1 ? Number(session.preferences.layout.studyHeight ?? 300) : 300)
+const { board, layout, stacked, resize, nudge, applyStudyLayout } = useStudyLayout()
 const layoutOpen = ref(false)
 const studyFullscreen = ref(false)
 const activeTask = ref<Task>()
@@ -475,11 +405,8 @@ async function initialize() {
   segmentGeneration++
   track.value = undefined; rows.value = []; expandedCue.value = ''; cueFilter.value = 'all'; find.value = ''; sideTab.value = 'captions'
   duration.value = 0; current.value = 0; playing.value = false; video.value = undefined
-  localHint.value = ''
-  locatingLocal.value = false
-  releaseSource()
-  media.value = undefined
-  waveformAttempt.value=0; mediaTaskId=''
+  resetSource()
+  mediaTaskId = ''
   void Promise.all([sentenceFavorites.ensureVideo(id),loadFavoriteTerms(request)]).catch(notices.failed)
   const [detail, playback, saved, available, noteList] = await Promise.all([
     api<Video>('/videos/' + id), api<Playback>('/videos/' + id + '/playback'),
@@ -873,7 +800,6 @@ onMounted(() => {
   window.addEventListener('pagehide', leave)
 })
 onBeforeUnmount(() => {
-  releaseSource()
   if (!savedForPlan) leave()
   clearInterval(saveTimer); stream?.close()
   ++generation; ++capabilityRequest; ++segmentGeneration
@@ -881,38 +807,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', keys); window.removeEventListener('pagehide', leave)
   window.removeEventListener('pointerdown', dismissLookup); window.removeEventListener('resize', positionLookup)
 })
-function saveLayout() {
-  void session.save({ layoutVersion: 1, layout: { ...session.preferences.layout, studyRatio: split.value, studyCaptionSide: leftSidebar.value ? 'left' : 'right', studyCaptionDock: dockBottom.value ? 'bottom' : dockTop.value ? 'top' : 'side', studyHeight: captionHeight.value } }).catch(notices.failed)
-}
-function resize(event: PointerEvent) {
-  const element = event.currentTarget as HTMLElement
-  const rect = board.value?.getBoundingClientRect()
-  if (!rect) return
-  const original = captionHeight.value
-  element.setPointerCapture(event.pointerId)
-  const move = (next: PointerEvent) => {
-    if (dockBottom.value || dockTop.value) {
-      const delta = next.clientY - event.clientY
-      captionHeight.value = Math.min(620, Math.max(175, original + (dockTop.value ? delta : -delta)))
-    }
-    else {
-      const position = (next.clientX - rect.left) * 100 / rect.width
-      split.value = Math.round(Math.min(77, Math.max(46, leftSidebar.value ? 100-position : position)))
-    }
-  }
-  const done = () => { element.removeEventListener('pointermove', move); saveLayout() }
-  element.addEventListener('pointermove', move)
-  element.addEventListener('pointerup', done, { once: true })
-  element.addEventListener('pointercancel', done, { once: true })
-}
-function applyStudyLayout(layout: StudyLayout) {
-  leftSidebar.value = layout.position==='left'
-  dockBottom.value = layout.position==='bottom'
-  dockTop.value = layout.position==='top'
-  split.value = layout.playerRatio
-  captionHeight.value = layout.sidebarHeight
-  saveLayout()
-}
 async function lookup(raw: string, row: StudyCue, event: MouseEvent) {
   const word = raw.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
   if (!word || word.length > 120) return
@@ -1488,7 +1382,8 @@ function highlight(text: string) {
         </div>
         <label v-else class="ui-button default">选择本机源文件<input class="sr-only" type="file" accept="audio/*,video/*,.mkv" @change="chooseSource($event.target as HTMLInputElement)" /></label>
       </section>
-      <div ref="board" class="study-board" :class="{ 'audio-board':isAudio, 'captions-left':!isAudio && leftSidebar&&!dockBottom&&!dockTop,'captions-bottom':!isAudio && dockBottom,'captions-top':!isAudio && dockTop }" :style="{ '--player-ratio':split+'%', '--caption-height':captionHeight+'px' }">
+      <div ref="board" class="study-board" :class="isAudio ? 'audio-board' : 'captions-'+layout.position"
+        :style="{ '--player-ratio':layout.playerRatio+'%', '--caption-height':layout.sidebarHeight+'px' }">
         <div class="player-column">
           <div class="study-panel player-panel">
             <div v-if="!isAudio || !media?.url" class="panel-head player-panel-actions"><UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton><UiButton v-if="!isAudio" variant="icon" title="将当前画面设为封面" aria-label="将当前画面设为封面" :disabled="!media?.url || coverSaving" @click="updateCover"><ImagePlus :size="16" /></UiButton></div>
@@ -1546,7 +1441,10 @@ function highlight(text: string) {
             :ready="loaded && !!media?.url" :playing="!!listeningClip && playing"
             @answer="dictation.answer" @focus="dictationBlank=$event" @submit="submitDictation" @retry="retryDictation" @move="moveDictation" @play="playDictation" />
         </div>
-        <div v-if="!isAudio" class="study-resizer" role="separator" :aria-orientation="dockBottom||dockTop?'horizontal':'vertical'" aria-label="字幕面板尺寸" tabindex="0" @pointerdown="resize" @keydown.left.prevent="split=Math.max(46,split-2);saveLayout()" @keydown.right.prevent="split=Math.min(77,split+2);saveLayout()" @keydown.up.prevent="captionHeight=Math.min(620,captionHeight+20);saveLayout()" @keydown.down.prevent="captionHeight=Math.max(175,captionHeight-20);saveLayout()"></div>
+        <div v-if="!isAudio" class="study-resizer" role="separator" :aria-orientation="stacked ? 'horizontal' : 'vertical'"
+          aria-label="字幕面板尺寸" tabindex="0" @pointerdown="resize"
+          @keydown.left.prevent="nudge(-2,0)" @keydown.right.prevent="nudge(2,0)"
+          @keydown.up.prevent="nudge(0,20)" @keydown.down.prevent="nudge(0,-20)"></div>
         <TabsRoot v-model="sideTab" class="caption-column study-sidebar study-panel">
           <TabsList class="study-sidebar-tabs" :aria-label="isAudio ? '音频工作台页面' : '视频工作台页面'">
             <TabsTrigger v-if="!isAudio" value="overview">简介</TabsTrigger>
@@ -1685,7 +1583,7 @@ function highlight(text: string) {
             </div>
       </div>
     </UiDialog>
-    <StudyLayoutDialog v-model="layoutOpen" :layout="{ position:dockBottom?'bottom':dockTop?'top':leftSidebar?'left':'right', playerRatio:split, sidebarHeight:captionHeight }" @apply="applyStudyLayout" />
+    <StudyLayoutDialog v-model="layoutOpen" :layout="layout" @apply="applyStudyLayout" />
     <UiDialog v-model="wordDetailsOpen" title="单词详情" wide stable :busy="savingWord" :return-focus="lookupAnchor">
       <WordInfo v-if="entry" :entry="entry" :favorite="!!savedWordId" :favorite-disabled="savingWord || loadingWord"
         :pronouncing="pronunciationBusy" @favorite="toggleWord()" @pronounce="audioWord" />

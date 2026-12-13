@@ -1,23 +1,15 @@
-<script lang="ts">
-export type StudyLayout = {
-  position: 'left' | 'right' | 'top' | 'bottom'
-  playerRatio: number
-  sidebarHeight: number
-}
-</script>
-
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, GripVertical, Play, RotateCcw } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
+import { clamp, defaultLayout, heightLimits, normalizeLayout, ratioLimits, type StudyLayout } from './studyLayout'
 
 type Position = StudyLayout['position']
 const props = defineProps<{ layout: StudyLayout }>()
 const emit = defineEmits<{ apply: [layout: StudyLayout] }>()
 const open = defineModel<boolean>({ required: true })
 
-const defaultLayout: StudyLayout = { position:'right', playerRatio:64, sidebarHeight:300 }
 const positions = [
   { key:'top', label:'上方', icon:ArrowUp },
   { key:'left', label:'左侧', icon:ArrowLeft },
@@ -25,13 +17,7 @@ const positions = [
   { key:'bottom', label:'下方', icon:ArrowDown },
 ] as const
 
-const ratioLimits = { min:46, max:77 }
-const heightLimits = { min:175, max:620 }
 const previewHeight = { min:.23, max:.60 }
-
-function clamp(value: number, fallback: number, limits: { min: number; max: number }) {
-  return Number.isFinite(value) ? Math.min(limits.max, Math.max(limits.min, Math.round(value))) : fallback
-}
 
 const draft = ref<StudyLayout>({ ...defaultLayout })
 const dragging = ref(false)
@@ -39,13 +25,7 @@ const hoverPosition = ref<Position>()
 const preview = ref<HTMLElement>()
 
 watch(open, active => {
-  if (active) {
-    draft.value = {
-      position:props.layout.position,
-      playerRatio:clamp(props.layout.playerRatio, defaultLayout.playerRatio, ratioLimits),
-      sidebarHeight:clamp(props.layout.sidebarHeight, defaultLayout.sidebarHeight, heightLimits),
-    }
-  }
+  if (active) draft.value = normalizeLayout(props.layout)
   finishDragging()
 }, { immediate:true })
 

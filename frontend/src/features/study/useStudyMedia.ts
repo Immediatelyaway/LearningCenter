@@ -1,0 +1,99 @@
+import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { api } from '../../api/http'
+import { desktopLocalMedia, openLocalMedia } from '../../app/localMedia'
+import { useNotices } from '../../stores/notices'
+import { useSession } from '../../stores/session'
+import type { Video } from '../../types/model'
+import { readWaveform } from './waveform'
+
+export type Playback = { url?: string; coverUrl?: string; downloadUrl?: string; waveform?: number[] }
+
+export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () => void) {
+  const session = useSession()
+  const notices = useNotices()
+  let generation = 0
+  const media = ref<Playback>()
+  const locatingLocal = ref(false)
+  const localHint = ref('')
+  async function resolveLocalSource(action: 'playback' | 'find' | 'relink') {
+    const resource = video.value
+    const account = session.user?.id
+    if (!resource?.localFileKey || !account || locatingLocal.value) return
+    const request = generation
+    locatingLocal.value = true
+    localHint.value = ''
+    try {
+      const url = await openLocalMedia(account,resource,action)
+      if (request !== generation) return
+      if (url && media.value) media.value={...media.value,url,waveform:undefined}
+      else if (action==='find') localHint.value='未恢复链接。你可以手动选择源文件。'
+    } catch (error) {
+      if (request === generation) localHint.value=error instanceof Error ? error.message : '无法打开本地文件。'
+    } finally { if (request === generation) locatingLocal.value=false }
+  }
+  let temporarySource=''
+  function releaseSource() {
+    if (temporarySource) URL.revokeObjectURL(temporarySource)
+    temporarySource=''
+  }
+  function chooseSource(input:HTMLInputElement) {
+    const file=input.files?.[0]
+    input.value=''
+    const item=video.value
+    if(!file || !media.value || !item?.localFileKey || desktopLocalMedia) return
+    if(file.size!==Number(item.sizeBytes) || file.name.normalize()!==item.originalFilename.normalize()) {
+      localHint.value='名称或大小不一致，请选择原文件「'+item.originalFilename+'」。'
+      return
+    }
+    releaseSource()
+    temporarySource=URL.createObjectURL(file)
+    media.value={...media.value,url:temporarySource}
+    localHint.value='已在当前页面关联，源文件不会上传。'
+  }
+  function playbackFailed() {
+    stopListening()
+    if (video.value?.localFileKey && media.value) {
+      media.value={...media.value,url:undefined}
+      localHint.value='本机无法读取或播放此文件。请确认文件位置和媒体格式。'
+    } else notices.show('浏览器无法打开媒体。',true)
+  }
+  const waveformLoading = ref(false)
+  const waveformError = ref('')
+  const waveformAttempt = ref(0)
+  watch([() => media.value, waveformAttempt], async ([playback,attempt], _, cleanup) => {
+    const resource = video.value
+    waveformError.value = ''
+    waveformLoading.value = false
+    if (!resource || resource.mediaKind!=='AUDIO' || !playback?.url || playback.waveform?.length) return
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    waveformLoading.value = true
+    try {
+      const saved = attempt && !resource.localFileKey
+        ? (await api<Playback>('/videos/'+resource.id+'/playback',{signal:controller.signal})).waveform : undefined
+      const peaks = saved?.length ? saved : await readWaveform(resource,playback.url,session.user?.id,controller.signal)
+      if (!peaks.length) throw new Error('未能读取波形。')
+      if (media.value===playback && !controller.signal.aborted) playback.waveform = peaks
+    } catch (error) {
+      if (!controller.signal.aborted) waveformError.value = error instanceof Error && /^[\u4e00-\u9fff]/.test(error.message)
+        ? error.message : '暂时无法读取波形，仍可拖动定位。'
+    } finally {
+      if (!controller.signal.aborted) waveformLoading.value = false
+    }
+  })
+
+  function resetSource() {
+    ++generation
+    localHint.value = ''
+    locatingLocal.value = false
+    releaseSource()
+    media.value = undefined
+    waveformAttempt.value = 0
+  }
+
+  onBeforeUnmount(resetSource)
+  return {
+    media, localHint, locatingLocal, resolveLocalSource, chooseSource, playbackFailed,
+    waveformLoading, waveformError, waveformAttempt, resetSource,
+  }
+}
