@@ -72,6 +72,28 @@ class LibraryTaskIntegrationTest {
     }
 
     @Test
+    void folderAppearanceIsValidatedAndPreservedAcrossRenameAndMove() {
+        connectServices();
+        long owner = user();
+        long outsider = user();
+        long container = folder(owner, null, "资料");
+        long id = id(transactions.execute(status -> library.createFolder(owner, null, "课程", "symbol:🎬", "#198675")).get("id"));
+
+        assertThatThrownBy(() -> transactions.execute(status -> library.updateFolder(outsider, id, null, null, "book", "#012345")))
+            .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> transactions.execute(status -> library.updateFolder(owner, id, null, null, "symbol:多个", null)))
+            .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> transactions.execute(status -> library.updateFolder(owner, id, null, null, null, "pink")))
+            .isInstanceOf(ApiException.class);
+
+        var updated = transactions.execute(status -> library.updateFolder(owner, id, "英语", container));
+        assertThat(updated).containsEntry("icon", "symbol:🎬").containsEntry("color", "#198675");
+        assertThat(library.directoryPath(owner, id).getLast()).containsEntry("icon", "symbol:🎬");
+        var reset = transactions.execute(status -> library.updateFolder(owner, id, null, null, "folder", ""));
+        assertThat(reset).containsEntry("icon", "folder").containsEntry("color", null);
+    }
+
+    @Test
     void videoFavoritesAreIdempotentAndVisibleOnlyToTheOwner() {
         connectServices();
         long owner = user();

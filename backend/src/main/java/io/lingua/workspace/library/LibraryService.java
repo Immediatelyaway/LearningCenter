@@ -15,6 +15,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -24,6 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LibraryService {
+    private static final Set<String> FOLDER_ICONS = Set.of("folder", "book", "film", "star", "globe", "music", "game", "code", "briefcase");
+    private static final Pattern FOLDER_SYMBOL = Pattern.compile("\\X");
+    private static final Pattern FOLDER_COLOR = Pattern.compile("#[0-9a-fA-F]{6}");
     private static final String FOLDER = """
         SELECT f.*, EXISTS(SELECT 1 FROM library_folder child
              WHERE child.parent_id=f.id AND child.deleted_at IS NULL) AS has_children FROM library_folder f
@@ -107,15 +113,21 @@ public class LibraryService {
     public List<Map<String,Object>> directoryPath(long user, long folder) {
         requireFolder(user, folder);
         List<Map<String,Object>> path = new ArrayList<>(db.sql("""
-            WITH RECURSIVE ancestors(id,parent_id,name,depth) AS (
-                SELECT id,parent_id,name,0 FROM library_folder WHERE id=:folder AND user_id=:user AND deleted_at IS NULL
+            WITH RECURSIVE ancestors(id,parent_id,name,icon,color,depth) AS (
+                SELECT id,parent_id,name,icon,color,0 FROM library_folder WHERE id=:folder AND user_id=:user AND deleted_at IS NULL
                 UNION ALL
-                SELECT f.id,f.parent_id,f.name,a.depth+1 FROM library_folder f JOIN ancestors a ON f.id=a.parent_id
+                SELECT f.id,f.parent_id,f.name,f.icon,f.color,a.depth+1 FROM library_folder f JOIN ancestors a ON f.id=a.parent_id
                   WHERE f.user_id=:user AND f.deleted_at IS NULL
             )
-            SELECT id,name FROM ancestors ORDER BY depth DESC
+            SELECT id,name,icon,color FROM ancestors ORDER BY depth DESC
             """).param("user", user).param("folder", folder)
-            .query((rs, i) -> Map.<String,Object>of("id", rs.getString("id"), "name", rs.getString("name"))).list());
+            .query((rs, i) -> {
+                var item = new LinkedHashMap<String,Object>();
+                item.put("id", rs.getString("id"));
+                item.put("name", rs.getString("name"));
+                mapFolderAppearance(rs, item);
+                return item;
+            }).list());
         return path;
     }
 
@@ -239,19 +251,30 @@ public class LibraryService {
 
     @Transactional
     public Map<String,Object> createFolder(long user, Long parent, String name) {
+        return createFolder(user, parent, name, null, null);
+    }
+
+    @Transactional
+    public Map<String,Object> createFolder(long user, Long parent, String name, String icon, String color) {
         lockUser(user);
         long folder = folderId(user, parent);
         String cleaned = title(name, 200);
         var holder = new GeneratedKeyHolder();
         try {
-            db.sql("INSERT INTO library_folder(user_id,parent_id,name) VALUES (:user,:folder,:name)")
-                .param("user", user).param("folder", folder).param("name", cleaned).update(holder);
+            db.sql("INSERT INTO library_folder(user_id,parent_id,name,icon,color) VALUES (:user,:folder,:name,:icon,:color)")
+                .param("user", user).param("folder", folder).param("name", cleaned)
+                .param("icon", icon == null ? "folder" : folderIcon(icon)).param("color", folderColor(color)).update(holder);
         } catch (DuplicateKeyException ex) { throw nameExists(); }
         return requireFolder(user, holder.getKey().longValue());
     }
 
     @Transactional
     public Map<String,Object> updateFolder(long user, long id, String name, Long destination) {
+        return updateFolder(user, id, name, destination, null, null);
+    }
+
+    @Transactional
+    public Map<String,Object> updateFolder(long user, long id, String name, Long destination, String icon, String color) {
         lockUser(user);
         Map<String,Object> folder = requireFolder(user, id);
         if (Boolean.TRUE.equals(folder.get("root"))) throw ApiException.badRequest("ROOT_FOLDER", "不能修改根目录");
@@ -260,8 +283,10 @@ public class LibraryService {
             throw ApiException.badRequest("FOLDER_CYCLE", "不能将目录移动到自身或其子目录");
         }
         try {
-            db.sql("UPDATE library_folder SET name=:name,parent_id=:parent WHERE id=:id AND user_id=:user")
+            db.sql("UPDATE library_folder SET name=:name,parent_id=:parent,icon=:icon,color=:color WHERE id=:id AND user_id=:user")
                 .param("name", name == null ? folder.get("name") : title(name,200)).param("parent", parent)
+                .param("icon", icon == null ? folder.get("icon") : folderIcon(icon))
+                .param("color", color == null ? folder.get("color") : folderColor(color))
                 .param("id", id).param("user", user).update();
         } catch (DuplicateKeyException ex) { throw nameExists(); }
         return requireFolder(user, id);
@@ -567,11 +592,33 @@ public class LibraryService {
         for (var video : videos) video.put("tags",byVideo.getOrDefault(video.get("id"),List.of()));
     }
 
+    private static String folderIcon(String icon) {
+        if (FOLDER_ICONS.contains(icon)) return icon;
+        if (icon.startsWith("symbol:")) {
+            String symbol = icon.substring("symbol:".length());
+            if (symbol.length() <= 32 && !symbol.isBlank() && FOLDER_SYMBOL.matcher(symbol).matches()
+                    && symbol.codePoints().noneMatch(Character::isISOControl)) return icon;
+        }
+        throw ApiException.badRequest("INVALID_FOLDER_ICON", "请选择一个图标或输入一个符号");
+    }
+
+    private static String folderColor(String color) {
+        if (color == null || color.isEmpty()) return null;
+        if (!FOLDER_COLOR.matcher(color).matches()) throw ApiException.badRequest("INVALID_FOLDER_COLOR", "请选择有效的文件夹颜色");
+        return color.toUpperCase(Locale.ROOT);
+    }
+
+    private static void mapFolderAppearance(ResultSet row, Map<String,Object> result) throws SQLException {
+        result.put("icon", row.getString("icon"));
+        result.put("color", row.getString("color"));
+    }
+
     private Map<String,Object> mapFolder(ResultSet row,int index) throws SQLException {
         var result = new LinkedHashMap<String,Object>();
         result.put("id",row.getString("id")); result.put("type","folder"); result.put("name",row.getString("name"));
         result.put("parentId",row.getString("parent_id")); result.put("hasChildren",row.getBoolean("has_children"));
         result.put("root",row.getBoolean("root_flag")); result.put("updatedAt",iso(row.getTimestamp("updated_at")));
+        mapFolderAppearance(row, result);
         result.put("deletedAt",iso(row.getTimestamp("deleted_at")));
         return result;
     }

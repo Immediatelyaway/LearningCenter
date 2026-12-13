@@ -16,7 +16,7 @@ public class LibraryController {
 
     public LibraryController(LibraryService library) { this.library = library; }
 
-    public record FolderInput(String name, Long parentId) {}
+    public record FolderInput(String name, Long parentId, String icon, String color) {}
     public record VideoInput(String title, String name, Long folderId, String note) {}
     public record FavoriteInput(@NotNull Boolean favorited) {}
     public record Items(List<LibraryService.Item> items, Long folderId) {}
@@ -36,11 +36,11 @@ public class LibraryController {
     @PostMapping("/folders")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> createFolder(Principal p,@RequestBody FolderInput input) {
-        return library.createFolder(Auth.userId(p),input.parentId(),input.name());
+        return library.createFolder(Auth.userId(p),input.parentId(),input.name(),input.icon(),input.color());
     }
     @PatchMapping("/folders/{id}")
     public Map<String,Object> updateFolder(Principal p,@PathVariable long id,@RequestBody FolderInput input) {
-        return library.updateFolder(Auth.userId(p),id,input.name(),input.parentId());
+        return library.updateFolder(Auth.userId(p),id,input.name(),input.parentId(),input.icon(),input.color());
     }
     @DeleteMapping("/folders/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
