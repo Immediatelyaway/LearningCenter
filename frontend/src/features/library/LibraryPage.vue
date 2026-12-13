@@ -1,36 +1,34 @@
 <script setup lang="ts">
 import { useForeground } from '../../app/useForeground'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Link2, FilePlus2, FileText, Captions, ChevronRight, ListChecks, Columns3, Download, ImagePlus, FolderOpen, FolderPlus, Search, SlidersHorizontal, Tag as TagIcon, Trash2, Upload, X } from 'lucide-vue-next'
+import { Captions, ChevronRight, ListChecks, Columns3, Download, ImagePlus, FolderOpen, Search, SlidersHorizontal, Tag as TagIcon, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, errorText, query } from '../../api/http'
 import { fileSize, mediaStatus, subtitleStatus, timestamp } from '../../app/format'
-import { isAudioFile, isSupportedMediaFile, mediaFileAccept } from '../../app/mediaFiles'
+import LibraryAddMenu from './LibraryAddMenu.vue'
+import LibraryUploadDialog from './LibraryUploadDialog.vue'
+import { useLibraryIntake } from './useLibraryIntake'
+import { resourceAccept } from './resourceFiles'
 import { useLibrary } from '../../stores/library'
-import { desktopLocalFiles, desktopLocalMedia, onDesktopFilePaste, pickLocalMedia, readDesktopFiles } from '../../app/localMedia'
+import { desktopLocalMedia } from '../../app/localMedia'
 import { useSession } from '../../stores/session'
 import { useTasks } from '../../stores/tasks'
-import { useUploads, type UploadLimits } from '../../stores/uploads'
 import { useNotices } from '../../stores/notices'
 import type { Folder, LibraryItem, Page, SubtitleHit, Tag, Video } from '../../types/model'
 import UiButton from '../../components/UiButton.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import EmptyState from '../../components/EmptyState.vue'
-import MediaGlyph from '../../components/MediaGlyph.vue'
 import MediaThumbnail from '../../components/MediaThumbnail.vue'
 import LibraryCollection from './LibraryCollection.vue'
 import LibraryViewSwitch from './LibraryViewSwitch.vue'
 import { detailColumns, type LibraryView as View } from './libraryViews'
-import UploadBatchProgress from './UploadBatchProgress.vue'
 import Pager from '../../components/Pager.vue'
 import { libraryFolderPath } from './folderPath'
 import FolderGlyph from './FolderGlyph.vue'
 import FolderAppearanceEditor from './FolderAppearanceEditor.vue'
 
-import { useDocumentIntake } from '../reading/documentIntake'
-import { acceptDocs, initialContent, isReadingFile, type DocumentInfo } from '../reading/model'
-const openDocumentImport=useDocumentIntake()
+import { initialContent, type DocumentInfo } from '../reading/model'
 
 type DetailKey = typeof detailColumns[number]['key']
 const route = useRoute()
@@ -38,12 +36,10 @@ const router = useRouter()
 const library = useLibrary()
 const session = useSession()
 const tasks = useTasks()
-const uploads = useUploads()
 const notices = useNotices()
 const folderId = computed(() => String(route.params.folderId || library.tree.rootId))
 const trash = computed(() => route.path === '/trash')
 const addMediaHint = '可添加视频、音频、Word（.docx）、PDF、Markdown 和 TXT 文档。'
-const resourceAccept=mediaFileAccept+','+acceptDocs
 const destination=computed(()=>route.params.folderId ? folderId.value : undefined)
 const creatingDocument = ref(false)
 const scrollArea = ref<HTMLElement>()
@@ -102,16 +98,6 @@ const selected = ref<LibraryItem[]>([])
 const last = ref(-1)
 const selecting = ref(false)
 const selectionMode = computed(() => selecting.value || trash.value)
-const hovered = ref(false)
-const confirmUpload = ref(false)
-const uploadFiles = ref<File[]>([])
-const limits = ref<UploadLimits>()
-const saving = ref(false)
-const linking = ref(0)
-const stoppingUpload = ref(false)
-const uploadKeys = ref<string[]>([])
-const uploadTarget = ref<{ folderId: string; title: string }>({folderId:'',title:''})
-const uploadFolderId = computed(() => uploadTarget.value.folderId || library.tree.rootId)
 const folderOpen = ref(false)
 const editingFolder = ref<Folder>()
 const folderMode = ref<'create'|'rename'|'appearance'>('create')
@@ -155,6 +141,11 @@ const path = computed(() => {
   return folderPath(folderId.value)
 })
 const title = computed(() => trash.value ? '回收站' : folderId.value === library.tree.rootId ? '我的资料库' : path.value.at(-1)?.name || '资料库')
+
+const folderLabel = computed(() => path.value.map(item => item.name).join(' / ') || title.value)
+const { batch, saving, linking, hovered, linkFiles, stageUpload, dropped } =
+  useLibraryIntake({ folderId, destination, folderLabel, trash, subtitleSearch })
+
 function folderPath(id: string) {
   return libraryFolderPath(folderIndex.value, library.tree.rootId, id)
 }
@@ -482,145 +473,8 @@ async function download(item: Video) {
   const playback = await api<{ downloadUrl: string }>('/videos/' + item.id + '/playback')
   if (playback.downloadUrl) window.location.assign(playback.downloadUrl)
 }
-async function linkFiles(token?: string) {
-  const owner = session.user
-  if (!owner || saving.value || trash.value) return
-  const destination = folderId.value
-  linking.value++
-  try {
-    const batch = desktopLocalFiles ? await readDesktopFiles(owner.id,token) : {media:await pickLocalMedia(owner.id),documents:[],skipped:0}
-    if (session.user !== owner) return
-    if (batch.skipped) notices.show('已跳过 '+batch.skipped+' 个不支持或超出大小限制的文件。',true)
-    if(batch.documents.length) openDocumentImport(batch.documents,{folderId:destination})
-    if (!batch.media?.length) return
-    const result = await library.linkLocalFiles(batch.media,destination)
-    if (result.linked.length) notices.show('已链接 '+result.linked.length+' 个本地文件')
-    if (result.failed) notices.show(result.failed+' 个文件链接失败。'+errorText(result.error),true)
-  } catch (error) { if (session.user === owner) notices.failed(error) }
-  finally { linking.value-- }
-}
-function acceptsPaste(target: EventTarget | null) {
-  const editor = 'input,textarea,select,[contenteditable],[role="textbox"]'
-  return !trash.value && !subtitleSearch.value && !!session.user && !saving.value &&
-    !(target instanceof Element && target.closest(editor)) && !document.activeElement?.closest(editor) &&
-    !document.querySelector('[role="dialog"],[role="alertdialog"],dialog[open]')
-}
-async function uploadPasted(files: File[]) {
-  const owner = session.user
-  const destination = folderId.value
-  const label = path.value.map(item=>item.name).join(' / ') || title.value
-  if (!destination) { notices.show('正在读取目标文件夹，请稍后再粘贴。',true); return }
-  try {
-    const keys = await uploads.enqueueBatch(files,destination,label)
-    if (session.user !== owner) return
-    if (keys.length) notices.show(keys.length+' 个文件已加入上传队列 · '+label)
-    if (keys.length < files.length) notices.show('已跳过 '+(files.length-keys.length)+' 个重复、为空、过大或格式不支持的文件。',true)
-  } catch (error) { if (session.user === owner) notices.failed(error) }
-}
-function pasteFiles(event: ClipboardEvent) {
-  if (event.defaultPrevented || !event.clipboardData?.files.length || !acceptsPaste(event.target)) return
-  event.preventDefault()
-  // A browser File has no durable local reference. Desktop copies must always be explicitly requested.
-  if (desktopLocalMedia) {
-    notices.show(desktopLocalFiles ? '请从访达复制文件，或使用「添加资源」。' : '请升级桌面版以粘贴本地链接，或使用「添加资源」。',true)
-    return
-  }
-  const pasted=Array.from(event.clipboardData.files)
-  const media=separateDocuments(pasted)
-  if(media.length) void uploadPasted(media)
-}
-let stopDesktopPaste: (() => void) | undefined
-const addGroup=ref<HTMLElement>()
-const uploadPicker=ref<HTMLInputElement>()
-const addOpen=ref(false)
-const alignStart=ref(false)
-function toggleAdd() {
-  alignStart.value=(addGroup.value?.getBoundingClientRect().left ?? 0) < 154
-  addOpen.value=!addOpen.value
-}
-function closeAdd() {
-  addOpen.value=false
-  addGroup.value?.querySelector('button')?.focus()
-}
-function leaveAdd(event:FocusEvent) {
-  if (event.relatedTarget instanceof Node && !addGroup.value?.contains(event.relatedTarget)) addOpen.value=false
-}
-function outsideAdd(event:PointerEvent) {
-  if (!addGroup.value?.contains(event.target as Node)) addOpen.value=false
-}
-onMounted(() => {
-  document.addEventListener('pointerdown',outsideAdd,true)
-  window.addEventListener('paste',pasteFiles)
-  stopDesktopPaste = onDesktopFilePaste(token => {
-    if (!acceptsPaste(document.activeElement)) return false
-    void linkFiles(token)
-    return true
-  })
-})
-onUnmounted(() => {
-  document.removeEventListener('pointerdown',outsideAdd,true)
-  window.removeEventListener('paste',pasteFiles)
-  stopDesktopPaste?.()
-})
-function appendUploads(event: Event) {
-  const input = event.target as HTMLInputElement
-  for (const file of input.files || []) uploadFiles.value.push(file)
-  input.value = ''
-}
 function openFilePicker(event: KeyboardEvent) {
   (event.currentTarget as HTMLElement).querySelector<HTMLInputElement>('input[type="file"]')?.click()
-}
-function separateDocuments(files:File[]){
-  const documents=files.filter(file=>isReadingFile(file.name))
-  if(documents.length)openDocumentImport(documents,{folderId:destination.value})
-  return files.filter(file=>!isReadingFile(file.name))
-}
-function stageUpload(files: File[]) {
-  if(files.length && files.every(file=>isReadingFile(file.name)))return openDocumentImport(files,{folderId:destination.value})
-  uploadTarget.value = { folderId:folderId.value, title:path.value.map(item=>item.name).join(' / ') || title.value }
-  uploadKeys.value = []
-  uploadFiles.value = files
-  confirmUpload.value = true
-  void uploads.getLimits().then(result => { limits.value = result }).catch(notices.failed)
-}
-function validate(file: File) {
-  if (isReadingFile(file.name)) return file.size?'':'空文件'
-  if (!isSupportedMediaFile(file.name)) return '格式不支持'
-  if (!file.size) return '空文件'
-  if (limits.value && file.size > limits.value.maxFileBytes) return '超出单文件上限'
-  return ''
-}
-function dropped(event: DragEvent) {
-  hovered.value = false
-  if (trash.value || !event.dataTransfer?.files.length) return
-  const droppedFiles=Array.from(event.dataTransfer.files)
-  if (desktopLocalMedia) {
-    if(!separateDocuments(droppedFiles).length)return
-    void linkFiles()
-    return
-  }
-  stageUpload(Array.from(event.dataTransfer.files))
-}
-async function startUpload() {
-  if (saving.value || !uploadFolderId.value) return
-  saving.value = true
-  try {
-    const target = uploadTarget.value
-    const documents=uploadFiles.value.filter(file=>isReadingFile(file.name))
-    const media=uploadFiles.value.filter(file=>!isReadingFile(file.name))
-    const keys = media.length ? await uploads.enqueueBatch(media, uploadFolderId.value, target.title) : []
-    if(documents.length){
-      confirmUpload.value=false
-      uploadFiles.value=[]
-      if(keys.length)notices.show(keys.length+' 个音视频已加入上传队列')
-      openDocumentImport(documents,{folderId:target.folderId})
-      return
-    }
-    if (!keys.length) { notices.show('请选择可上传的视频或音频文件。',true); return }
-    uploadKeys.value = keys
-    uploadFiles.value = []
-  } catch (error) { notices.failed(error) }
-  finally { saving.value = false }
 }
 </script>
 
@@ -634,17 +488,8 @@ async function startUpload() {
       <div class="search-bar"><Search :size="17" /><input ref="searchInput" v-model="keyword" :placeholder="subtitleSearch ? '搜索字幕原文或译文…' : '搜索资源名称或备注…'" aria-label="资料库搜索" /><button v-if="keyword" class="icon-button" aria-label="清空搜索" @click="keyword=''"><X :size="14" /></button><UiSelect v-model="searchType" aria-label="搜索范围"><option value="video">资源信息</option><option value="subtitle">字幕内容</option></UiSelect></div>
       <UiButton :variant="expandedFilters ? 'primary' : 'default'" @click="filterOpen=true"><SlidersHorizontal :size="16" /> 筛选</UiButton>
       <span class="toolbar-spacer" />
-      <div ref="addGroup" class="library-add" @keydown.esc.stop="closeAdd" @focusout="leaveAdd">
-        <UiButton variant="primary" class="add-trigger" aria-label="新建或添加" title="新建或添加" :aria-expanded="addOpen" @click="toggleAdd"><Plus :size="19" /></UiButton>
-        <div v-if="addOpen" class="add-options" :class="{start:alignStart}" role="group" aria-label="新建和添加操作">
-          <UiButton variant="ghost" :disabled="creatingDocument" @click="closeAdd(); createDocument()"><FilePlus2 :size="17"/>新建文稿</UiButton>
-          <UiButton variant="ghost" @click="closeAdd(); editFolder()"><FolderPlus :size="17"/>新建文件夹</UiButton>
-          <hr />
-          <UiButton v-if="desktopLocalMedia" variant="ghost" :disabled="saving || linking>0" @click="closeAdd(); linkFiles()"><Link2 :size="17"/>{{ linking ? '正在链接…' : '添加资源' }}</UiButton>
-          <UiButton variant="ghost" @click="closeAdd(); uploadPicker?.click()"><Upload :size="17"/>{{ desktopLocalMedia ? '上传副本' : '上传资源' }}</UiButton>
-        </div>
-        <input type="file" hidden ref="uploadPicker" :accept="resourceAccept" multiple :aria-label="desktopLocalMedia ? '上传副本' : '上传资源'" @change="stageUpload(Array.from(($event.target as HTMLInputElement).files || [])); ($event.target as HTMLInputElement).value=''" />
-      </div>
+      <LibraryAddMenu :creating-document="creatingDocument" :saving="saving" :linking="linking"
+        @document="createDocument" @folder="editFolder()" @link="linkFiles()" @upload="stageUpload" />
       <template v-if="!subtitleSearch">
         <UiButton :variant="selecting?'primary':'default'" :aria-pressed="selecting" @click="toggleSelection"><ListChecks :size="16" /> {{ selecting ? '完成选择' : '选择' }}</UiButton>
         <LibraryViewSwitch :model-value="view" @update:model-value="saveView" />
@@ -718,27 +563,7 @@ async function startUpload() {
         <div class="dialog-footer"><UiButton :disabled="folderSaving" @click="folderOpen=false">取消</UiButton><UiButton type="submit" variant="primary" :disabled="folderSaving">{{ editingFolder ? '保存' : '创建' }}</UiButton></div>
       </form>
     </UiDialog>
-    <UiDialog v-model="confirmUpload" :title="desktopLocalMedia ? '上传副本' : '上传资源'" wide stable :busy="saving || stoppingUpload">
-      <UploadBatchProgress v-if="uploadKeys.length" :keys="uploadKeys" @close="confirmUpload=false" @stopping="stoppingUpload=$event" />
-      <div v-else class="form-stack">
-        <p class="muted">目标目录 · {{ uploadTarget.title }}</p>
-        <p v-if="desktopLocalMedia" class="muted">此操作会上传副本。仅保存本地链接可使用「添加资源」。</p>
-        <label class="upload-picker">
-          <Upload :size="25" /><span>{{ uploadFiles.length ? '继续添加文件 · 已选 '+uploadFiles.length+' 个' : '选择视频、音频或文档' }}</span>
-          <small>文档 DOCX、PDF、Markdown、TXT · 视频 MP4、MOV、MKV、WebM、M4V · 音频 MP3、M4A、WAV、OGG、FLAC、AAC、Opus<span v-if="limits"> · 单文件上限 {{ fileSize(limits.maxFileBytes) }} · 配额 {{ fileSize(limits.quotaBytes) }}</span></small>
-          <input type="file" class="sr-only" multiple :accept="resourceAccept" :disabled="saving" aria-label="添加文件" @change="appendUploads" />
-        </label>
-        <div v-for="(file,index) in uploadFiles" :key="index" class="pending-file">
-          <FileText v-if="isReadingFile(file.name)" :size="18"/><MediaGlyph v-else :audio="isAudioFile(file.name)" :size="18" /> <strong>{{ file.name }}</strong><span>{{ fileSize(file.size) }}</span>
-          <small v-if="validate(file)" class="error-text">{{ validate(file) }}</small>
-          <UiButton size="small" variant="icon" :disabled="saving" :aria-label="'移除 '+file.name" title="移除" @click="uploadFiles.splice(index,1)"><X :size="15" /></UiButton>
-        </div>
-        <div class="dialog-footer">
-          <UiButton :disabled="saving" @click="confirmUpload=false">取消</UiButton>
-          <UiButton variant="primary" :disabled="saving || !limits || !uploadFolderId || !uploadFiles.some(file=>!validate(file))" @click="startUpload">{{ saving ? '正在准备…' : '开始上传' }}</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <LibraryUploadDialog v-model="batch" v-model:saving="saving" />
     <UiDialog v-model="filterOpen" title="筛选资料库"><div class="form-stack">
       <label class="inline-field"><input v-model="allLibrary" type="checkbox" /> 搜索整个资料库</label>
       <label v-if="searchType==='subtitle'">字幕语言<UiSelect v-model="language"><option value="BOTH">原文和译文</option><option value="LEARNING">仅原文</option><option value="NATIVE">仅译文</option></UiSelect></label>
@@ -803,12 +628,6 @@ async function startUpload() {
   flex-direction: column;
   padding-bottom: 0;
 }
-.library-add { position:relative }
-.library-add .add-trigger { width:36px; padding:0 }
-.add-options { position:absolute; right:0; top:calc(100% + 6px); z-index:24; width:158px; display:grid; gap:2px; padding:5px; border:1px solid var(--border); background:var(--surface); box-shadow:var(--shadow); border-radius:11px }
-.add-options.start { left:0; right:auto }
-.add-options .ui-button { justify-content:flex-start; gap:10px; color:var(--text) }
-.add-options hr { margin:3px 6px; border:0; border-top:1px solid var(--border) }
 .library-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 16px; }
 .library-path {
   flex: none;
