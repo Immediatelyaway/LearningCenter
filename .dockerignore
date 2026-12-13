@@ -1,0 +1,13 @@
+**/.env*
+**/node_modules
+**/dist
+**/target
+**/playwright-report
+**/test-results
+**/data
+
+models/
+
+.git
+docs/*.local.md
+PRD.md
