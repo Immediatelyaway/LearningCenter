@@ -48,11 +48,20 @@ public class ReadingAssistant {
     public JsonNode organize(long user, JsonNode request) {
         var batch = ReadingImport.validate(request);
         var model = model(user,request.path("modelId").asText(null),"ASSISTANT");
-        var connection = providers.checkedConnection(user,model,"ASSISTANT");
+        var configured = providers.checkedConnection(user,model,"ASSISTANT");
+        // Avoid multiplying a slow provider timeout by the number of retries and pages.
+        var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),
+                Math.min(configured.timeoutMs(),40_000),0);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(48);
+        Runnable active = () -> {
+            ACTIVE.run();
+            if (System.nanoTime() >= deadline) throw new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY,
+                    "DOCUMENT_ORGANIZE_TIMEOUT", "智能体段落整理超时");
+        };
         String prompt = batch.prompt(request.get("blocks"));
-        return ModelCalls.run(connection,true,ACTIVE,ignored -> {},attempt ->
+        return ModelCalls.run(connection,true,active,ignored -> {},attempt ->
                 ModelCalls.object(json,ai.structured(connection,model.modelIdentifier(),attempt.prompt(prompt),
-                        List.of(),usage(user,model,"DOCUMENT_ORGANIZE"),ACTIVE,attempt.jsonMode()),batch::validChanges,
+                        List.of(),usage(user,model,"DOCUMENT_ORGANIZE"),active,attempt.jsonMode()),batch::validChanges,
                         "智能体的排版建议无法与原文安全对应。请重试或保留原排版。"));
     }
 
