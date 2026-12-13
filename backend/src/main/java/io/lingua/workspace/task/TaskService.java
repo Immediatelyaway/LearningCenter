@@ -177,6 +177,9 @@ public class TaskService {
             if (task.type().equals("WORKSPACE_AGENT")) {
                 throw ApiException.conflict("TASK_NOT_RETRYABLE", "请在智能体对话中重新发送请求");
             }
+            if (task.input().path("audioExcerpt").asBoolean()) {
+                throw ApiException.conflict("TASK_NOT_RETRYABLE","请从桌面版重新提交所选时段的音轨");
+            }
             if (task.type().equals("AI_RECOGNITION")) {
                 if (active(user, task.resourceId(), task.type()).isPresent()) {
                     throw ApiException.conflict("RECOGNITION_ACTIVE", "当前视频已有进行中的识别任务");

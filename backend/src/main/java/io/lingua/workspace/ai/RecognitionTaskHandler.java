@@ -20,6 +20,7 @@ class RecognitionTaskHandler implements TaskHandler {
     private final MediaAccessService media;
     private final SubtitleService subtitles;
     private final RecognitionService recognition;
+    private final RecognitionAudio recognitionAudio;
     private final TestRecognitionEngine test;
     private final WhisperAsrAdapter whisper;
     private final TesseractSubtitleAdapter ocr;
@@ -29,13 +30,14 @@ class RecognitionTaskHandler implements TaskHandler {
     private final AgentRecognitionEngine agent;
 
     RecognitionTaskHandler(ObjectMapper json, MediaAccessService media, SubtitleService subtitles,
-                           RecognitionService recognition, TestRecognitionEngine test, WhisperAsrAdapter whisper,
+                           RecognitionService recognition, RecognitionAudio recognitionAudio, TestRecognitionEngine test, WhisperAsrAdapter whisper,
                            TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers, AgentRecognitionEngine agent,
                            @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.json = json;
         this.media = media;
         this.subtitles = subtitles;
         this.recognition = recognition;
+        this.recognitionAudio = recognitionAudio;
         this.test = test;
         this.whisper = whisper;
         this.ocr = ocr;
@@ -63,10 +65,12 @@ class RecognitionTaskHandler implements TaskHandler {
         var request = json.treeToValue(task.input().path("request"), RecognitionEngine.Request.class);
         long end = task.input().path("endMs").asLong();
         long total = end - request.startMs();
-        var context = new RecognitionEngine.Context(Long.toString(task.id()), media.original(task.userId(), task.resourceId()),
+        boolean excerpt = task.input().path("audioExcerpt").asBoolean();
+        var source = excerpt ? recognitionAudio.require(task.id()) : media.original(task.userId(), task.resourceId());
+        var context = new RecognitionEngine.Context(Long.toString(task.id()), source,
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
         if (intelligent) runAgent(execution, request, context, track, total);
-        else if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote);
+        else if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote, excerpt ? request.startMs() : null);
         else runTest(execution, request, context, track, total);
         execution.emit("STAGE_CHANGED", "FINALIZING", 99, total, total, null, json.createObjectNode());
         return json.createObjectNode().put("trackId", Long.toString(track)).put("engine", engine);
@@ -146,7 +150,7 @@ class RecognitionTaskHandler implements TaskHandler {
     }
 
     private void runRecognition(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
-                                long track, long total, boolean picture, boolean remote) throws InterruptedException {
+                                long track, long total, boolean picture, boolean remote, Long excerptOffset) throws InterruptedException {
         if (!picture && !remote && !whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
             throw ApiException.conflict("ASR_MODEL_CHANGED", "部署的 Whisper 模型已变更，请重新发起识别");
         }
@@ -178,10 +182,10 @@ class RecognitionTaskHandler implements TaskHandler {
                 var connection = providers.subtitleConnection(user, audioModel, "ASR");
                 result = whisper.transcribeProvider(context.authorizedMedia(), position, next, request.learningLanguage(),
                         context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText(),
-                        OpenAiClient.UsageContext.snapshot(user, execution.task().id(), audioModel, "ASR"));
+                        OpenAiClient.UsageContext.snapshot(user, execution.task().id(), audioModel, "ASR"), excerptOffset);
             } else {
                 result = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
-                        context.checkCancelled());
+                        context.checkCancelled(), excerptOffset);
             }
             int previousCount = count;
             count += result.size();
@@ -251,10 +255,12 @@ class RecognitionTaskHandler implements TaskHandler {
     @Override
     public void onSuccess(TaskService.Task task, JsonNode result) {
         subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), task.id());
+        if (task.input().path("audioExcerpt").asBoolean()) recognitionAudio.discard(task.id());
     }
 
     @Override
     public void onFailure(TaskService.Task task, String status) {
         subtitles.failRecognition(task.userId(), task.input().path("trackId").asLong(), task.id());
+        if (task.input().path("audioExcerpt").asBoolean()) recognitionAudio.discard(task.id());
     }
 }

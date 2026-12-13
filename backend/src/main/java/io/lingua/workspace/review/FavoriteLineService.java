@@ -15,10 +15,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class FavoriteLineService {
-    record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
+public class FavoriteLineService {
+    public record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
                 Instant createdAt, boolean videoAvailable, boolean playable, String coverUrl) {}
-    record Page(List<Line> items, long total) {}
+    public record Page(List<Line> items, long total) {}
     record GroupPage(List<List<Line>> items, long total) {}
 
     private static final String COLUMNS = """

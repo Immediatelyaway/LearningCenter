@@ -88,6 +88,32 @@ public class DictionaryService {
         return new Entries(withDetails(candidates), total);
     }
 
+    public record PracticeWord(String id, String lemma, String definition) {}
+
+    @Transactional(readOnly = true)
+    public List<PracticeWord> practiceSample(List<String> topics, List<String> levels, int size) {
+        var parameters = new LinkedHashMap<String, Object>();
+        parameters.put("han", "\\p{Han}");
+        String scoped = "";
+        if (!topics.isEmpty()) {
+            scoped += CATEGORY_FILTER;
+            parameters.put("categories", topics);
+        }
+        if (!levels.isEmpty()) {
+            scoped += CATEGORY_FILTER.replace(":categories", ":levels");
+            parameters.put("levels", levels);
+        }
+        return jdbc.sql("""
+                SELECT e.id,e.lemma,
+                    (SELECT ds.definition_native FROM dictionary_sense ds WHERE ds.entry_id=e.id
+                        AND REGEXP_LIKE(ds.definition_native,:han) ORDER BY ds.sort_order,ds.id LIMIT 1) AS meaning
+                FROM dictionary_entry e WHERE e.language='en'
+                """ + scoped + " HAVING meaning IS NOT NULL ORDER BY RAND() LIMIT :size")
+                .params(parameters).param("size", size)
+                .query((rs, row) -> new PracticeWord(rs.getString("id"), rs.getString("lemma"), rs.getString("meaning")))
+                .list();
+    }
+
     private Entries searchRanked(String query, String match, String predicate, Map<String, Object> parameters,
                                  int limit, long offset) {
         parameters.put("query", query);

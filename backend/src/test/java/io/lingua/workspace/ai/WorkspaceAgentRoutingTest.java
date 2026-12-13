@@ -28,6 +28,53 @@ class WorkspaceAgentRoutingTest {
     }
 
     @Test
+    void resolvesExplicitStudyCommandsWithoutAModel() {
+        var actions = new WorkspaceStudyActions(new ObjectMapper(),null,null,null,null,null);
+        var practice = actions.simplePractice("帮我随机生成100个雅思单词测试的题");
+        assertThat(practice.path("count").asInt()).isEqualTo(100);
+        assertThat(practice.path("levels").get(0).asText()).isEqualTo("IELTS");
+        assertThat(practice.path("sources").get(0).asText()).isEqualTo("DICTIONARY");
+        assertThat(actions.simplePractice("不要生成100个雅思单词测试的题")).isNull();
+        assertThat(actions.simplePractice("如何生成雅思单词测试")).isNull();
+        var scoped = actions.simplePractice("从雅思词表抽取 20 道首字母填空题，创建自测");
+        assertThat(scoped.path("count").asInt()).isEqualTo(20);
+        assertThat(scoped.path("modes").get(0).asText()).isEqualTo("fill");
+
+        var schedule = actions.simplePlan("创建学习计划：雅思复习，2027-01-01 至 2027-01-05");
+        assertThat(schedule.path("title").asText()).isEqualTo("雅思复习");
+        assertThat(schedule.path("startDate").asText()).isEqualTo("2027-01-01");
+        assertThat(schedule.path("dueDate").asText()).isEqualTo("2027-01-05");
+        var relative = actions.simplePlan("创建一个从今天开始、持续 7 天的英语学习计划");
+        var start = java.time.LocalDate.parse(relative.path("startDate").asText());
+        assertThat(relative.path("dueDate").asText()).isEqualTo(start.plusDays(6).toString());
+        assertThat(WorkspaceStudyActions.requestsPlan("推荐一个雅思复习计划")).isFalse();
+    }
+
+    @Test
+    void routesScopedVideoQuizzesToTheIndexedVocabularyAndKeepsTheRequestedFilters() {
+        var actions = new WorkspaceStudyActions(new ObjectMapper(),null,null,null,null,null);
+        var video = actions.videoPractice("用「公司狗」生成 10 道六级和雅思词汇自测");
+        assertThat(video.target()).isEqualTo("公司狗");
+        assertThat(video.draft().count()).isEqualTo(10);
+        assertThat(video.draft().sources()).containsExactly("VIDEO_WORDS");
+        assertThat(video.draft().levels()).containsExactly("CET6","IELTS");
+        assertThat(video.draft().modes()).containsExactly("en-zh");
+
+        var unquoted = actions.videoPractice("根据公司狗视频的字幕生成 20 道 CET-6 和 IELTS 首字母填空题");
+        assertThat(unquoted.target()).isEqualTo("公司狗");
+        assertThat(unquoted.draft().count()).isEqualTo(20);
+        assertThat(unquoted.draft().levels()).containsExactly("CET6","IELTS");
+        assertThat(unquoted.draft().modes()).containsExactly("fill");
+
+        assertThat(actions.videoPractice("用这个视频生成 10 道雅思词汇自测").target()).isEmpty();
+        assertThat(actions.videoPractice("用 /study/23 生成 10 道雅思词汇自测").target()).isEqualTo("/study/23");
+        assertThat(actions.videoPractice("生成 10 道雅思词汇自测")).isNull();
+        assertThat(actions.videoPractice("怎么用这个视频生成雅思词汇自测")).isNull();
+        assertThat(actions.videoPractice("不要用这个视频生成雅思词汇自测")).isNull();
+        assertThat(WorkspaceAgent.simple("查看视频词汇：公司狗").tool()).isEqualTo(WorkspaceAgent.Tool.VIDEO_VOCABULARY);
+    }
+
+    @Test
     void distinguishesUnrecognizedSubtitlesFromAnInstructionNotToRecognizeThem() {
         assertThat(WorkspaceAgent.batchRequest("跟赛博朋克的所有未识别字幕的视频智能识别字幕")).isTrue();
         assertThat(WorkspaceAgent.batchRequest("别为赛博朋克里所有未识别字幕的视频识别字幕")).isFalse();

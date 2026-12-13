@@ -39,6 +39,7 @@ class WorkspaceBatchRecognition {
               WHEN EXISTS (SELECT 1 FROM subtitle_track t WHERE t.user_id=v.user_id AND t.video_id=v.id AND t.status<>'ARCHIVED'
                             AND (t.status='PARTIAL' OR EXISTS (SELECT 1 FROM subtitle_segment s WHERE s.track_id=t.id)))
                 THEN 'HAS_SUBTITLES'
+              WHEN v.local_file_key IS NOT NULL THEN 'LOCAL_LINK'
               WHEN v.media_status<>'READY' OR COALESCE(v.duration_ms,0)<=0 THEN 'MEDIA_NOT_READY'
               ELSE 'ELIGIBLE'
             END
@@ -51,7 +52,7 @@ class WorkspaceBatchRecognition {
     private enum Eligibility {
         ELIGIBLE("可以提交"), ACTIVE("已有识别任务在排队或运行"),
         HAS_SUBTITLES("已有字幕、部分结果或草稿"), MEDIA_NOT_READY("视频尚未处理完成"),
-        OUT_OF_SCOPE("视频不可用，或已移出已确认的目录");
+        LOCAL_LINK("本地链接仅支持导入字幕"), OUT_OF_SCOPE("视频不可用，或已移出已确认的目录");
 
         final String label;
         Eligibility(String label) { this.label = label; }

@@ -84,6 +84,7 @@ public class MediaAccessService {
         result.put("status",row.get("mediaStatus"));
         result.put("durationMs",row.get("durationMs"));
         result.put("mediaKind",row.get("mediaKind"));
+        result.put("localFileKey",row.get("localFileKey"));
         boolean ready="READY".equals(row.get("mediaStatus"));
         result.put("url",ready ? playback.map(Asset::url).orElse(null) : null);
         if ("AUDIO".equals(row.get("mediaKind"))) {

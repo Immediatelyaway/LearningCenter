@@ -1,0 +1,156 @@
+package io.lingua.workspace.practice;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lingua.workspace.common.ApiException;
+import io.lingua.workspace.common.TableOrder;
+import io.lingua.workspace.practice.PracticeRoundController.Create;
+import io.lingua.workspace.practice.PracticeRoundController.Page;
+import io.lingua.workspace.practice.PracticeRoundController.Round;
+import io.lingua.workspace.practice.PracticeRoundController.Save;
+import io.lingua.workspace.practice.PracticeRoundController.Summary;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class PracticeRoundService {
+    private static final String SUMMARY = """
+            id,title,judge_mode,requested,question_count,submitted,created_at,updated_at
+            """;
+    private static final Set<String> MODES = Set.of("en-zh", "zh-en", "fill", "self");
+    private static final Set<String> STATUSES = Set.of("correct", "incorrect", "known", "unknown", "revealed", "submitted");
+    private final JdbcClient db;
+    private final ObjectMapper json;
+
+    public PracticeRoundService(JdbcClient db, ObjectMapper json) {
+        this.db = db;
+        this.json = json;
+    }
+
+    public Page list(long user, int page, String sort) {
+        var order = TableOrder.by(sort, Map.of("title", "title", "count", "question_count", "judge", "judge_mode",
+                "created", "created_at", "status", "submitted"), "updated_at DESC,id DESC", "id DESC");
+        var items = db.sql("SELECT " + SUMMARY + " FROM practice_round WHERE user_id=:user ORDER BY " + order + " LIMIT 20 OFFSET :offset")
+                .param("user", user).param("offset", (Math.max(1L, page) - 1) * 20)
+                .query((rs, row) -> summary(rs)).list();
+        var total = db.sql("SELECT COUNT(*) FROM practice_round WHERE user_id=:user")
+                .param("user", user).query(Long.class).single();
+        return new Page(items, total);
+    }
+
+    @Transactional
+    public Round create(long user, Create input) {
+        if (input.title() == null || input.title().isBlank() || input.title().length() > 100
+                || !("IMMEDIATE".equals(input.judgeMode()) || "AFTER_SUBMIT".equals(input.judgeMode()))
+                || input.requested() < 1 || input.requested() > 100
+                || input.settings() == null || input.questions() == null
+                || !input.settings().isObject() || input.settings().toString().length() > 32_000
+                || !input.questions().isArray() || input.questions().isEmpty() || input.questions().size() > input.requested()
+                || input.questions().toString().length() > 1_000_000) throw invalid();
+        for (var field : List.of("sources", "videoIds", "topicCodes", "levelCodes", "modes")) {
+            var values = input.settings().path(field);
+            if (!values.isArray()) throw invalid();
+            for (var value : values) if (!value.isTextual()) throw invalid();
+        }
+        if (!input.settings().path("favoritesOnly").isBoolean()) throw invalid();
+        var ids = new HashSet<String>();
+        for (var question : input.questions()) {
+            var id = question.path("id").asText("");
+            var mode = question.path("mode").asText("");
+            var item = question.path("item");
+            var options = question.path("options");
+            if (id.isBlank() || id.length() > 300 || !ids.add(id) || !MODES.contains(mode)
+                    || !nonempty(question, "prompt") || !nonempty(question, "answer") || !nonempty(item, "english")
+                    || !nonempty(item, "chinese") || !Set.of("word", "sentence").contains(item.path("kind").asText(""))
+                    || !options.isArray() || options.size() > 4) throw invalid();
+            for (var option : options) if (!option.isTextual() || option.asText().isBlank()) throw invalid();
+        }
+
+        var key = new GeneratedKeyHolder();
+        db.sql("""
+                INSERT INTO practice_round(user_id,title,judge_mode,requested,question_count,settings,questions,state)
+                VALUES (:user,:title,:judge,:requested,:count,:settings,:questions,:state)
+                """).param("user", user).param("title", input.title().strip()).param("judge", input.judgeMode())
+                .param("requested", input.requested()).param("count", input.questions().size())
+                .param("settings", input.settings().toString()).param("questions", input.questions().toString())
+                .param("state", """
+                        {"position":0,"responses":{},"statuses":{},"finished":false}
+                        """).update(key, "id");
+        return find(user, Objects.requireNonNull(key.getKey()).longValue());
+    }
+
+    public Round get(long user, long id) {
+        return find(user, id);
+    }
+
+    @Transactional
+    public Round save(long user, long id, Save input) {
+        var round = find(user, id);
+        var state = input.state();
+        var position = state.path("position");
+        var finished = state.path("finished");
+        if (!position.isIntegralNumber() || !position.canConvertToInt() || position.intValue() < 0
+                || position.intValue() >= round.summary().questionCount() || !finished.isBoolean()
+                || !state.path("responses").isObject() || !state.path("statuses").isObject()
+                || state.toString().length() > 450_000) throw invalid();
+        var ids = new HashSet<String>();
+        round.questions().forEach(question -> ids.add(question.get("id").asText()));
+        checkState(state.get("responses"), ids, false);
+        checkState(state.get("statuses"), ids, true);
+        if (db.sql("""
+                UPDATE practice_round SET state=:state, submitted=:submitted, revision=revision+1
+                WHERE id=:id AND user_id=:user AND revision=:revision AND submitted=false
+                """).param("state", state.toString()).param("submitted", finished.booleanValue())
+                .param("id", id).param("user", user).param("revision", input.revision()).update() == 0) {
+            throw ApiException.conflict("PRACTICE_CHANGED", "本轮练习已提交或在其他页面更新，请从抽题记录重新打开。");
+        }
+        return find(user, id);
+    }
+
+    private void checkState(JsonNode values, Set<String> ids, boolean statuses) {
+        values.fields().forEachRemaining(entry -> {
+            var value = entry.getValue();
+            if (!ids.contains(entry.getKey()) || !value.isTextual() || value.asText().length() > 4000
+                    || (statuses && !STATUSES.contains(value.asText()))) throw invalid();
+        });
+    }
+
+    private Round find(long user, long id) {
+        return db.sql("SELECT " + SUMMARY + ", settings,questions,state,revision FROM practice_round WHERE id=:id AND user_id=:user")
+                .param("id", id).param("user", user).query((rs, row) -> new Round(summary(rs),
+                        document(rs, "settings"), document(rs, "questions"), document(rs, "state"), rs.getInt("revision")))
+                .optional().orElseThrow(ApiException::notFound);
+    }
+
+    private Summary summary(ResultSet rs) throws SQLException {
+        return new Summary(rs.getString("id"), rs.getString("title"), rs.getString("judge_mode"),
+                rs.getInt("requested"), rs.getInt("question_count"), rs.getBoolean("submitted"),
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
+    }
+
+    private JsonNode document(ResultSet rs, String field) throws SQLException {
+        try {
+            return json.readTree(rs.getString(field));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new SQLException("Invalid persisted practice document", error);
+        }
+    }
+
+    private static boolean nonempty(JsonNode value, String field) {
+        return value.path(field).isTextual() && !value.path(field).asText().isBlank();
+    }
+
+    private static ApiException invalid() {
+        return ApiException.badRequest("PRACTICE_INVALID", "抽题或者作答数据无效，请重新打开练习。");
+    }
+}

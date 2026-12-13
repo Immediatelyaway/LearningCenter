@@ -37,7 +37,7 @@ public class LibraryService {
         """;
     private static final String VIDEO = """
         SELECT v.id,v.title,v.folder_id,v.original_filename,v.mime_type,v.duration_ms,v.width,v.height,
-             v.media_kind,v.audio_sample_rate,v.audio_channels,v.size_bytes,v.media_status,v.note,v.favorited,
+             v.media_kind,v.local_file_key,v.audio_sample_rate,v.audio_channels,v.size_bytes,v.media_status,v.note,v.favorited,
              v.updated_at,v.created_at,v.deleted_at,m.id AS cover_id,m.storage_key AS cover_key,
              s.position_ms,s.completed,s.last_studied_at,
              CASE WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY') THEN 'READY'
@@ -316,6 +316,32 @@ public class LibraryService {
             .param("favorited", favorited).param("id", id).param("user", user).update();
     }
 
+    @Transactional
+    public Map<String,Object> linkLocalFile(long user, LibraryController.LocalFile input) {
+        lockUser(user);
+        long folder = folderId(user,input.folderId());
+        String filename = input.filename().strip();
+        if (filename.contains("/") || filename.contains("\\") || filename.codePoints().anyMatch(Character::isISOControl)) {
+            throw ApiException.badRequest("INVALID_LOCAL_FILENAME","请选择有效的本地媒体文件");
+        }
+        MediaKind.fromFilename(filename);
+        var previous = db.sql("SELECT id FROM video WHERE user_id=:user AND local_file_key=:key")
+            .param("user",user).param("key",input.key()).query(Long.class).optional();
+        if (previous.isPresent()) return requireVideo(user,previous.get());
+        long id = insertVideo(user,folder,filename,input.sizeBytes());
+        db.sql("UPDATE video SET local_file_key=:key,duration_ms=:duration,media_status='READY' WHERE id=:id AND user_id=:user")
+            .param("key",input.key()).param("duration",input.durationMs()).param("id",id).param("user",user).update();
+        return requireVideo(user,id);
+    }
+
+    public List<Map<String,Object>> localFiles(long user, String query) {
+        return db.sql(VIDEO + """
+            WHERE v.user_id=:user AND v.deleted_at IS NULL AND v.local_file_key IS NOT NULL
+              AND (LOCATE(:query,v.title)>0 OR LOCATE(:query,v.original_filename)>0 OR :query='')
+            ORDER BY (v.title=:query OR v.original_filename=:query) DESC,v.updated_at DESC,v.id DESC LIMIT 12
+            """).param("user",user).param("query",query).query(this::mapVideo).list();
+    }
+
     public long insertVideo(long user, long folder, String filename, long size) {
         String name = title(filename.length() > 190 ? filename.substring(0, 190) : filename, 200);
         String unique = availableName("video", user, folder, name);
@@ -462,6 +488,10 @@ public class LibraryService {
     }
 
     private void deleteVideos(long user,List<Long> videos) {
+        cleanup.enqueue(db.sql("""
+            SELECT CONCAT('recognition-audio/',id,'.m4a') FROM async_task WHERE user_id=:user AND resource_id IN (:ids)
+                AND type='AI_RECOGNITION' AND JSON_EXTRACT(input_json,'$.audioExcerpt')=true
+            """).param("user",user).param("ids",videos).query(String.class).list());
         cleanup.enqueue(db.sql("SELECT storage_key FROM media_asset WHERE user_id=:user AND video_id IN (:ids)")
             .param("user",user).param("ids",videos).query(String.class).list());
         cleanup.enqueue(db.sql("""
@@ -637,6 +667,7 @@ public class LibraryService {
         result.put("folderId",row.getString("folder_id")); result.put("originalFilename",row.getString("original_filename"));
         result.put("mimeType",row.getString("mime_type")); result.put("durationMs",row.getObject("duration_ms",Long.class));
         result.put("mediaKind",row.getString("media_kind"));
+        result.put("localFileKey",row.getString("local_file_key"));
         result.put("audioSampleRate",row.getObject("audio_sample_rate",Integer.class)); result.put("audioChannels",row.getObject("audio_channels",Integer.class));
         result.put("width",row.getObject("width",Integer.class)); result.put("height",row.getObject("height",Integer.class));
         result.put("sizeBytes",row.getLong("size_bytes")); result.put("mediaStatus",row.getString("media_status"));

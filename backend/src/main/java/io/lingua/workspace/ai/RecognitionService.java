@@ -17,6 +17,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class RecognitionService {
@@ -33,10 +34,11 @@ public class RecognitionService {
     private final MyMemoryTranslationClient freeTranslation;
     private final WhisperAsrAdapter whisper;
     private final TesseractSubtitleAdapter ocr;
+    private final RecognitionAudio recognitionAudio;
 
     RecognitionService(JdbcClient jdbc, ObjectMapper json, TaskService tasks, SubtitleService subtitles,
                        ProviderService providers, LibraryService library, WhisperAsrAdapter whisper, TesseractSubtitleAdapter ocr,
-                       MyMemoryTranslationClient freeTranslation,
+                       MyMemoryTranslationClient freeTranslation, RecognitionAudio recognitionAudio,
                        @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.jdbc = jdbc;
         this.json = json;
@@ -47,6 +49,7 @@ public class RecognitionService {
         this.testEnabled = testEnabled;
         this.whisper = whisper;
         this.ocr = ocr;
+        this.recognitionAudio = recognitionAudio;
         this.freeTranslation = freeTranslation;
     }
 
@@ -62,28 +65,49 @@ public class RecognitionService {
                 Map.entry("ocrEnabled", ocr.configured()), Map.entry("ocrLanguages", ocr.configured() ? ocr.languages() : List.of()),
                 Map.entry("providerAsrEnabled", providerAsr), Map.entry("modes", modes),
                 Map.entry("freeTranslationEnabled", freeTranslation.enabled()),
-                Map.entry("agentEnabled", true), Map.entry("agentModelConfigured", providers.hasAgentModel(user)),
+                Map.entry("audioExcerptEnabled", true), Map.entry("agentEnabled", true), Map.entry("agentModelConfigured", providers.hasAgentModel(user)),
                 Map.entry("localOllamaUrl", providers.localOllamaUrl()));
     }
 
     @Transactional
     public Accepted start(long user, long video, String key, RecognitionEngine.Request raw) {
+        return start(user, video, key, raw, null);
+    }
+
+    @Transactional
+    public Accepted startWithAudio(long user, long video, String key, RecognitionEngine.Request raw, MultipartFile audio) {
+        return start(user, video, key, raw, audio);
+    }
+
+    private Accepted start(long user, long video, String key, RecognitionEngine.Request raw, MultipartFile audio) {
+        boolean excerpt = audio != null;
         var request = normalize(raw);
         JsonNode submitted = decode(json.valueToTree(request).toString());
         jdbc.sql("SELECT id FROM sys_user WHERE id=? FOR UPDATE").param(user).query(Long.class).single();
         var prior = tasks.findByKey(user, TYPE, key);
         if (prior.isPresent()) {
             var task = prior.get();
-            if (task.resourceId() != video || !task.input().path("request").equals(submitted)) {
+            if (task.resourceId() != video || task.input().path("audioExcerpt").asBoolean() != excerpt
+                    || !task.input().path("request").equals(submitted)) {
                 throw ApiException.conflict("IDEMPOTENCY_KEY_REUSED", "该幂等键已用于不同请求");
             }
             return accepted(task);
         }
         var media = library.requireVideo(user, video);
+        boolean linked = media.get("localFileKey") != null;
+        if (linked && !excerpt) {
+            throw ApiException.badRequest("LOCAL_MEDIA_RECOGNITION","请用桌面版提供所选时段的音轨。");
+        }
+        if (excerpt && !linked) {
+            throw ApiException.badRequest("LOCAL_MEDIA_REQUIRED","音频片段仅用于桌面版的本地链接资源。");
+        }
         boolean audioOnly = "AUDIO".equals(media.get("mediaKind"));
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
         boolean localSpeech = WhisperAsrAdapter.ENGINE.equals(engine);
         boolean remoteSpeech = WhisperAsrAdapter.PROVIDER_ENGINE.equals(engine);
+        if (excerpt && (!(localSpeech || remoteSpeech) || request.mode() != RecognitionEngine.Mode.ASR)) {
+            throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE","音频片段适用于语音识别。");
+        }
         boolean picture = TesseractSubtitleAdapter.ENGINE.equals(engine);
         boolean agent = AgentRecognitionEngine.ENGINE.equals(engine);
         boolean conventional = localSpeech || remoteSpeech || picture;
@@ -140,6 +164,9 @@ public class RecognitionService {
         if (end > duration.longValue() || end <= request.startMs()) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出媒体时长或无有效区间");
         }
+        if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000)) {
+            throw ApiException.badRequest("INVALID_RECOGNITION_RANGE","请指定有效时段，单次最多 60 分钟。");
+        }
         ObjectNode modelConfig = json.createObjectNode();
         boolean requestedFree = MyMemoryTranslationClient.PROTOCOL.equals(request.options().get("translationSource"));
         if (requestedFree) {
@@ -190,11 +217,13 @@ public class RecognitionService {
         ObjectNode input = json.createObjectNode().put("title", label + " · " + media.get("title"))
                 .put("engine", engine).put("endMs", end).put("segmentNamespace", true)
                 .put("mediaKind", audioOnly ? "AUDIO" : "VIDEO");
+        if (excerpt) input.put("audioExcerpt", true);
         input.set("request", submitted);
         var task = tasks.enqueue(user, video, TYPE, input, key);
         long track = subtitles.prepareRecognition(user, video, task.id(), label,
                 request.nativeLanguage(), request.learningLanguage(),
                 request.options().get("replaceTrackId"), request.options().get("replaceRevision"));
+        if (excerpt) recognitionAudio.save(task.id(), audio);
         input.put("trackId", Long.toString(track));
         jdbc.sql("UPDATE async_task SET input_json=? WHERE id=? AND user_id=?").params(input.toString(), task.id(), user).update();
         jdbc.sql("""

@@ -8,10 +8,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 @Component
-class ReviewSources {
-    enum Kind { WORD, CONTEXT, SENTENCE }
+public class ReviewSources {
+    public enum Kind { WORD, CONTEXT, SENTENCE }
     record AddItem(Kind kind, Long wordId, Long contextId, Long segmentId, Long segmentRevision) {}
-    record Snapshot(Kind kind, String prompt, String definition, String learningText, String nativeText,
+    public record Snapshot(Kind kind, String prompt, String definition, String learningText, String nativeText,
                     String language, String videoId, String videoTitle, String trackId, String segmentKey,
                     Long startMs, Long endMs, List<String> categories) {}
     record Source(String key, Long wordId, Long contextId, Long videoId, Snapshot snapshot) {}

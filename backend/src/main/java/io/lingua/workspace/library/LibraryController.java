@@ -3,6 +3,10 @@ package io.lingua.workspace.library;
 import io.lingua.workspace.common.Auth;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.security.Principal;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +51,16 @@ public class LibraryController {
     public void trashFolder(Principal p,@PathVariable long id) {
         library.trash(Auth.userId(p),List.of(new LibraryService.Item("folder",id)));
     }
+    public record LocalFile(Long folderId,
+            @NotBlank @Pattern(regexp="[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}") String key,
+            @NotBlank @Size(max=255) String filename, @Positive long sizeBytes, @Positive Long durationMs) {}
+
+    @PostMapping("/library/local-files")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> linkLocalFile(Principal p,@Valid @RequestBody LocalFile input) {
+        return library.linkLocalFile(Auth.userId(p),input);
+    }
+
     @GetMapping("/videos/{id}")
     public Map<String,Object> video(Principal p,@PathVariable long id) {
         return library.requireVideo(Auth.userId(p),id);

@@ -21,7 +21,7 @@ public class PlanController {
         this.plans = plans;
     }
 
-    record Create(@NotBlank @Size(max = 160) String title, @Size(max = 4000) String notes,
+    public record Create(@NotBlank @Size(max = 160) String title, @Size(max = 4000) String notes,
                   LocalDate startDate, @NotNull LocalDate dueDate, String parentId, @Size(max = 300) List<String> videoIds) {}
     record Update(@Size(max = 160) String title, @Size(max = 4000) String notes, LocalDate startDate, LocalDate dueDate,
                   @Size(max = 300) List<String> videoIds, PlanService.Status status) {}

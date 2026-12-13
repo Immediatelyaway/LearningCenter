@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.library.LibraryService;
+import io.lingua.workspace.practice.PracticeRoundService;
+import io.lingua.workspace.subtitle.SubtitleDocument;
+import io.lingua.workspace.subtitle.SubtitleService;
 import io.lingua.workspace.task.TaskService;
 import java.util.Base64;
 import java.util.List;
@@ -38,6 +41,8 @@ class AgentChatStoreIntegrationTest {
     @Autowired TaskService tasks;
     @Autowired WorkspaceAgent workspace;
     @Autowired LibraryService library;
+    @Autowired SubtitleService subtitles;
+    @Autowired PracticeRoundService rounds;
 
     @Test
     void workspaceCountsTheWholeOwnedLibraryAndRecordsPlanToolAndConclusionWithoutAModel() throws Exception {
@@ -54,12 +59,7 @@ class AgentChatStoreIntegrationTest {
         library.insertVideo(812,library.rootId(812),"another-owner.mp4",500);
         long chat = Long.parseLong(store.create(owner,json.createObjectNode()).id());
         workspace.turn(owner,chat,new WorkspaceAgentController.Turn("目前我有多少视频？",List.of()));
-        var view = store.conversation(owner,chat);
-        for (int retries = 0; view.chat().busy() && retries < 100; retries++) {
-            Thread.sleep(100);
-            view = store.conversation(owner,chat);
-        }
-        assertThat(view.chat().busy()).isFalse();
+        var view = awaitTurn(owner,chat);
         assertThat(view.messages()).extracting(AgentChatStore.Message::role)
                 .containsExactly("USER","ASSISTANT","TOOL","TOOL","ASSISTANT");
         assertThat(view.messages().get(1).details().path("phase").asText()).isEqualTo("PLAN");
@@ -70,6 +70,54 @@ class AgentChatStoreIntegrationTest {
         assertThat(end.path("output").path("total").asInt()).isEqualTo(9);
         assertThat(view.messages().getLast().details().path("total").asLong()).isEqualTo(9);
         assertThat(view.messages().getLast().text()).contains("**9** 个视频");
+    }
+
+    @Test
+    void approvesAndSavesAVideoQuizUsingVerifiedWordListsFromBeyondTheFirstEightCues() throws Exception {
+        long owner = 814;
+        jdbc.sql("""
+                INSERT INTO sys_user(id,username,email,password_hash,nickname)
+                VALUES (814,'agent-video-quiz','agent-video-quiz@example.test','hash','Fixture quiz')
+                """).update();
+        long video = library.insertVideo(owner,library.rootId(owner),"选择来源.mp4",500);
+        jdbc.sql("UPDATE video SET duration_ms=100000,media_status='READY' WHERE id=?").param(video).update();
+        long track = Long.parseLong(subtitles.createManual(owner,video,
+                new SubtitleDocument.Track("英语字幕","zh-CN","en","MANUAL",100000L)).id());
+        for (int index = 0; index < 8; index++) {
+            subtitles.createSegment(owner,track,SubtitleDocument.Segment.recognized("earlier-" + index,
+                    index * 2000L,index * 2000L + 1000,"Hello","",List.of("MANUAL"),"final",1));
+        }
+        subtitles.createSegment(owner,track,SubtitleDocument.Segment.recognized("later",
+                60000,61000,"Significantly, summit.","",List.of("MANUAL"),"final",1));
+        long chat = Long.parseLong(store.create(owner,json.createObjectNode()).id());
+        workspace.turn(owner,chat,new WorkspaceAgentController.Turn("用「选择来源」生成 10 道六级和雅思词汇自测",List.of()));
+        var waiting = awaitTurn(owner,chat);
+        assertThat(waiting.pending().kind()).isEqualTo("APPROVAL");
+        assertThat(waiting.pending().tool()).isEqualTo("CREATE_PRACTICE");
+        assertThat(rounds.list(owner,1,null).items()).isEmpty();
+        workspace.resolve(owner,chat,new WorkspaceAgentController.Decision(waiting.pending().id(),"approve"));
+
+        var finished = awaitTurn(owner,chat);
+        assertThat(finished.pending()).isNull();
+        var details = finished.messages().getLast().details();
+        assertThat(details.path("tool").asText()).isEqualTo("CREATE_PRACTICE");
+        assertThat(details.path("requested").asInt()).isEqualTo(10);
+        assertThat(details.path("questionCount").asInt()).isEqualTo(2);
+        var round = rounds.get(owner,details.path("practiceRoundId").asLong());
+        assertThat(round.questions().findValuesAsText("prompt")).containsExactlyInAnyOrder("significant","summit");
+        assertThat(round.questions().findValuesAsText("videoId")).containsOnly(Long.toString(video));
+        assertThat(round.questions().findValuesAsText("trackId")).containsOnly(Long.toString(track));
+        assertThat(round.questions().findValuesAsText("startMs")).containsOnly("60000");
+    }
+
+    private AgentChatStore.Conversation awaitTurn(long owner, long chat) throws InterruptedException {
+        var view = store.conversation(owner,chat);
+        for (int retries = 0; view.chat().busy() && retries < 100; retries++) {
+            Thread.sleep(100);
+            view = store.conversation(owner,chat);
+        }
+        assertThat(view.chat().busy()).isFalse();
+        return view;
     }
 
     @Test

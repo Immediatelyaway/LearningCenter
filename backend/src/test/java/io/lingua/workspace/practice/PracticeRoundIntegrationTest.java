@@ -3,6 +3,7 @@ package io.lingua.workspace.practice;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import java.security.Principal;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -66,6 +67,32 @@ class PracticeRoundIntegrationTest {
         assertThat(rounds.get(owner, id).state()).isEqualTo(submittedState);
         assertThatThrownBy(() -> rounds.save(owner, id, new PracticeRoundController.Save(submitted.revision(), inProgress)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("PRACTICE_CHANGED"));
+    }
+
+    @Test
+    void dictionaryDrawStoresOnlyMatchingWordsAsAnOrdinaryPrivateRound() {
+        var owner = user("773");
+        var other = user("774");
+        var settings = new PracticeDrawService.Settings(List.of("DICTIONARY"), List.of(), List.of(),
+                List.of("IELTS"), false, List.of("en-zh"), null);
+        var saved = rounds.draw(owner, new PracticeDrawService.Draw("雅思自测", "IMMEDIATE", 100, settings));
+        assertThat(saved.summary().requested()).isEqualTo(100);
+        assertThat(saved.summary().questionCount()).isPositive().isLessThan(100);
+        var prompts = new java.util.HashSet<String>();
+        saved.questions().forEach(question -> {
+            assertThat(prompts.add(question.path("prompt").asText())).isTrue();
+            assertThat(question.path("options").valueStream().map(com.fasterxml.jackson.databind.JsonNode::asText))
+                    .contains(question.path("answer").asText());
+            assertThat(jdbc.sql("""
+                    SELECT COUNT(*) FROM dictionary_study_category c
+                    JOIN vocabulary_category vc ON vc.id=c.category_id
+                    JOIN dictionary_entry e ON e.id=c.entry_id
+                    WHERE e.lemma=:word AND vc.code='IELTS'
+                    """).param("word",question.path("prompt").asText()).query(Long.class).single()).isPositive();
+        });
+        long id = Long.parseLong(saved.summary().id());
+        assertThat(rounds.get(owner, id)).isEqualTo(saved);
+        assertThatThrownBy(() -> rounds.get(other, id)).isInstanceOf(ApiException.class);
     }
 
     private Principal user(String id) {
