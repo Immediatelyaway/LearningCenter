@@ -12,13 +12,11 @@ import io.lingua.workspace.task.TaskService;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 @Component
 class RecognitionTaskHandler implements TaskHandler {
     private final ObjectMapper json;
-    private final JdbcClient jdbc;
     private final MediaAccessService media;
     private final SubtitleService subtitles;
     private final RecognitionService recognition;
@@ -30,12 +28,11 @@ class RecognitionTaskHandler implements TaskHandler {
     private final boolean testEnabled;
     private final AgentRecognitionEngine agent;
 
-    RecognitionTaskHandler(ObjectMapper json, JdbcClient jdbc, MediaAccessService media, SubtitleService subtitles,
+    RecognitionTaskHandler(ObjectMapper json, MediaAccessService media, SubtitleService subtitles,
                            RecognitionService recognition, TestRecognitionEngine test, WhisperAsrAdapter whisper,
                            TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers, AgentRecognitionEngine agent,
                            @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.json = json;
-        this.jdbc = jdbc;
         this.media = media;
         this.subtitles = subtitles;
         this.recognition = recognition;
@@ -134,9 +131,12 @@ class RecognitionTaskHandler implements TaskHandler {
 
             @Override
             public void segment(RecognitionEngine.Segment value, long processed, int confirmed) {
+                String original = SpeechText.dialogue(value.learningText());
+                if (original.isEmpty()) return;
+                String translation = SpeechText.dialogue(value.nativeText());
                 execution.atomic(() -> {
-                    var segment = subtitles.recordRecognitionSegment(user, track, SubtitleDocument.Segment.recognized(
-                            taskSegmentId(execution, value.id()), value.startMs(), value.endMs(), value.learningText(), value.nativeText(),
+                    var segment = subtitles.recordRecognitionSegment(user, track, execution.task().id(), SubtitleDocument.Segment.recognized(
+                            taskSegmentId(execution, value.id()), value.startMs(), value.endMs(), original, translation,
                             value.sources(), value.confirmed() ? "final" : "partial", value.revision()));
                     execution.emit("SEGMENT_UPSERT", stage, (int) (processed * 99 / total), processed, total, confirmed,
                             json.valueToTree(segment));
@@ -218,7 +218,7 @@ class RecognitionTaskHandler implements TaskHandler {
         int pageSize = MyMemoryTranslationClient.PROTOCOL.equals(model.path("apiProtocol").asText()) ? 1 : 12;
         for (int page = 1; (page - 1L) * pageSize < count; page++) {
             execution.checkCancelled();
-            var original = subtitles.generatedSegments(user, track, page, pageSize);
+            var original = subtitles.generatedSegments(user, track, execution.task().id(), page, pageSize);
             var missing = original.stream().filter(row -> proofread ? row.revision() == 1 : row.nativeText().isBlank()).toList();
             if (missing.isEmpty()) continue;
             var processed = proofread ? translation.proofread(user, execution.task().id(), model, request, missing, execution::checkCancelled)
@@ -227,8 +227,9 @@ class RecognitionTaskHandler implements TaskHandler {
             execution.atomic(() -> {
                 for (int i = 0; i < missing.size(); i++) {
                     var row = missing.get(i);
+                    String spoken = SpeechText.dialogue(processed.get(i));
                     var value = SubtitleDocument.Segment.recognized(row.id(), row.startMs(), row.endMs(),
-                            proofread ? processed.get(i) : row.learningText(), proofread ? row.nativeText() : processed.get(i),
+                            proofread && !spoken.isEmpty() ? spoken : row.learningText(), proofread ? row.nativeText() : spoken,
                             row.sources(), "final", row.revision() + 1);
                     publish(execution, user, track, stage, progress, total, total, count, value);
                 }
@@ -238,7 +239,7 @@ class RecognitionTaskHandler implements TaskHandler {
 
     private void publish(TaskExecution execution, long user, long track, String stage, int progress,
                          long processed, long total, int count, SubtitleDocument.Segment value) {
-        var segment = subtitles.recordRecognitionSegment(user, track, value);
+        var segment = subtitles.recordRecognitionSegment(user, track, execution.task().id(), value);
         execution.emit("SEGMENT_UPSERT", stage, progress, processed, total, count, json.valueToTree(segment));
     }
 
@@ -249,14 +250,11 @@ class RecognitionTaskHandler implements TaskHandler {
 
     @Override
     public void onSuccess(TaskService.Task task, JsonNode result) {
-        subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), true);
+        subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), task.id());
     }
 
     @Override
     public void onFailure(TaskService.Task task, String status) {
-        jdbc.sql("""
-                UPDATE subtitle_track SET status='PARTIAL',revision=revision+1
-                WHERE id=? AND user_id=? AND task_id=? AND status='DRAFT'
-                """).params(task.input().path("trackId").asLong(), task.userId(), task.id()).update();
+        subtitles.failRecognition(task.userId(), task.input().path("trackId").asLong(), task.id());
     }
 }

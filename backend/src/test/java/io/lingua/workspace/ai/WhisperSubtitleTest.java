@@ -22,10 +22,11 @@ class WhisperSubtitleTest {
     void addsWindowOffsetKeepsBoundsAndDiscardsNonSpeech() throws Exception {
         var results = WhisperAsrAdapter.parse(json.readTree("""
                 {"segments":[
-                  {"start":0.12,"end":1.25,"text":"  Language practice. "},
+                  {"start":0.12,"end":1.25,"text":"  [GUNSHOTS] Language practice. "},
                   {"start":1.3,"end":1.8,"text":"[Music]"},
                   {"start":1.81,"end":3.94,"text":"Second sentence."},
-                  {"start":3.8,"end":4.5,"text":"Outside this window."}
+                  {"start":3.8,"end":4.5,"text":"Outside this window."},
+                  {"start":2.0,"end":2.1,"text":"（枪声）"}
                 ]}
                 """), 90000, 92500);
         assertThat(results).extracting(RecognitionEngine.RawSegment::id)

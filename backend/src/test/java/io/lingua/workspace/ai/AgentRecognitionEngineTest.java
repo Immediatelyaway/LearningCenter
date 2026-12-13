@@ -76,10 +76,10 @@ class AgentRecognitionEngineTest {
                 }
                 assertThat(images).hasSize(9);
                 return """
-                       {"cues":[{"startMs":600,"endMs":1100,"text":"[GRUNT] Too close.","translation":"",
+                       {"cues":[{"startMs":600,"endMs":1100,"text":"[GRUNT] [GUNSHOTS] Too close.","translation":"",
                                  "speaker":"身份未明","evidence":["f1","f9"],"uncertain":false,
                                  "terms":[{"term":"Too close","explanation":"表示险些出事。"}]},
-                                {"startMs":600,"endMs":1100,"text":"GRUNT","evidence":["f1"]}]}
+                                {"startMs":600,"endMs":1100,"text":"[GUNSHOTS]","evidence":["f1"]}]}
                        """;
             }
 
@@ -90,7 +90,7 @@ class AgentRecognitionEngineTest {
                 assertThat(prompt).contains("Too close.").doesNotContain("GRUNT");
                 assertThat(jsonMode).isTrue();
                 calls.add(usage);
-                return "{\"translations\":[\"好险。\"]}";
+                return "{\"translations\":[\"（枪声）好险。\"]}";
             }
         };
         var engine = new AgentRecognitionEngine(json, null, noOcr, frames, provider);

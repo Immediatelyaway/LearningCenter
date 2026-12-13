@@ -181,9 +181,14 @@ public class TaskService {
                 if (active(user, task.resourceId(), task.type()).isPresent()) {
                     throw ApiException.conflict("RECOGNITION_ACTIVE", "当前视频已有进行中的识别任务");
                 }
-                if (!db.sql("SELECT EXISTS(SELECT 1 FROM subtitle_track WHERE user_id=? AND task_id=? AND status<>'ARCHIVED')")
-                        .params(user, id).query(Boolean.class).single()) {
-                    throw ApiException.conflict("RECOGNITION_SUPERSEDED", "此任务已由更新的识别任务替代");
+                var video = db.sql("""
+                        SELECT id FROM video WHERE id=:video AND user_id=:user AND deleted_at IS NULL FOR UPDATE
+                        """).param("video", task.resourceId()).param("user", user).query(Long.class).optional();
+                if (video.isEmpty() || !db.sql("""
+                        SELECT EXISTS(SELECT 1 FROM subtitle_recognition_draft d JOIN subtitle_track t ON t.id=d.track_id
+                        WHERE d.task_id=:task AND t.user_id=:user AND t.video_id=:video AND t.revision=d.base_revision)
+                        """).param("task", id).param("user", user).param("video", task.resourceId()).query(Boolean.class).single()) {
+                    throw ApiException.conflict("RECOGNITION_SUPERSEDED", "字幕已更新，请重新发起识别");
                 }
             }
             db.sql("""

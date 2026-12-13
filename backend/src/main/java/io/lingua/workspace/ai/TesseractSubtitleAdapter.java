@@ -105,7 +105,7 @@ class TesseractSubtitleAdapter {
                                 "--psm", "6", "tsv").redirectOutput(output.toFile()).redirectError(ignored);
                         command.environment().put("OMP_THREAD_LIMIT", "1");
                         run(command, 15, checkCancelled);
-                        current = text(Files.readAllLines(output));
+                        current = SpeechText.dialogue(text(Files.readAllLines(output)));
                         sameSize.add(new FrameText(frame, current));
                     }
                 }

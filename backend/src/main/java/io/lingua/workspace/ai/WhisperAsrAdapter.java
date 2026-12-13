@@ -169,11 +169,8 @@ class WhisperAsrAdapter {
         int position = 0;
         for (var row : document.path("segments")) {
             int index = position++;
-            String text = row.path("text").asText().strip();
-            String lower = text.toLowerCase(Locale.ROOT);
-            if (!text.codePoints().anyMatch(Character::isLetterOrDigit)
-                    || List.of("[music]", "(music)", "[silence]", "[applause]", "[blank_audio]",
-                    "(silence)", "[no speech]", "[inaudible]").contains(lower)) continue;
+            String text = SpeechText.dialogue(row.path("text").asText());
+            if (text.isEmpty()) continue;
             long max = to - from;
             long start = Math.clamp(milliseconds(row.path("start")), 0, max);
             long end = Math.clamp(milliseconds(row.path("end")), 0, max);

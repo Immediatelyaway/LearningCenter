@@ -1252,10 +1252,9 @@ class WorkspaceAgent implements TaskHandler {
             return completed(Tool.RECOGNIZE_VIDEO,"已提交「" + video.get("title") + "」的字幕识别，可以在任务中心查看进度。",data);
         } catch (ApiException expected) {
             if (!"RECOGNITION_REPLACE_REQUIRED".equals(expected.code())) throw expected;
-            var track = subtitles.list(ctx.user(),id).stream().filter(item -> "AI".equals(item.source()))
-                    .max(java.util.Comparator.comparingLong(item -> longId(item.id()))).orElseThrow(() -> expected);
-            return pending("APPROVAL",Tool.RECOGNIZE_VIDEO,"覆盖自动字幕？",
-                    "重新识别会替换「" + video.get("title") + "」的自动字幕，手动字幕会保留。",
+            var track = subtitles.list(ctx.user(),id).stream().findFirst().orElseThrow(() -> expected);
+            return pending("APPROVAL",Tool.RECOGNIZE_VIDEO,"覆盖已有字幕？",
+                    "识别成功后会替换「" + video.get("title") + "」的整条字幕轨道。",
                     approval(),action("REPLACE",plan,id+"").put("trackId",track.id()).put("revision",Long.toString(track.revision())));
         }
     }

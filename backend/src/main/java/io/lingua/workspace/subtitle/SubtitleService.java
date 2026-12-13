@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
@@ -26,11 +27,12 @@ import static io.lingua.workspace.subtitle.SubtitleDocument.validateTrack;
 
 @Service
 public class SubtitleService {
-    private static final String SEGMENTS = """
+    private static final String SEGMENT_COLUMNS = """
             SELECT id, external_segment_key, start_ms, end_ms, learning_text, native_text, status,
                    revision, sources_json, metadata_json
-            FROM subtitle_segment
             """;
+    private static final String SEGMENTS = SEGMENT_COLUMNS + " FROM subtitle_segment ";
+    private static final String STAGED_SEGMENTS = SEGMENT_COLUMNS + " FROM subtitle_recognition_segment ";
     private static final String TRACKS = """
             SELECT t.*, v.duration_ms
             FROM subtitle_track t JOIN video v ON v.id=t.video_id AND v.user_id=t.user_id
@@ -48,6 +50,7 @@ public class SubtitleService {
 
     public record SegmentPage(List<SubtitleDocument.Segment> items, long total) {}
     record Video(long id, String title, Long durationMs) {}
+    private record RecognitionDraft(String title, String nativeLanguage, String learningLanguage, long baseRevision) {}
     private record SegmentMetadata(String speaker, Double confidence, List<SubtitleDocument.WordTiming> wordTimings,
                                    List<JsonNode> evidenceRefs, Map<String, Object> metadata) {}
     public record BatchEdit(String operation, Long revision, List<String> resourceIds, Long offsetMs, Long splitMs,
@@ -66,13 +69,15 @@ public class SubtitleService {
 
     public List<TrackView> list(long user, long video) {
         video(user, video, false);
-        return jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video AND t.status<>'ARCHIVED' ORDER BY t.id")
+        return jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video")
                 .param("user", user).param("video", video).query(this::mapTrack).list();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TrackView createManual(long user, long videoId, SubtitleDocument.Track input) {
         Video video = video(user, videoId, true);
+        var existing = trackForVideo(user, videoId);
+        if (existing.isPresent()) return existing.get();
         var track = validateTrack(new SubtitleDocument.Track(input.title(), input.nativeLanguage(), input.learningLanguage(),
                 "MANUAL", video.durationMs()), video.durationMs(), "MANUAL");
         long id = insertTrack(user, video.id(), track, "READY", null);
@@ -86,73 +91,98 @@ public class SubtitleService {
         Video video = video(user, videoId, true);
         var input = validateTrack(new SubtitleDocument.Track(title, nativeLanguage, learningLanguage, "AI", video.durationMs()),
                 video.durationMs(), "AI");
-        var existing = jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video AND t.active_auto_slot=1")
-                .param("user", user).param("video", videoId).query(this::mapTrack).optional();
-        if (existing.isEmpty()) return insertTrack(user, videoId, input, "DRAFT", taskId);
-        var track = existing.get();
-        long id = Long.parseLong(track.id());
-        boolean containsGenerated = jdbc.sql("""
-                SELECT EXISTS(SELECT 1 FROM subtitle_segment WHERE track_id=:track
-                AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL')))
-                """).param("track", id).query(Boolean.class).single();
-        if (containsGenerated && (!track.id().equals(confirmedTrack) || !Long.toString(track.revision()).equals(confirmedRevision))) {
-            throw ApiException.conflict("RECOGNITION_REPLACE_REQUIRED", "已有自动字幕，请确认覆盖当前版本");
-        }
-        jdbc.sql("""
-                DELETE FROM subtitle_segment WHERE track_id=:track
-                AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL'))
-                """).param("track", id).update();
-        jdbc.sql("""
-                UPDATE subtitle_track SET title=:title,native_language=:native,learning_language=:learning,
-                    status='DRAFT',task_id=:task,revision=revision+1 WHERE id=:id
-                """).param("title", input.title()).param("native", input.nativeLanguage())
-                .param("learning", input.learningLanguage()).param("task", taskId).param("id", id).update();
-        return id;
-    }
-
-    public List<SubtitleDocument.Segment> generatedSegments(long user, long trackId, int page, int size) {
-        track(user, trackId);
-        return jdbc.sql(SEGMENTS + """
-                 WHERE track_id=:track AND NOT JSON_CONTAINS(sources_json,JSON_QUOTE('MANUAL'))
-                 ORDER BY start_ms,id LIMIT :limit OFFSET :offset
-                """).param("track", trackId).param("limit", size).param("offset", (page - 1L) * size)
-                .query(this::mapSegment).list();
-    }
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public SubtitleDocument.Segment recordRecognitionSegment(long userId, long trackId, SubtitleDocument.Segment segment) {
-        TrackView track = lockTrack(userId, trackId);
-        if (!track.source().equals("AI") || track.status().equals("READY")) {
-            throw conflict("识别任务只能写入识别草稿");
-        }
-        if (segment.id() == null) throw invalid("识别字幕需提供稳定条目标识");
-        var validated = validateSegment(segment, track.durationMs(), "ASR");
-        var old = jdbc.sql(SEGMENTS + " WHERE track_id=:track AND external_segment_key=:key")
-                .param("track", trackId).param("key", validated.id()).query(this::mapSegment).optional();
-        if (old.isEmpty()) {
-            return insertSegment(trackId, validated);
-        }
-        var previous = old.get();
-        if (previous.sources().contains("MANUAL") || previous.revision() >= validated.revision()) return previous;
-        updateSegment(Long.parseLong(previous.resourceId()), validated);
-        return segmentById(trackId, Long.parseLong(previous.resourceId()));
-    }
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void finishRecognition(long userId, long trackId, boolean succeeded) {
-        TrackView track = lockTrack(userId, trackId);
-        if (!track.source().equals("AI")) throw invalid("仅支持识别轨道");
-        if (track.status().equals("READY")) return;
-        if (succeeded) {
-            List<SubtitleDocument.Segment> segments = allSegments(trackId);
-            if (segments.isEmpty() || segments.stream().anyMatch(segment -> !segment.status().equals("final"))) {
-                throw invalid("识别轨道必须包含已确认的字幕");
+        var existing = trackForVideo(user, videoId);
+        TrackView current;
+        if (existing.isEmpty()) {
+            current = track(user, insertTrack(user, videoId, input, "DRAFT", taskId));
+        } else {
+            current = existing.get();
+            long trackId = id(current.id());
+            boolean populated = jdbc.sql("SELECT EXISTS(SELECT 1 FROM subtitle_segment WHERE track_id=:track)")
+                    .param("track", trackId).query(Boolean.class).single();
+            if (populated && (!current.id().equals(confirmedTrack) || !Long.toString(current.revision()).equals(confirmedRevision))) {
+                throw ApiException.conflict("RECOGNITION_REPLACE_REQUIRED", "已有字幕，请确认覆盖当前版本");
             }
-            segments.forEach(segment -> validateSegment(segment, track.durationMs(), "ASR"));
+            discardDraft(trackId);
+            jdbc.sql("UPDATE subtitle_track SET task_id=:task WHERE id=:id")
+                    .param("task", taskId).param("id", trackId).update();
         }
-        jdbc.sql("UPDATE subtitle_track SET status=:status, revision=revision+1 WHERE id=:id")
-                .param("status", succeeded ? "READY" : "PARTIAL").param("id", trackId).update();
-        if (succeeded) setFirstIndexTrack(Long.parseLong(track.videoId()), trackId);
+        long trackId = id(current.id());
+        jdbc.sql("""
+                INSERT INTO subtitle_recognition_draft(task_id,track_id,title,native_language,learning_language,base_revision)
+                VALUES(:task,:track,:title,:native,:learning,:revision)
+                """).param("task", taskId).param("track", trackId).param("title", input.title())
+                .param("native", input.nativeLanguage()).param("learning", input.learningLanguage())
+                .param("revision", current.revision()).update();
+        return trackId;
+    }
+
+    public List<SubtitleDocument.Segment> generatedSegments(long user, long trackId, long taskId, int page, int size) {
+        track(user, trackId);
+        requireDraft(trackId, taskId);
+        return jdbc.sql(STAGED_SEGMENTS + """
+                 WHERE task_id=:task ORDER BY start_ms,id LIMIT :limit OFFSET :offset
+                """).param("task", taskId).param("limit", size).param("offset", (page - 1L) * size)
+                .query(this::mapStagedSegment).list();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SubtitleDocument.Segment recordRecognitionSegment(long userId, long trackId, long taskId,
+                                                               SubtitleDocument.Segment segment) {
+        TrackView current = lockTrack(userId, trackId);
+        requireDraft(trackId, taskId);
+        if (segment.id() == null) throw invalid("识别字幕需提供稳定条目标识");
+        var validated = validateSegment(segment, current.durationMs(), "ASR");
+        var previous = jdbc.sql(STAGED_SEGMENTS + " WHERE task_id=:task AND external_segment_key=:key")
+                .param("task", taskId).param("key", validated.id()).query(this::mapStagedSegment).optional();
+        if (previous.isPresent() && previous.get().revision() >= validated.revision()) return previous.get();
+        if (previous.isPresent()) {
+            segmentValues(jdbc.sql("""
+                    UPDATE subtitle_recognition_segment SET start_ms=:start,end_ms=:end,learning_text=:learning,
+                        native_text=:native,status=:status,revision=:revision,sources_json=:sources,metadata_json=:metadata
+                    WHERE task_id=:task AND external_segment_key=:key
+                    """).param("task", taskId).param("key", validated.id()), validated).update();
+        } else {
+            segmentValues(jdbc.sql("""
+                    INSERT INTO subtitle_recognition_segment(task_id,external_segment_key,start_ms,end_ms,learning_text,
+                         native_text,status,revision,sources_json,metadata_json)
+                    VALUES(:task,:key,:start,:end,:learning,:native,:status,:revision,:sources,:metadata)
+                    """).param("task", taskId).param("key", validated.id()), validated).update();
+        }
+        return withResourceId(validated, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void finishRecognition(long userId, long trackId, long taskId) {
+        TrackView current = lockTrack(userId, trackId);
+        RecognitionDraft draft = requireDraft(trackId, taskId);
+        verifyRevision(draft.baseRevision(), current.revision());
+        boolean ready = jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM subtitle_recognition_segment WHERE task_id=:task)
+                   AND NOT EXISTS(SELECT 1 FROM subtitle_recognition_segment WHERE task_id=:task AND status<>'final')
+                """).param("task", taskId).query(Boolean.class).single();
+        if (!ready) throw invalid("识别轨道必须包含已确认的字幕");
+
+        clearSegments(trackId);
+        replaceTrack(trackId, new SubtitleDocument.Track(draft.title(), draft.nativeLanguage(), draft.learningLanguage(),
+                "AI", current.durationMs()), taskId);
+        jdbc.sql("""
+                INSERT INTO subtitle_segment(track_id,external_segment_key,start_ms,end_ms,learning_text,native_text,
+                                             status,revision,sources_json,metadata_json)
+                SELECT :track,external_segment_key,start_ms,end_ms,learning_text,native_text,status,revision,
+                       sources_json,metadata_json FROM subtitle_recognition_segment WHERE task_id=:task ORDER BY start_ms,id
+                """).param("track", trackId).param("task", taskId).update();
+        discardDraft(trackId);
+        setFirstIndexTrack(Long.parseLong(current.videoId()), trackId);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void failRecognition(long userId, long trackId, long taskId) {
+        // Only a first-time recognition placeholder changes status. A published track stays visible.
+        jdbc.sql("""
+                UPDATE subtitle_track SET status='PARTIAL'
+                WHERE id=:track AND user_id=:user AND task_id=:task AND status='DRAFT'
+                """).param("track", trackId).param("user", userId).param("task", taskId).update();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -170,6 +200,7 @@ public class SubtitleService {
     public void delete(long user, long id) {
         TrackView track = lockTrack(user, id);
         requireEditable(track);
+        requireNoActiveRecognition(id);
         long video = Long.parseLong(track.videoId());
         jdbc.sql("DELETE FROM subtitle_track WHERE id=:id").param("id", id).update();
         jdbc.sql("""
@@ -283,7 +314,17 @@ public class SubtitleService {
         if (!parsed.errors().isEmpty()) throw invalid("字幕导入失败。请修复预览中列出的错误");
         Video video = video(user, videoId, true);
         var track = validateTrack(parsed.track(), video.durationMs(), "IMPORT");
-        long id = insertTrack(user, videoId, track, "READY", null);
+        var existing = trackForVideo(user, videoId);
+        long id;
+        if (existing.isPresent()) {
+            id = id(existing.get().id());
+            requireNoActiveRecognition(id);
+            discardDraft(id);
+            clearSegments(id);
+            replaceTrack(id, track, null);
+        } else {
+            id = insertTrack(user, videoId, track, "READY", null);
+        }
         for (SubtitleDocument.Segment raw : parsed.segments()) {
             insertSegment(id, validateSegment(raw, track.durationMs(), "IMPORT"));
         }
@@ -397,6 +438,45 @@ public class SubtitleService {
                 .param("user", user).param("id", id).query(this::mapTrack).optional().orElseThrow(ApiException::notFound);
     }
 
+    private Optional<TrackView> trackForVideo(long user, long videoId) {
+        return jdbc.sql(TRACKS + " WHERE " + TRACK_OWNERSHIP + " AND t.video_id=:video")
+                .param("user", user).param("video", videoId).query(this::mapTrack).optional();
+    }
+
+    private RecognitionDraft requireDraft(long trackId, long taskId) {
+        return jdbc.sql("""
+                SELECT title,native_language,learning_language,base_revision FROM subtitle_recognition_draft
+                WHERE track_id=:track AND task_id=:task
+                """).param("track", trackId).param("task", taskId).query((rs, row) -> new RecognitionDraft(
+                rs.getString("title"), rs.getString("native_language"), rs.getString("learning_language"),
+                rs.getLong("base_revision"))).optional().orElseThrow(() -> conflict("识别任务已被替代，请重新发起"));
+    }
+
+    private void requireNoActiveRecognition(long trackId) {
+        boolean active = jdbc.sql("""
+                SELECT EXISTS(SELECT 1 FROM subtitle_recognition_draft d JOIN async_task a ON a.id=d.task_id
+                WHERE d.track_id=:track AND a.status IN ('QUEUED','RUNNING','CANCEL_REQUESTED'))
+                """).param("track", trackId).query(Boolean.class).single();
+        if (active) throw ApiException.conflict("RECOGNITION_ACTIVE", "请等待字幕识别结束或停止识别后再操作");
+    }
+
+    private void discardDraft(long trackId) {
+        jdbc.sql("DELETE FROM subtitle_recognition_draft WHERE track_id=:track").param("track", trackId).update();
+    }
+
+    private void clearSegments(long trackId) {
+        jdbc.sql("DELETE FROM subtitle_segment WHERE track_id=:track").param("track", trackId).update();
+    }
+
+    private void replaceTrack(long trackId, SubtitleDocument.Track track, Long taskId) {
+        jdbc.sql("""
+                UPDATE subtitle_track SET title=:title,native_language=:native,learning_language=:learning,
+                    source=:source,status='READY',task_id=:task,revision=revision+1 WHERE id=:id
+                """).param("title", track.title()).param("native", track.nativeLanguage())
+                .param("learning", track.learningLanguage()).param("source", track.source())
+                .param("task", taskId).param("id", trackId).update();
+    }
+
     private long trackIdForSegment(long user, long id) {
         return jdbc.sql("""
                 SELECT t.id FROM subtitle_segment s JOIN subtitle_track t ON s.track_id=t.id
@@ -479,6 +559,10 @@ public class SubtitleService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Invalid persisted subtitle metadata", e);
         }
+    }
+
+    private SubtitleDocument.Segment mapStagedSegment(ResultSet rs, int row) throws SQLException {
+        return withResourceId(mapSegment(rs, row), null);
     }
 
     private TrackView mapTrack(ResultSet rs, int row) throws SQLException {
