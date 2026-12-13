@@ -10,6 +10,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,6 +32,7 @@ public class LibraryService {
     private static final Set<String> FOLDER_ICONS = Set.of("folder", "book", "film", "star", "globe", "music", "game", "code", "briefcase");
     private static final Pattern FOLDER_SYMBOL = Pattern.compile("\\X");
     private static final Pattern FOLDER_COLOR = Pattern.compile("#[0-9a-fA-F]{6}");
+    private static final String RECENT_FIRST = "updated_at DESC,id DESC";
     private static final String FOLDER = """
         SELECT f.*, EXISTS(SELECT 1 FROM library_folder child
              WHERE child.parent_id=f.id AND child.deleted_at IS NULL) AS has_children FROM library_folder f
@@ -58,6 +60,8 @@ public class LibraryService {
     private final StorageCleanup cleanup;
 
     public record Item(String type, Long id) {}
+    private record NamedItem(Item item, String name) {}
+    private record ItemPage(List<Item> items, long total) {}
     public record Search(String keyword, Long folderId, Boolean recursive, List<Long> tagIds,
                          String tagMatch, String mediaStatus, String subtitleStatus, String studyStatus,
                          Long minDurationMs, Long maxDurationMs, Instant createdAfter, Instant createdBefore,
@@ -109,9 +113,11 @@ public class LibraryService {
         long root = rootId(user);
         if (parent != null) requireFolder(user, parent);
         var query = db.sql(FOLDER + " WHERE f.user_id=:user AND f.deleted_at IS NULL" +
-            (parent == null ? "" : " AND f.parent_id=:parent") + " ORDER BY f.name,f.id").param("user", user);
+            (parent == null ? "" : " AND f.parent_id=:parent") + " ORDER BY f.id").param("user", user);
         if (parent != null) query.param("parent", parent);
-        return Map.of("rootId", Long.toString(root), "items", query.query(this::mapFolder).list());
+        var folders = query.query(this::mapFolder).list().stream()
+            .sorted(Comparator.comparing(folder -> (String) folder.get("name"), new LibraryNameOrder())).toList();
+        return Map.of("rootId", Long.toString(root), "items", folders);
     }
 
     public List<Map<String,Object>> directoryPath(long user, long folder) {
@@ -135,6 +141,7 @@ public class LibraryService {
         return path;
     }
 
+    @Transactional(readOnly = true)
     public Map<String,Object> children(long user, long folder, int page, int size, String sort) {
         List<Map<String,Object>> path = directoryPath(user, folder);
         Page window = new Page(page,size);
@@ -146,13 +153,9 @@ public class LibraryService {
               FROM video v WHERE v.user_id=:user AND v.folder_id=:folder AND v.deleted_at IS NULL
             """;
         var params = Map.of("user", user, "folder", folder);
-        long total = db.sql("SELECT COUNT(*) FROM (" + entries + ") entries").params(params).query(Long.class).single();
-        List<Item> keys = db.sql("SELECT id,entry_type FROM (" + entries + ") entries ORDER BY entry_type," +
-                ordering(sort, true) + " LIMIT :size OFFSET :offset").params(params)
-            .param("size", window.size()).param("offset", window.offset())
-            .query((row, index) -> new Item(row.getString("entry_type"), row.getLong("id"))).list();
-        List<Map<String,Object>> result = details(user, keys);
-        return Map.of("items", result, "total", total, "page", window.number(), "size", window.size(), "path", path);
+        var result = itemPage("", entries, params, window, sort, true, RECENT_FIRST);
+        return Map.of("items", details(user, result.items()), "total", result.total(),
+            "page", window.number(), "size", window.size(), "path", path);
     }
 
     private List<Map<String,Object>> details(long user, List<Item> keys) {
@@ -171,6 +174,7 @@ public class LibraryService {
         return keys.stream().map(item -> resolved.get(item.type() + item.id())).filter(Objects::nonNull).toList();
     }
 
+    @Transactional
     public Map<String,Object> search(long user, Search search) {
         Page page = new Page(Objects.requireNonNullElse(search.page(), 1), Objects.requireNonNullElse(search.size(), 50));
         StringBuilder sql = new StringBuilder(" WHERE v.user_id=:user AND v.deleted_at IS NULL");
@@ -221,28 +225,60 @@ public class LibraryService {
         addFilter(sql, params, "v.created_at<=:createdBefore", "createdBefore", timestamp(search.createdBefore()));
         addFilter(sql, params, "v.updated_at>=:updatedAfter", "updatedAfter", timestamp(search.updatedAfter()));
         addFilter(sql, params, "v.updated_at<=:updatedBefore", "updatedBefore", timestamp(search.updatedBefore()));
-        long total = db.sql(prefix + " SELECT COUNT(*) FROM video v" + sql).params(params).query(Long.class).single();
-        var items = db.sql(prefix + VIDEO + sql + " ORDER BY " + ordering(search.sort(), false) + " LIMIT :size OFFSET :offset")
-            .params(params).param("size", page.size()).param("offset", page.offset()).query(this::mapVideo).list();
-        attachTags(user, items);
-        return Map.of("items", items, "total", total, "page", page.number(), "size", page.size());
+        String entries = """
+            SELECT v.id, 'video' AS entry_type, v.title AS name, v.updated_at, v.size_bytes, v.duration_ms FROM video v
+            """ + sql;
+        var result = itemPage(prefix, entries, params, page, search.sort(), false, RECENT_FIRST);
+        return Map.of("items", details(user, result.items()), "total", result.total(), "page", page.number(), "size", page.size());
     }
 
     private Timestamp timestamp(Instant value) { return value == null ? null : Timestamp.from(value); }
 
-    private String ordering(String sort, boolean aliases) {
-        String title = aliases ? "name" : "v.title";
-        String prefix = aliases ? "" : "v.";
-        return switch (Objects.requireNonNullElse(sort, "").toLowerCase(Locale.ROOT)) {
-            case "name", "name,asc", "title,asc", "name_asc" -> title + " ASC," + prefix + "id ASC";
-            case "name,desc", "title,desc", "name_desc" -> title + " DESC," + prefix + "id DESC";
-            case "size,asc", "sizebytes,asc", "size_asc" -> prefix + "size_bytes ASC," + prefix + "id ASC";
-            case "size,desc", "sizebytes,desc", "size_desc" -> prefix + "size_bytes DESC," + prefix + "id DESC";
-            case "duration,asc", "durationms,asc", "duration_asc" -> prefix + "duration_ms ASC," + prefix + "id ASC";
-            case "duration,desc", "durationms,desc", "duration_desc" -> prefix + "duration_ms DESC," + prefix + "id DESC";
-            case "updated,asc", "updatedat,asc", "updated_asc" -> prefix + "updated_at ASC," + prefix + "id ASC";
-            default -> prefix + "updated_at DESC," + prefix + "id DESC";
+    private ItemPage itemPage(String prefix, String entries, Map<String,?> params, Page page, String sort,
+                              boolean foldersFirst, String defaultOrder) {
+        String from = " FROM (" + entries + ") entries";
+        String mode = Objects.requireNonNullElse(sort, "").strip().toLowerCase(Locale.ROOT);
+        switch (mode) {
+            case "name", "name,asc", "title,asc", "name_asc" -> {
+                return pageByName(prefix, from, params, page, foldersFirst, false);
+            }
+            case "name,desc", "title,desc", "name_desc" -> {
+                return pageByName(prefix, from, params, page, foldersFirst, true);
+            }
+            default -> { }
+        }
+        String order = switch (mode) {
+            case "size,asc", "sizebytes,asc", "size_asc" -> "size_bytes ASC,id ASC";
+            case "size,desc", "sizebytes,desc", "size_desc" -> "size_bytes DESC,id DESC";
+            case "duration,asc", "durationms,asc", "duration_asc" -> "duration_ms ASC,id ASC";
+            case "duration,desc", "durationms,desc", "duration_desc" -> "duration_ms DESC,id DESC";
+            case "updated,asc", "updatedat,asc", "updated_asc" -> "updated_at ASC,id ASC";
+            case "" -> defaultOrder;
+            default -> RECENT_FIRST;
         };
+        long total = db.sql(prefix + " SELECT COUNT(*)" + from).params(params).query(Long.class).single();
+        String grouping = foldersFirst ? "entry_type," : "";
+        var items = db.sql(prefix + " SELECT id,entry_type" + from + " ORDER BY " + grouping + order
+                + " LIMIT :size OFFSET :offset")
+            .params(params).param("size", page.size()).param("offset", page.offset())
+            .query(this::mapItem).list();
+        return new ItemPage(items, total);
+    }
+
+    private ItemPage pageByName(String prefix, String from, Map<String,?> params, Page page,
+                                boolean foldersFirst, boolean descending) {
+        var matches = db.sql(prefix + " SELECT id,entry_type,name" + from).params(params)
+            .query((row, index) -> new NamedItem(mapItem(row,index),row.getString("name"))).list();
+        Comparator<NamedItem> order = Comparator.comparing(NamedItem::name, new LibraryNameOrder())
+            .thenComparingLong(row -> row.item().id()).thenComparing(row -> row.item().type());
+        if (descending) order = order.reversed();
+        if (foldersFirst) order = Comparator.comparing((NamedItem row) -> row.item().type()).thenComparing(order);
+        var items = matches.stream().sorted(order).skip(page.offset()).limit(page.size()).map(NamedItem::item).toList();
+        return new ItemPage(items, matches.size());
+    }
+
+    private Item mapItem(ResultSet row, int index) throws SQLException {
+        return new Item(row.getString("entry_type"), row.getLong("id"));
     }
 
     private void addFilter(StringBuilder sql, Map<String,Object> params, String clause, String name, Object value) {
@@ -400,22 +436,19 @@ public class LibraryService {
         return trashPage(user, page, size, null);
     }
 
+    @Transactional(readOnly = true)
     public Map<String,Object> trashPage(long user, int page, int size, String sort) {
         Page window = new Page(page,size);
         String entries = """
-            SELECT f.id,'folder' AS entry_type,f.deleted_at,f.name,f.updated_at,0 AS duration_ms,0 AS size_bytes FROM library_folder f
+            SELECT f.id,'folder' AS entry_type,f.name,f.deleted_at,f.updated_at,0 AS duration_ms,0 AS size_bytes FROM library_folder f
                  LEFT JOIN library_folder p ON p.id=f.parent_id
               WHERE f.user_id=:user AND f.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>f.trash_batch_id)
             UNION ALL
-            SELECT v.id,'video',v.deleted_at,v.title,v.updated_at,v.duration_ms,v.size_bytes FROM video v JOIN library_folder p ON p.id=v.folder_id
+            SELECT v.id,'video',v.title,v.deleted_at,v.updated_at,v.duration_ms,v.size_bytes FROM video v JOIN library_folder p ON p.id=v.folder_id
               WHERE v.user_id=:user AND v.deleted_at IS NOT NULL AND (p.trash_batch_id IS NULL OR p.trash_batch_id<>v.trash_batch_id)
             """;
-        long total = db.sql("SELECT COUNT(*) FROM (" + entries + ") e").param("user",user).query(Long.class).single();
-        String order = sort == null || sort.isBlank() ? "deleted_at DESC,id DESC" : ordering(sort, true);
-        List<Item> keys = db.sql("SELECT id,entry_type FROM (" + entries + ") e ORDER BY " + order + " LIMIT :size OFFSET :offset")
-            .param("user",user).param("size",window.size()).param("offset",window.offset())
-            .query((rs,i) -> new Item(rs.getString("entry_type"),rs.getLong("id"))).list();
-        return Map.of("items",details(user,keys),"total",total,"page",window.number(),"size",window.size());
+        var result = itemPage("", entries, Map.of("user",user), window, sort, false, "deleted_at DESC,id DESC");
+        return Map.of("items",details(user,result.items()),"total",result.total(),"page",window.number(),"size",window.size());
     }
 
     @Transactional

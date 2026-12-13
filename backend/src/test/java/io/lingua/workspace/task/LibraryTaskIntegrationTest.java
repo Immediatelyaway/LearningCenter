@@ -94,6 +94,45 @@ class LibraryTaskIntegrationTest {
     }
 
     @Test
+    void nameSortingUsesNumericOrderAcrossPagesAndSearch() {
+        connectServices();
+        long owner = user();
+        long root = library.rootId(owner);
+        folder(owner, root, "第10单元");
+        folder(owner, root, "第2单元");
+        long tenth = library.insertVideo(owner, root, "10. 片段.mp4", 4096);
+        long second = library.insertVideo(owner, root, "2. 片段.mp4", 4096);
+        long first = library.insertVideo(owner, root, "1. 片段.mp4", 4096);
+        library.insertVideo(owner, root, "11. 片段.mp4", 4096);
+        library.insertVideo(owner, root, "3. 片段.mp4", 4096);
+        library.insertVideo(owner, root, "第２集片段10.mp4", 4096);
+        library.insertVideo(owner, root, "第２集片段2.mp4", 4096);
+
+        assertThat(names(library.tree(owner,root))).containsExactly("第2单元","第10单元");
+        var page = library.children(owner,root,1,4,"name,asc");
+        assertThat(page.get("total")).isEqualTo(9L);
+        assertThat(names(page)).containsExactly("第2单元","第10单元","1. 片段.mp4","2. 片段.mp4");
+        assertThat(names(library.children(owner,root,2,4,"name,asc")))
+            .containsExactly("3. 片段.mp4","10. 片段.mp4","11. 片段.mp4","第２集片段2.mp4");
+        assertThat(names(library.children(owner,root,3,4,"name,asc"))).containsExactly("第２集片段10.mp4");
+        assertThat(names(library.children(owner,root,1,4,"name,desc")))
+            .containsExactly("第10单元","第2单元","第２集片段10.mp4","第２集片段2.mp4");
+        var search = library.search(owner, new LibraryService.Search("片段",root,true,null,null,null,null,null,
+            null,null,null,null,null,null,"name,asc",2,3));
+        assertThat(search.get("total")).isEqualTo(7L);
+        assertThat(names(search)).containsExactly("10. 片段.mp4","11. 片段.mp4","第２集片段2.mp4");
+
+        transactions.executeWithoutResult(status -> library.trash(owner,List.of(
+            new LibraryService.Item("video",tenth),new LibraryService.Item("video",second),new LibraryService.Item("video",first))));
+        assertThat(names(library.trashPage(owner,1,3,"name,asc"))).containsExactly("1. 片段.mp4","2. 片段.mp4","10. 片段.mp4");
+    }
+
+    private List<String> names(Object payload) {
+        JsonNode body = JSON.valueToTree(payload);
+        return body.path("items").valueStream().map(item -> item.path("name").asText()).toList();
+    }
+
+    @Test
     void videoFavoritesAreIdempotentAndVisibleOnlyToTheOwner() {
         connectServices();
         long owner = user();
