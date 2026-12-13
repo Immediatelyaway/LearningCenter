@@ -94,7 +94,7 @@ class ReviewSources {
     private List<String> categories(Long entryId) {
         if (entryId == null) return List.of();
         return jdbc.sql("""
-                SELECT DISTINCT c.code FROM dictionary_entry_category ec
+                SELECT DISTINCT c.code FROM dictionary_study_category ec
                 JOIN vocabulary_category c ON c.id=ec.category_id
                 WHERE ec.entry_id=? ORDER BY c.code
                 """).param(entryId).query(String.class).list();

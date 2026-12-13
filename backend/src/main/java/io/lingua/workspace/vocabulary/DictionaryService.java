@@ -28,7 +28,7 @@ public class DictionaryService {
     private static final String ENTRY_JOIN = " FROM dictionary_entry e JOIN vocabulary_source s ON s.id=e.source_id";
     private static final String SOURCE_FIELDS = "s.name AS source_name,s.version AS source_version,s.license AS source_license,s.source_url";
     private static final String CATEGORY_FILTER = """
-            AND e.id IN (SELECT ec.entry_id FROM dictionary_entry_category ec
+            AND e.id IN (SELECT ec.entry_id FROM dictionary_study_category ec
                 JOIN vocabulary_category c ON c.id=ec.category_id WHERE c.code IN (:categories))
             """;
     private static final Pattern HAN_TEXT = Pattern.compile("\\p{IsHan}+");
@@ -187,7 +187,7 @@ public class DictionaryService {
             var batch = terms.subList(start, Math.min(terms.size(), start + batchSize));
             var rows = jdbc.sql("""
                     SELECT DISTINCT e.normalized_lemma,c.id,c.code,c.name,c.description,c.group_name
-                    FROM dictionary_entry e JOIN dictionary_entry_category ec ON ec.entry_id=e.id
+                    FROM dictionary_entry e JOIN dictionary_study_category ec ON ec.entry_id=e.id
                     JOIN vocabulary_category c ON c.id=ec.category_id
                     WHERE e.language=:language AND e.normalized_lemma IN (:lemmas)
                     ORDER BY c.id
@@ -298,7 +298,7 @@ public class DictionaryService {
                 """).param("ids", ids)
                 .query((rs, row) -> new Keyed<>(rs.getString(1), new Example(rs.getString(2), rs.getString(3)))).list());
         var categories = group(jdbc.sql("""
-                SELECT DISTINCT ec.entry_id,c.id,c.code,c.name,c.description,c.group_name FROM dictionary_entry_category ec
+                SELECT DISTINCT ec.entry_id,c.id,c.code,c.name,c.description,c.group_name FROM dictionary_study_category ec
                 JOIN vocabulary_category c ON ec.category_id=c.id WHERE ec.entry_id IN (:ids) ORDER BY c.id
                 """).param("ids", ids)
                 .query((rs, row) -> new Keyed<>(rs.getString(1), new Category(rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6)))).list());

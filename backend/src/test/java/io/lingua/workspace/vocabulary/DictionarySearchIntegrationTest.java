@@ -86,4 +86,34 @@ class DictionarySearchIntegrationTest {
         assertThat(wordbook.favorites(811, java.util.List.of("1"))).isEmpty();
         assertThat(wordbook.highlights(811)).isEmpty();
     }
+
+    @Test
+    void referenceMembershipIsPreservedButExcludedFromSearchAndPracticeTags() {
+        jdbc.sql("""
+                INSERT INTO dictionary_entry(language,lemma,normalized_lemma,source_id,frequency_rank,metadata_json)
+                VALUES ('en','right','right',1,244,JSON_OBJECT()),('en','CPU','cpu',1,11006,JSON_OBJECT())
+                """).update();
+        jdbc.sql("INSERT INTO vocabulary_category(code,name) VALUES('DOMAIN_COMPUTING','计算机')").update();
+        jdbc.sql("""
+                INSERT INTO dictionary_entry_category(entry_id,category_id,source_id,study_visible)
+                SELECT e.id,c.id,1,e.normalized_lemma='cpu'
+                FROM dictionary_entry e JOIN vocabulary_category c ON c.code='DOMAIN_COMPUTING'
+                WHERE e.normalized_lemma IN ('right','cpu');
+                """).update();
+        jdbc.sql("""
+                INSERT INTO dictionary_entry_category(entry_id,category_id,source_id,study_visible)
+                SELECT e.id,c.id,1,FALSE FROM dictionary_entry e JOIN vocabulary_category c ON c.code='IELTS'
+                WHERE e.normalized_lemma='right';
+                """).update();
+        assertThat(dictionary.search("right","en","IELTS,DOMAIN_COMPUTING","EXACT",1,24).total()).isZero();
+        assertThat(dictionary.search("right","en",null,"EXACT",1,24).items()).singleElement()
+                .satisfies(entry -> assertThat(entry.categories()).isEmpty());
+        assertThat(dictionary.search("cpu","en","DOMAIN_COMPUTING","EXACT",1,24).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("CPU");
+        var tags = dictionary.categoriesForLemmas(java.util.List.of("right","cpu"),"en");
+        assertThat(tags).doesNotContainKey("right");
+        assertThat(tags.get("cpu")).extracting(DictionaryService.Category::code).containsExactly("DOMAIN_COMPUTING");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM dictionary_entry_category ec JOIN dictionary_entry e ON e.id=ec.entry_id WHERE e.normalized_lemma='right'")
+                .query(Long.class).single()).isEqualTo(2);
+    }
 }

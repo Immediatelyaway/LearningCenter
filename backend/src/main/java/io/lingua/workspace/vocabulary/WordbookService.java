@@ -210,7 +210,7 @@ public class WordbookService {
         }
         if (input.category() != null && !input.category().isBlank()) {
             sql.append("""
-                    AND EXISTS (SELECT 1 FROM dictionary_entry_category ec JOIN vocabulary_category c
+                    AND EXISTS (SELECT 1 FROM dictionary_study_category ec JOIN vocabulary_category c
                     ON ec.category_id=c.id WHERE ec.entry_id=w.entry_id AND c.code=:category)
                     """);
             params.put("category", input.category());
