@@ -57,7 +57,7 @@ public class ActivityService {
     }
 
     public Summary summary(long user, int year, String timeZone) {
-        if (year < 1970 || year > 9998) throw ApiException.badRequest("INVALID_ACTIVITY_YEAR", "请选择有效年份");
+        if (year < 1000 || year > 9999) throw ApiException.badRequest("INVALID_ACTIVITY_YEAR", "请选择有效年份");
         ZoneId zone;
         try { zone = ZoneId.of(timeZone); }
         catch (DateTimeException error) { throw ApiException.badRequest("INVALID_ACTIVITY_TIME_ZONE", "请选择有效时区"); }
