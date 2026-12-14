@@ -39,8 +39,8 @@ function togglePin() {
   </ContextMenuRoot>
 </template>
 
-<style scoped>
-.sidebar-folder-menu { z-index:22; min-width:160px; padding:4px; background:var(--surface); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); }
+<style>
+.sidebar-folder-menu { z-index:22; min-width:160px; padding:4px; }
 .sidebar-folder-action { display:flex; align-items:center; gap:8px; padding:8px 9px; border-radius:6px; cursor:default; }
 .sidebar-folder-action[data-highlighted] { outline:none; color:var(--accent-ink); background:var(--accent-wash); }
 </style>

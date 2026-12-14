@@ -124,6 +124,7 @@ test('trash confirmation keeps the selection count clear of the footer', async (
   await expect(row.getByRole('button',{name:'更多操作'})).toBeHidden()
   await row.locator('.table-title').press('Shift+F10')
   await expect(page.locator('.context-menu button').first()).toBeFocused()
+  await expect(page.locator('.context-menu')).toHaveCSS('background-color',/^rgb\(/)
   await page.keyboard.press('Escape')
   await expect(row.locator('.table-title')).toBeFocused()
   await row.click({button:'right'})
@@ -1626,6 +1627,10 @@ test('quick access persists folder shortcuts without moving them and the rail st
   const sidebar = page.getByRole('complementary',{name:'资源导航'})
   const rail = page.getByRole('navigation',{name:'主导航'})
   const quick = sidebar.getByRole('region',{name:'快捷访问'})
+  for (const name of ['最近学习','收藏夹','搜索字幕','公共词库']) {
+    await sidebar.getByRole('link',{name,exact:true}).click({button:'right'})
+    await expect(page.locator('.actions-popup')).toHaveCount(0)
+  }
   const toggle = sidebar.getByRole('button',{name:'收起侧栏'})
   await expect(toggle).toBeVisible()
   await expect(rail.getByRole('link',{name:'任务中心',exact:true})).toBeVisible()
@@ -1657,6 +1662,7 @@ test('quick access persists folder shortcuts without moving them and the rail st
   }
   const shortcut = quick.getByRole('link',{name:'固定自列表'})
   await shortcut.click({button:'right'})
+  await expect(page.locator('.sidebar-folder-menu')).toHaveCSS('background-color',/^rgb\(/)
   await page.getByRole('menuitem',{name:'从快捷访问移除'}).click()
   await expect(shortcut).toHaveCount(0)
   await expect(page.getByRole('button',{name:'固定自列表',exact:true})).toBeVisible()
@@ -1675,7 +1681,10 @@ test('quick access persists folder shortcuts without moving them and the rail st
   await expect(reopen).toBeVisible()
   await reopen.click()
   await expect(toggle).toBeVisible()
-  await rail.getByRole('link',{name:'任务中心',exact:true}).click()
+  await toggle.click()
+  await expect(sidebar).toHaveCount(0)
+  await rail.getByRole('button',{name:'更多',exact:true}).click()
+  await page.getByRole('link',{name:'任务中心',exact:true}).click()
   await expect(page.getByRole('heading',{name:'任务中心',exact:true})).toBeVisible()
   await expect(reopen).toBeVisible()
 })

@@ -454,6 +454,13 @@ test('chat context menu targets the clicked chat and requires confirmation',asyn
     await page.locator('.agent-history-link').filter({hasText:title}).click({button:'right'})
     await page.getByRole('menuitem',{name,exact:true}).click()
   }
+  for (const [theme, color] of [['light','rgb(255, 255, 255)'],['dark','rgb(26, 26, 26)']]) {
+    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme)
+    await page.locator('.agent-history-link').filter({hasText:'其他对话'}).click({button:'right'})
+    await expect(page.locator('.actions-popup')).toHaveCSS('background-color',color)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.actions-popup')).toHaveCount(0)
+  }
   await action('其他对话','永久删除聊天')
   const dialog=page.getByRole('dialog',{name:'永久删除聊天？'})
   await expect(dialog).toContainText('其他对话')

@@ -214,7 +214,15 @@ progress::-moz-progress-bar { background:var(--accent-fill); border-radius:8px; 
 .pager { display:flex; align-items:center; gap:9px; justify-content:flex-end; margin:10px 0 0; color:var(--muted); font-size:.88rem; }
 .file-drop-active { outline:2px dashed var(--accent); outline-offset:-6px; }
 .context-dismiss { position:fixed; inset:0; z-index:21; cursor:default; }
-.context-menu { position:fixed; z-index:22; background:var(--surface); border:1px solid var(--border); border-radius:9px; box-shadow:var(--shadow); min-width:165px; display:grid; padding:4px; }
+/* Reka portals render outside their trigger component's scoped DOM. */
+.actions-popup, .sidebar-folder-menu, .context-menu {
+  background-color:var(--surface, #fff);
+  color:var(--text);
+  border:1px solid var(--border);
+  border-radius:10px;
+  box-shadow:var(--shadow);
+}
+.context-menu { position:fixed; z-index:22; min-width:165px; display:grid; padding:4px; }
 .context-menu button { display:flex; align-items:center; gap:6px; text-align:left; padding:8px 9px; border-radius:6px; }
 .context-menu button:hover { background:var(--hover); }
 .subtitle-results { border:1px solid var(--border); border-radius:11px; overflow:hidden; }
