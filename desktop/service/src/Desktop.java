@@ -92,6 +92,24 @@ public class Desktop implements WebMvcConfigurer {
         }
     }
 
+    @Bean io.lingua.workspace.ai.LinkedRecognitionMedia linkedMedia() {
+        return (user,key,size) -> {
+            String folder = System.getenv("LINGUA_MEDIA_GRANTS");
+            if (folder != null) {
+                try {
+                    Path grant = Path.of(folder, user + "-" + UUID.fromString(key));
+                    Path media = Path.of(Files.readString(grant));
+                    if (media.isAbsolute() && Files.isRegularFile(media, LinkOption.NOFOLLOW_LINKS)
+                            && Files.size(media) == size && Files.isReadable(media)) return media;
+                } catch (java.io.IOException | IllegalArgumentException unavailable) {
+                    // Never expose native paths in a task error.
+                }
+            }
+            throw io.lingua.workspace.common.ApiException.conflict("LOCAL_MEDIA_REQUIRED",
+                    "无法读取本地视频，请重新关联文件并重新提交识别。");
+        };
+    }
+
     @Bean io.lingua.workspace.ai.LocalTranscriber localTranscriber(com.fasterxml.jackson.databind.ObjectMapper mapper) {
         return new WhisperCli(whisper, model, mapper);
     }

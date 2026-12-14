@@ -1,5 +1,5 @@
 """Mac integration check. A temporary signed copy loads its own service with an isolated home."""
-import argparse, os, subprocess, tempfile, threading
+import argparse, json, os, plistlib, subprocess, tempfile, threading, uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -10,9 +10,9 @@ class Probe(BaseHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
 
-def check(app, home, port):
+def check(app, home, port, arguments):
     ready.clear()
-    child = subprocess.Popen([app/'Contents/MacOS/Lingua'],env=dict(os.environ,CFFIXED_USER_HOME=str(home)))
+    child = subprocess.Popen([app/'Contents/MacOS/Lingua',*arguments],env=dict(os.environ,CFFIXED_USER_HOME=str(home)))
     try:
         if not ready.wait(40) or child.poll() is not None:
             for log in home.rglob('startup.log'):
@@ -25,6 +25,7 @@ def check(app, home, port):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('application',type=Path)
+    parser.add_argument('--linked-video',type=Path,help='Test the native recognition bridge with a 10-second MKV fixture')
     parser.add_argument('--full-ui',action='store_true',help='Also open model settings')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1',0),Probe) as server:
@@ -33,6 +34,30 @@ def main():
         subprocess.run(['ditto','--norsrc','--noextattr',args.application,app],check=True)
         base=app/'Contents/Resources/Service'
         index=base/'ui/index.html'
+        arguments=[]
+        verify=''
+        if args.linked_video:
+            video=args.linked_video.resolve(strict=True)
+            key=str(uuid.uuid4())
+            # Keep the synthetic bookmark in the test process's argument domain only.
+            info=app/'Contents/Info.plist'
+            attrs=plistlib.loads(info.read_bytes())
+            attrs['CFBundleIdentifier']='io.lingua.smoke.'+key
+            info.write_bytes(plistlib.dumps(attrs))
+            bookmark=subprocess.check_output(['swift','-e',
+                'import Foundation; print(try URL(fileURLWithPath:CommandLine.arguments[1]).bookmarkData().base64EncodedString())',
+                str(video)]).decode().strip()
+            scope='lite' if (base/'lite').exists() else 'desktop'
+            arguments=['-mediaLink.'+scope+'.1.'+key,'<'+json.dumps(dict(bookmark=bookmark)).encode().hex()+'>']
+            verify="""
+              const send = (action, sizeBytes=TESTSIZE) => window.webkit.messageHandlers.linguaLocalAudio
+                .postMessage({action,account:'1',key:'TESTKEY',sizeBytes});
+              const duration = await send('recognitionDuration');
+              if (!(duration>=9900 && duration<=10100)) throw Error('Invalid duration');
+              let denied=false;
+              try { await send('authorizeRecognition',1); } catch { denied=true; }
+              if (!denied || await send('authorizeRecognition')!==true) throw Error('Invalid file grant');
+            """.replace('TESTKEY',key).replace('TESTSIZE',str(video.stat().st_size))
         probe="""<script>
         const timer=setInterval(()=>{
           if(!window.webkit?.messageHandlers?.linguaLocalMedia) return;
@@ -42,15 +67,16 @@ def main():
           if(!SETTINGS) return done();
           window.dispatchEvent(new CustomEvent('lingua-desktop-command',{detail:'model-settings',cancelable:true}));
         },250)
-        function done(){
+        async function done(){
           clearInterval(timer);
+          VERIFY
           new Image().src='http://127.0.0.1:PORT/rendered';
         }
-        </script>""".replace('PORT',str(server.server_port)).replace('SETTINGS',str(args.full_ui).lower()).replace('LITE',str((base/'lite').exists()).lower())
+        </script>""".replace('VERIFY',verify).replace('PORT',str(server.server_port)).replace('SETTINGS',str(args.full_ui).lower()).replace('LITE',str((base/'lite').exists()).lower())
         index.write_text(index.read_text().replace('</body>',probe+'</body>'))
         subprocess.run(['codesign','--force','--sign','-',app],check=True)
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        check(app,home,server.server_port)
+        check(app,home,server.server_port,arguments)
         print('Native shell, local service and WebKit rendered successfully')
         server.shutdown()
 

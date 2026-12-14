@@ -44,6 +44,7 @@ class ProviderHttpClient {
             this.remote = code;
         }
 
+        boolean payloadTooLarge() { return remote == 413; }
         boolean retryable() { return Set.of(408, 425, 500, 502, 503, 504).contains(remote); }
     }
 

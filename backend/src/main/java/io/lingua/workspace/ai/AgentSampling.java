@@ -1,0 +1,43 @@
+package io.lingua.workspace.ai;
+
+import io.lingua.workspace.ai.AgentRecognitionEngine.Evidence;
+import io.lingua.workspace.ai.AgentRecognitionEngine.Profile;
+import java.util.List;
+import java.util.TreeSet;
+
+/** All timestamps are absolute milliseconds in the user's half-open selection. */
+final class AgentSampling {
+    private AgentSampling() {}
+
+    static List<Long> plan(long from, long to, Profile profile, List<Evidence> speech, List<Evidence> picture) {
+        var times = new TreeSet<Long>();
+        if (to <= from) return List.of();
+        for (var line : speech) {
+            long start = Math.max(from, line.startMs());
+            long end = Math.min(to, line.endMs());
+            if (end <= start) continue;
+            long duration = end - start;
+            times.add(start + duration / 2);
+            if (profile == Profile.PRECISE || profile == Profile.ULTRA) {
+                // Sample just inside both edges, avoiding adjacent shots and zero-length spans.
+                long inset = Math.min(120, duration / 6);
+                times.add(start + inset);
+                times.add(end - 1 - inset);
+            }
+        }
+        if (profile == Profile.ULTRA) {
+            for (long offset = 0; offset < to-from; offset += 1000) {
+                times.add(from + offset + Math.min(1000, to-from-offset) / 2);
+            }
+        } else if (speech.isEmpty()) {
+            // No usable sound. Still look for burned-in lines across this window.
+            int count = (int)Math.min(profile == Profile.PRECISE ? 8 : 6, Math.max(1,(to-from)/240));
+            for (int i=0; i<count; i++) times.add(from + (to-from)*(2*i+1)/(2*count));
+        }
+        for (var line : picture) {
+            long center = line.startMs() + (line.endMs()-line.startMs())/2;
+            if (center>=from && center<to && times.subSet(center-180,true,center+180,true).isEmpty()) times.add(center);
+        }
+        return List.copyOf(times);
+    }
+}

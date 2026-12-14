@@ -4,6 +4,34 @@ import WebKit
 @MainActor
 final class EmbeddedService {
     static let lite = Bundle.main.object(forInfoDictionaryKey: "LinguaLite") as? Bool == true
+    static let grants = FileManager.default.temporaryDirectory.appendingPathComponent("lingua-grants-" + UUID().uuidString)
+    #if arch(arm64)
+    nonisolated static let runtime = "mac-aarch64"
+    #else
+    nonisolated static let runtime = "mac-x64"
+    #endif
+
+    // AVFoundation cannot always read MKV metadata before the playback copy is ready.
+    nonisolated static func durationMs(_ video: URL) -> Int? {
+        let probe = Process(), output = Pipe()
+        probe.executableURL = Bundle.main.resourceURL?.appendingPathComponent("Service/"+runtime+"/ffprobe")
+        probe.arguments = ["-v","error","-protocol_whitelist","file,pipe","-show_entries","format=duration",
+                           "-of","default=nw=1:nk=1","-i",video.path]
+        probe.standardOutput = output
+        probe.standardError = FileHandle.nullDevice
+        do { try probe.run() } catch { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
+        while probe.isRunning {
+            if ProcessInfo.processInfo.systemUptime >= deadline { probe.terminate(); return nil }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        guard probe.terminationStatus == 0,
+              let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8),
+              let seconds = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              seconds.isFinite, seconds > 0, seconds < Double(Int.max)/1000 else { return nil }
+        return Int(seconds*1000)
+    }
+
     private var child: Process?
     private var input: Pipe?
     var running: Bool { child?.isRunning == true }
@@ -14,17 +42,14 @@ final class EmbeddedService {
         let root = try files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent(Self.lite ? "Lingua Lite" : "Lingua Desktop")
         try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try files.createDirectory(at: Self.grants, withIntermediateDirectories: true, attributes: [.posixPermissions:0o700])
         let service = Bundle.main.resourceURL!.appendingPathComponent("Service")
-        #if arch(arm64)
-        let arch = "mac-aarch64"
-        #else
-        let arch = "mac-x64"
-        #endif
+        let arch = Self.runtime
         let process = Process(), request = Pipe(), response = Pipe()
         process.currentDirectoryURL = root
         process.executableURL = service.appendingPathComponent("\(arch)/jre/bin/java")
         process.arguments = ["-Xmx640m","-Djava.awt.headless=true","-jar",service.appendingPathComponent("service.jar").path,service.path,arch,""]
-        process.environment = ["HOME":NSHomeDirectory(),"TMPDIR":NSTemporaryDirectory(),"LANG":"en_US.UTF-8","PATH":"/usr/bin:/bin"]
+        process.environment = ["LINGUA_MEDIA_GRANTS":Self.grants.path,"HOME":NSHomeDirectory(),"TMPDIR":NSTemporaryDirectory(),"LANG":"en_US.UTF-8","PATH":"/usr/bin:/bin"]
         process.standardInput = request
         process.standardOutput = response
         let log = root.appendingPathComponent("startup.log")
@@ -67,6 +92,7 @@ final class EmbeddedService {
         lite ? "FF5DC166-D42B-4F55-8865-A456FF4F67BC" : "8F9AD2CA-448A-4022-AF66-E31AC4496010")!)
 
     func stop() {
+        try? FileManager.default.removeItem(at: Self.grants)
         child?.terminationHandler = nil
         try? input?.fileHandleForWriting.close()
         input = nil

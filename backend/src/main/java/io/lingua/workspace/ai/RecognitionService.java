@@ -35,6 +35,16 @@ public class RecognitionService {
     private final WhisperAsrAdapter whisper;
     private final TesseractSubtitleAdapter ocr;
     private final RecognitionAudio recognitionAudio;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private LinkedRecognitionMedia linkedMedia;
+
+    java.nio.file.Path linkedSource(long user, long video) {
+        var record = library.requireVideo(user,video);
+        if (linkedMedia == null || record.get("localFileKey") == null) {
+            throw ApiException.badRequest("LOCAL_MEDIA_REQUIRED","请重新关联视频。");
+        }
+        return linkedMedia.require(user, record.get("localFileKey").toString(), ((Number)record.get("sizeBytes")).longValue());
+    }
 
     RecognitionService(JdbcClient jdbc, ObjectMapper json, TaskService tasks, SubtitleService subtitles,
                        ProviderService providers, LibraryService library, WhisperAsrAdapter whisper, TesseractSubtitleAdapter ocr,
@@ -95,7 +105,10 @@ public class RecognitionService {
         }
         var media = library.requireVideo(user, video);
         boolean linked = media.get("localFileKey") != null;
-        if (linked && !excerpt) {
+        boolean direct = linked && !excerpt && linkedMedia != null && "VIDEO".equals(media.get("mediaKind"))
+                && AgentRecognitionEngine.ENGINE.equals(request.options().get("engine"));
+        if (direct) linkedSource(user, video);
+        if (linked && !excerpt && !direct) {
             throw ApiException.badRequest("LOCAL_MEDIA_RECOGNITION","请用桌面版提供所选时段的音轨。");
         }
         if (excerpt && !linked) {
@@ -129,7 +142,12 @@ public class RecognitionService {
                 || proofreadModel != null && !(localSpeech || remoteSpeech)) {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE", "所选引擎不支持此识别方式");
         }
+        var strength = agent ? AgentRecognitionEngine.profile(request.options().get("agentStrength")) : null;
         if (agent) {
+            if (strength == AgentRecognitionEngine.Profile.ULTRA && !whisper.configured()) {
+                throw ApiException.badRequest("WHISPER_REQUIRED","极高档需要启用 Whisper 复核。");
+            }
+            if (strength == AgentRecognitionEngine.Profile.FAST && whisper.configured()) audioOnly = true;
             if (audioOnly && !whisper.configured() && !agentRemoteSpeech) {
                 throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "请启用本地 Whisper 或选择带时间戳的语音模型");
             }
@@ -159,7 +177,7 @@ public class RecognitionService {
         var active = tasks.active(user, video, TYPE);
         if (active.isPresent()) return accepted(active.get());
         long duration = media.get("durationMs") instanceof Number value ? value.longValue() : 0;
-        if (!"READY".equals(media.get("mediaStatus")) || (duration <= 0 && !excerpt)) {
+        if (!"READY".equals(media.get("mediaStatus")) || (duration <= 0 && !excerpt && !direct)) {
             throw ApiException.conflict("MEDIA_NOT_READY", "请等待媒体处理完成");
         }
         long end = request.endMs() == null ? duration : request.endMs();
@@ -180,7 +198,7 @@ public class RecognitionService {
         }
         if (localSpeech || agent && !agentRemoteSpeech && whisper.configured()) modelConfig.put("whisperModel", whisper.model());
         if (agent) {
-            var strength = AgentRecognitionEngine.profile(request.options().getOrDefault("agentStrength", "BALANCED"));
+            if (strength == AgentRecognitionEngine.Profile.ULTRA) modelConfig.put("verificationWhisper", whisper.model());
             var settings = modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
                     .put("audioOnly", audioOnly);
             if (excerpt) settings.put("excerptOffsetMs", request.startMs());
@@ -222,6 +240,7 @@ public class RecognitionService {
         ObjectNode input = json.createObjectNode().put("title", label + " · " + media.get("title"))
                 .put("engine", engine).put("endMs", end).put("segmentNamespace", true)
                 .put("mediaKind", "AUDIO".equals(media.get("mediaKind")) ? "AUDIO" : "VIDEO");
+        if (direct) input.put("linkedVideo",true);
         if (excerpt) input.put("audioExcerpt", true);
         input.set("request", submitted);
         var task = tasks.enqueue(user, video, TYPE, input, key);

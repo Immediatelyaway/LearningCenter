@@ -14,7 +14,7 @@ export function dateTime(value?: string) {
   return value ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
 }
 export const taskStatus: Record<string, string> = { QUEUED: '等待中', RUNNING: '进行中', SUCCEEDED: '已完成', CANCEL_REQUESTED: '正在取消', CANCELLED: '已取消', FAILED: '失败' }
-export const taskStage: Record<string, string> = { PREPARING: '准备媒体', AGENT_EVIDENCE: '提取语音与画面', ASR_LOCAL_FALLBACK: '切换到本地 Whisper 转写', AGENT_RECOGNITION: '整理对白', AGENT_REVIEW: '复核字幕', ASR: '语音识别', OCR: '画面识别', FUSION: '合并结果', CORRECTION: '校对字幕', TRANSLATION: '生成译文', FINALIZING: '保存字幕', MERGING: '合并文件', PROBING: '读取媒体信息', TRANSCODING: '转换媒体格式', WAVEFORM: '生成音频波形', COVER: '生成封面' }
+export const taskStage: Record<string, string> = { PREPARING: '准备媒体', AGENT_EVIDENCE: '提取语音与画面', ASR_LOCAL_FALLBACK: '切换到本地 Whisper 转写', AGENT_RECOGNITION: '整理对白', AGENT_VERIFY: '复核语音', AGENT_REVIEW: '复核字幕', ASR: '语音识别', OCR: '画面识别', FUSION: '合并结果', CORRECTION: '校对字幕', TRANSLATION: '生成译文', FINALIZING: '保存字幕', MERGING: '合并文件', PROBING: '读取媒体信息', TRANSCODING: '转换媒体格式', WAVEFORM: '生成音频波形', COVER: '生成封面' }
 export function taskStageLabel(stage: string, mediaKind?: unknown) {
   if (mediaKind==='AUDIO') {
     if (stage==='AGENT_EVIDENCE') return '分段转写音频'

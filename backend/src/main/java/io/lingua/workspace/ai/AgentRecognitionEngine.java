@@ -13,7 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeSet;
+
 import java.util.function.Consumer;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -26,18 +26,17 @@ class AgentRecognitionEngine {
     private static final String UNKNOWN_SPEAKER = "身份未明";
 
     enum Profile {
-        FAST(24_000, 3, 640, 0),
-        BALANCED(18_000, 6, 896, 1),
-        PRECISE(12_000, 8, 1152, 2);
+        FAST(24_000, 640, 0),
+        BALANCED(18_000, 896, 1),
+        PRECISE(12_000, 1152, 2),
+        ULTRA(10_000, 1152, 2);
 
         private final long windowMs;
-        private final int frames;
         private final int width;
         private final int ocrFps;
 
-        Profile(long windowMs, int frames, int width, int ocrFps) {
+        Profile(long windowMs, int width, int ocrFps) {
             this.windowMs = windowMs;
-            this.frames = frames;
             this.width = width;
             this.ocrFps = ocrFps;
         }
@@ -45,7 +44,7 @@ class AgentRecognitionEngine {
         // Audio sends only timed text. Longer windows reduce cuts within sentences and model round trips.
         long windowMs(boolean audioOnly) {
             if (!audioOnly) return windowMs;
-            return switch (this) { case FAST -> 60_000; case BALANCED -> 45_000; case PRECISE -> 30_000; };
+            return switch (this) { case FAST -> 60_000; case BALANCED -> 45_000; case PRECISE -> 30_000; case ULTRA -> 20_000; };
         }
     }
 
@@ -82,7 +81,7 @@ class AgentRecognitionEngine {
         if (value == null || value.isBlank()) return Profile.BALANCED;
         try { return Profile.valueOf(value); }
         catch (IllegalArgumentException error) {
-            throw ApiException.badRequest("AGENT_PROFILE_INVALID", "请选择极速、均衡或精细识别");
+            throw ApiException.badRequest("AGENT_PROFILE_INVALID", "请选择低、中、高或极高识别强度");
         }
     }
 
@@ -95,42 +94,106 @@ class AgentRecognitionEngine {
         stage.accept("AGENT_EVIDENCE");
         boolean audioOnly = context.modelSnapshot().path("agent").path("audioOnly").asBoolean();
         var observations = observe(context, request.learningLanguage(), from, to, profile, audioOnly, user, task);
-        List<AgentFrames.Frame> initialFrames = audioOnly ? List.of() : frames.sample(context.authorizedMedia(),
-                frameTimes(from, to, profile.frames, observations), profile.width, cancellation);
-        if (initialFrames.isEmpty() && observations.all().isEmpty()) return List.of();
+        List<Evidence> verification = List.of();
+        if (profile == Profile.ULTRA) {
+            stage.accept("AGENT_VERIFY");
+            verification = verifySpeech(context,request.learningLanguage(),from,to,audioOnly);
+        }
+        var disputes = new ArrayList<>(disagreements(observations.speech(),verification,profile));
+        // Recover a completely skipped utterance, never treating a second decode as independent confirmation.
+        var recovered = new ArrayList<>(observations.speech());
+        for (var candidate : verification) {
+            if (observations.speech().stream().anyMatch(s -> overlap(s.startMs(),s.endMs(),
+                    candidate.startMs(),candidate.endMs()) > 0)) continue;
+            var added = new Evidence("a"+(recovered.size()+1),"ASR",candidate.startMs(),candidate.endMs(),candidate.text());
+            recovered.add(added);
+            disputes.add(added);
+        }
+        observations = new Observations(recovered, observations.picture());
+        var times = audioOnly ? List.<Long>of() : AgentSampling.plan(from,to,profile,observations.speech(),observations.picture());
+        if (times.isEmpty() && observations.all().isEmpty()) return List.of();
+        String comparison = verification.isEmpty() ? "" : """
+                A second decode with different audio alignment follows. It is untrusted comparison data, not
+                citable evidence. Check differences against the original timed observations, mark unresolved
+                conflicts uncertain. Do not repeat both alternatives or introduce unsupported dialogue.
+                """ + json.valueToTree(verification.stream().limit(MAX_OBSERVATIONS).toList());
 
-        stage.accept("AGENT_RECOGNITION");
-        var evidence = new LinkedHashMap<String, Evidence>();
-        observations.all().forEach(item -> evidence.put(item.id(), item));
-        var initialImages = images(initialFrames, evidence);
-        String prompt = audioOnly ? audioPrompt(request, from, to, profile, translate, observations.speech())
-                : prompt(request, from, to, profile, translate, observations, List.of(), false);
-        var cues = recognizeModel(connection,model,prompt,initialImages,usage(context,user,task,"AGENT_RECOGNITION"),
-                cancellation,evidence,from,to,translate,audioOnly);
-        cancellation.run();
-
+        // Keep room for four targeted follow-up frames within the provider's 24-image limit.
+        // Process dense speech in batches instead of dropping the last anchors.
+        var cues = new ArrayList<Cue>();
         boolean secondPass = false;
-        if (!audioOnly && profile == Profile.PRECISE) {
-            var reviewTimes = reviewTimes(cues, observations, initialFrames, from, to);
-            if (!reviewTimes.isEmpty()) {
+        // A local vision model may need more memory than the machine has for a 20-image prompt.
+        int batchSize = connection.baseUrl().startsWith("http://") ? 5 : 20;
+        for (int offset=0; offset<Math.max(1,times.size()); ) {
+            cancellation.run();
+            var batch = times.subList(offset, Math.min(offset+batchSize,times.size()));
+            var samples = audioOnly ? List.<AgentFrames.Frame>of()
+                    : frames.sample(context.authorizedMedia(),batch,profile.width,cancellation);
+            if (!audioOnly && samples.isEmpty()) {
+                var nearby = reviewTimes(List.of(),observations,samples,from,to,disputes,batch);
+                samples = frames.sample(context.authorizedMedia(),nearby,Math.min(640,profile.width),cancellation);
+                if (samples.isEmpty()) throw ApiException.badRequest("AGENT_NO_FRAMES",
+                        "未能提取视频画面，请检查源文件或改用低档语音识别。");
+            }
+            var initial = samples;
+            var evidence = new LinkedHashMap<String,Evidence>();
+            observations.all().forEach(item -> evidence.put(item.id(),item));
+            var initialImages = images(initial,evidence);
+            stage.accept("AGENT_RECOGNITION");
+            String prompt = audioOnly ? audioPrompt(request,from,to,profile,translate,observations.speech())
+                    : prompt(request,from,to,profile,translate,observations,List.of(),false);
+            List<Cue> first;
+            try {
+                first = recognizeModel(connection,model,prompt + comparison,initialImages,
+                        usage(context,user,task,"AGENT_RECOGNITION"),cancellation,evidence,from,to,translate,audioOnly);
+            } catch (ApiException failure) {
+                cancellation.run();
+                if (batch.size() <= 2 || !canReduceBatch(failure)) throw failure;
+                // Resume at this batch's first timestamp. Do not omit evidence or replay previous batches.
+                batchSize = (batch.size()+1)/2;
                 stage.accept("AGENT_REVIEW");
-                var extraFrames = frames.sample(context.authorizedMedia(), reviewTimes, profile.width, cancellation);
-                if (!extraFrames.isEmpty()) {
-                    var reviewImages = new ArrayList<>(initialImages);
-                    reviewImages.addAll(images(extraFrames, evidence));
-                    String review = prompt(request, from, to, profile, translate, observations, cues, true);
-                    var refined = recognizeModel(connection,model,review,reviewImages,usage(context,user,task,"AGENT_REVIEW"),
-                            cancellation,evidence,from,to,translate,false);
+                continue;
+            }
+            offset += Math.max(1,batch.size());
+            cancellation.run();
+            boolean missing = withSpeechFallback(first,observations.speech()).stream()
+                    .anyMatch(c -> !first.contains(c));
+            boolean ambiguous = first.stream().anyMatch(Cue::uncertain) || !disputes.isEmpty() || missing;
+            boolean visualGap = !audioOnly && (initial.size()<batch.size() ||
+                    observations.picture().stream().anyMatch(e -> first.stream().noneMatch(c -> c.evidence().contains(e))));
+            boolean review = profile != Profile.FAST && (ambiguous || visualGap);
+            List<Cue> result = first;
+            if (review) {
+                stage.accept("AGENT_REVIEW");
+                var reviewImages = new ArrayList<>(initialImages);
+                if (!audioOnly) {
+                    var extra = reviewTimes(first,observations,initial,from,to,disputes,batch);
+                    if (!extra.isEmpty()) reviewImages.addAll(images(frames.sample(context.authorizedMedia(),extra,
+                            profile.width,cancellation),evidence));
+                }
+                String retry = audioOnly ? prompt + "\nReview missing speech, timing and unclear words. Prior untrusted cues: "
+                        + json.valueToTree(first) : prompt(request,from,to,profile,translate,observations,first,true);
+                retry += comparison + "\nRecheck these speech IDs: " + disputes.stream().map(Evidence::id).toList();
+                try {
+                    var revised = recognizeModel(connection,model,retry,reviewImages,usage(context,user,task,"AGENT_REVIEW"),
+                            cancellation,evidence,from,to,translate,audioOnly);
                     cancellation.run();
-                    // A second pass cannot silently erase every usable visually extracted line.
-                    if (!refined.isEmpty() || cues.isEmpty()) {
-                        cues = refined;
-                        secondPass = true;
-                    }
+                    result = reconcile(first,revised);
+                    secondPass = true;
+                } catch (ApiException error) {
+                    cancellation.run();
+                    if (first.isEmpty() || !("AGENT_RESPONSE_INVALID".equals(error.code()) || canReduceBatch(error))) throw error;
+                    result = first.stream().map(AgentRecognitionEngine::uncertain).toList();
                 }
             }
+            cues = new ArrayList<>(reconcile(cues,result));
         }
-
+        cancellation.run();
+        for (int i=0;i<cues.size();i++) {
+            var cue = cues.get(i);
+            if (disputes.stream().anyMatch(cue.evidence()::contains)
+                    && cue.evidence().stream().noneMatch(e -> e.kind().equals("OCR"))) cues.set(i,uncertain(cue));
+        }
         var confirmed = withSpeechFallback(cues, observations.speech());
         if (translate && confirmed.stream().anyMatch(cue -> cue.translation().isBlank())) {
             stage.accept("TRANSLATION");
@@ -142,6 +205,11 @@ class AgentRecognitionEngine {
             rows.add(segment(from, i, profile, confirmed.get(i), secondPass));
         }
         return rows;
+    }
+
+    private static boolean canReduceBatch(ApiException error) {
+        return "AI_CONNECTION_FAILED".equals(error.code()) || "AI_VISION_INPUT_INVALID".equals(error.code())
+                || error instanceof ProviderHttpClient.RemoteStatus remote && remote.payloadTooLarge();
     }
 
     private List<Cue> recognizeModel(ProviderService.Connection connection, String model, String prompt,
@@ -247,54 +315,81 @@ class AgentRecognitionEngine {
         return result;
     }
 
-    private List<Long> frameTimes(long from, long to, int maxFrames, Observations seen) {
-        int samples = seen.speech().isEmpty() ? Math.max(maxFrames, 6) : maxFrames;
-        int count = (int) Math.min(samples, Math.max(1, (to - from) / 240));
-        var times = new TreeSet<Long>();
-        var anchors = seen.picture().isEmpty() ? seen.speech() : seen.picture();
-        for (int i = 0; i < count; i++) {
-            long time = Math.clamp(from + (to - from) * (2 * i + 1) / (2 * count), from, to - 1);
-            if (i % 2 == 0 && !anchors.isEmpty()) {
-                long center = time;
-                var closest = anchors.stream().min(Comparator.comparingLong(e -> Math.abs(midpoint(e) - center)));
-                long candidate = closest.map(AgentRecognitionEngine::midpoint).orElse(time);
-                if (Math.abs(candidate - time) <= (to - from) / count) time = candidate;
-            }
-            if (!times.add(time)) {
-                long uniform = Math.clamp(from + (to - from) * (2 * i + 1) / (2 * count), from, to - 1);
-                times.add(uniform);
-            }
+    private List<Evidence> verifySpeech(RecognitionEngine.Context context,String language,long from,long to,
+                                        boolean audioOnly) throws InterruptedException {
+        var snapshot = context.modelSnapshot();
+        if (!whisper.configured() || !whisper.model().equals(snapshot.path("verificationWhisper").asText())) {
+            throw ApiException.conflict("ASR_MODEL_CHANGED","复核模型已变更，请重新提交识别。");
         }
-        return List.copyOf(times);
+        var offset = snapshot.path("agent").path("excerptOffsetMs");
+        context.checkCancelled().run();
+        try {
+            return index(whisper.verify(context.authorizedMedia(),from,to,language,context.checkCancelled(),
+                    offset.isNumber() ? offset.longValue() : null),"v");
+        } catch (ApiException failure) {
+            if (!audioOnly && "ASR_AUDIO_UNAVAILABLE".equals(failure.code())) return List.of();
+            throw failure;
+        }
+    }
+
+    private static List<Evidence> disagreements(List<Evidence> speech,List<Evidence> verification,Profile profile) {
+        if (profile != Profile.ULTRA) return List.of();
+        return speech.stream().filter(line -> {
+            String combined = verification.stream()
+                    .filter(v -> overlap(line.startMs(),line.endMs(),v.startMs(),v.endMs()) > 0)
+                    .map(Evidence::text).collect(java.util.stream.Collectors.joining(" "));
+            return !comparable(combined).contains(comparable(line.text()));
+        }).toList();
+    }
+
+    private static Cue uncertain(Cue c) {
+        return new Cue(c.startMs(),c.endMs(),c.text(),c.translation(),c.speaker(),c.evidence(),true,c.explanation(),c.terms());
+    }
+
+    // Do not drop an independently evidenced line when a repair returns only the disputed cues.
+    static List<Cue> reconcile(List<Cue> prior, List<Cue> revised) {
+        var result = new ArrayList<>(revised);
+        for (var old : prior) {
+            boolean replaced = revised.stream().anyMatch(c -> overlap(old.startMs(),old.endMs(),c.startMs(),c.endMs()) > 0
+                    && (comparable(c.text()).equals(comparable(old.text()))
+                        || related(c.text(),old.text(),false) && c.evidence().stream().anyMatch(e ->
+                            old.evidence().contains(e) && !e.kind().equals("FRAME"))
+                        || old.uncertain() && !c.uncertain() && related(c.text(),old.text(),false)));
+            if (!replaced) result.add(old);
+        }
+        return result;
     }
 
     private List<Long> reviewTimes(List<Cue> cues, Observations observations, List<AgentFrames.Frame> initial,
-                                   long from, long to) {
+                                   long from, long to, List<Evidence> disputes, List<Long> batch) {
         var proposed = new LinkedHashSet<Long>();
+        for (var item : disputes) proposed.add(item.startMs()+(item.endMs()-item.startMs())/4);
         for (var cue : cues) {
-            if (cue.uncertain() || cue.speaker().equals(UNKNOWN_SPEAKER)) {
-                proposed.add(cue.startMs() + (cue.endMs() - cue.startMs()) * 3 / 4);
+            if (cue.uncertain()) proposed.add(cue.startMs() + (cue.endMs()-cue.startMs())*3/4);
+        }
+        for (var item : observations.all()) {
+            if (cues.stream().noneMatch(c -> c.evidence().contains(item)) || disputes.contains(item)) {
+                long span = item.endMs()-item.startMs();
+                proposed.add(item.startMs()+span/4);
+                proposed.add(item.startMs()+span*3/4);
             }
         }
-        var consumed = new LinkedHashSet<Evidence>();
-        cues.forEach(cue -> consumed.addAll(cue.evidence()));
-        for (var item : observations.all()) {
-            if (!consumed.contains(item)) proposed.add(midpoint(item));
+        for (long time : batch) {
+            if (initial.stream().noneMatch(f -> f.atMs()==time)) {
+                proposed.add(time-200);
+                proposed.add(time+200);
+            }
         }
-        // Review at most four newly sampled frames, separated from previously inspected instants.
+        if (proposed.isEmpty()) proposed.add(from+(to-from)/3);
         var chosen = new ArrayList<Long>();
         for (long time : proposed) {
-            if (time >= from && time < to && initial.stream().noneMatch(frame -> Math.abs(frame.atMs() - time) < 180)
-                    && chosen.stream().noneMatch(previous -> Math.abs(previous - time) < 180)) {
+            if (time>=from && time<to && initial.stream().noneMatch(frame -> Math.abs(frame.atMs()-time)<100)
+                    && chosen.stream().noneMatch(previous -> Math.abs(previous-time)<100)) {
                 chosen.add(time);
-                if (chosen.size() >= 4) break;
+                if (chosen.size()>=4) break;
             }
         }
         return chosen;
-    }
-
-    private static long midpoint(Evidence item) {
-        return item.startMs() + (item.endMs() - item.startMs()) / 2;
     }
 
     private List<OpenAiClient.VisionImage> images(List<AgentFrames.Frame> samples, Map<String, Evidence> evidence) {
@@ -342,7 +437,7 @@ class AgentRecognitionEngine {
         String depth = switch (profile) {
             case FAST -> "Prefer the timed speech candidate for unburned subtitles. Correct it using visible evidence if available. Leave explanation and terms empty.";
             case BALANCED -> "Compare speech, OCR and the frames. Put a brief explanation or up to two teachable expressions in a cue when useful.";
-            case PRECISE -> "Compare alternate spellings, interrupted phrases and gaps. Explain an idiom or usage in context when helpful, with up to three terms.";
+            case PRECISE, ULTRA -> "Compare alternate spellings, interrupted phrases and gaps. Explain an idiom or usage in context when helpful, with up to three terms.";
         };
         var observed = new ArrayList<Evidence>();
         observed.addAll(observations.speech().stream().limit(MAX_OBSERVATIONS).toList());
@@ -405,6 +500,13 @@ class AgentRecognitionEngine {
                 .sorted(Comparator.comparingLong(Evidence::startMs)).map(Evidence::text).toList());
         if (!related(original, combinedText, true)) supported.removeIf(source -> !"FRAME".equals(source.kind()));
         if (supported.isEmpty()) return null;
+        // A frame must not launder an unrelated transcript by adding a bogus speech citation.
+        if (supported.stream().allMatch(e -> e.kind().equals("FRAME"))) {
+            for (var id : item.path("evidence")) {
+                var source = available.get(id.asText());
+                if (source != null && !source.kind().equals("FRAME")) return null;
+            }
+        }
         boolean hasFrame = supported.stream().anyMatch(source -> "FRAME".equals(source.kind()));
         boolean hasTextEvidence = supported.stream().anyMatch(source -> !"FRAME".equals(source.kind()));
         long firstEvidence = supported.stream().mapToLong(Evidence::startMs).min().orElseThrow();
@@ -443,8 +545,8 @@ class AgentRecognitionEngine {
         for (var item : speech) {
             String text = SpeechText.dialogue(item.text());
             if (text.isEmpty()) continue;
-            var cited = proposed.stream().filter(cue -> cue.evidence().contains(item)
-                    || comparable(cue.text()).equals(comparable(item.text())))
+            var cited = all.stream().filter(cue -> overlap(item.startMs(),item.endMs(),cue.startMs(),cue.endMs()) > 0
+                    && (cue.evidence().contains(item) || comparable(cue.text()).equals(comparable(item.text()))))
                     .sorted(Comparator.comparingLong(Cue::startMs)).toList();
             long covered = 0;
             long last = item.startMs();
@@ -457,7 +559,13 @@ class AgentRecognitionEngine {
                 }
             }
             boolean heard = covered * 4 >= (item.endMs() - item.startMs()) * 3;
-            if (!heard) {
+            String original = comparable(text);
+            int returned = cited.stream().map(c -> comparable(c.text())).distinct().mapToInt(String::length).sum();
+            boolean truncated = original.length() >= 12 && returned * 3 < original.length() * 2;
+            if (!heard || truncated) {
+                // Discard fragments of this one observation, but preserve other speakers and merged lines.
+                all.removeIf(c -> cited.contains(c) && original.contains(comparable(c.text()))
+                        && c.evidence().stream().noneMatch(e -> "ASR".equals(e.kind()) && !e.equals(item)));
                 all.add(new Cue(item.startMs(), item.endMs(), text, "", UNKNOWN_SPEAKER,
                         List.of(item), true, "", List.of()));
             }
@@ -480,7 +588,7 @@ class AgentRecognitionEngine {
         var terms = switch (profile) {
             case FAST -> List.<Term>of();
             case BALANCED -> cue.terms().stream().limit(2).toList();
-            case PRECISE -> cue.terms();
+            case PRECISE, ULTRA -> cue.terms();
         };
         Map<String, Object> metadata = Map.of("agent", Map.of("profile", profile.name(), "needsReview", cue.uncertain(),
                 "secondPass", secondPass, "explanation", explanation, "terms", terms));

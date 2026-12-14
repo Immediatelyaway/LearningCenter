@@ -63,7 +63,7 @@ class WhisperAsrAdapter {
     List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String languageTag,
                                                   Runnable checkCancelled, Long excerptOffset) throws InterruptedException {
         if (!configured()) throw failure("ASR_UNAVAILABLE", "本地 Whisper 未配置");
-        return transcribeWindow(media, from, to, languageTag, checkCancelled, excerptOffset,
+        return transcribeWindow(media, from, to, languageTag, checkCancelled, excerptOffset, 0,
                 (audio, language) -> request(audio, language, checkCancelled));
     }
 
@@ -83,8 +83,15 @@ class WhisperAsrAdapter {
                                                          Runnable checkCancelled, ProviderService.Connection config,
                                                          String modelId, OpenAiClient.UsageContext usage,
                                                          Long excerptOffset) throws InterruptedException {
-        return transcribeWindow(media, from, to, languageTag, checkCancelled, excerptOffset,
+        return transcribeWindow(media, from, to, languageTag, checkCancelled, excerptOffset, 0,
                 (audio, language) -> remote.transcribe(config, modelId, language, audio, usage, checkCancelled));
+    }
+
+    // Change the decoder alignment without processing audio outside the requested interval.
+    List<RecognitionEngine.RawSegment> verify(Path media, long from, long to, String language,
+                                               Runnable cancel, Long offset) throws InterruptedException {
+        return transcribeWindow(media, from, to, language, cancel, offset, 640,
+                (audio, tag) -> request(audio, tag, cancel));
     }
 
     @FunctionalInterface
@@ -93,7 +100,7 @@ class WhisperAsrAdapter {
     }
 
     private List<RecognitionEngine.RawSegment> transcribeWindow(Path media, long from, long to, String languageTag,
-                                                               Runnable checkCancelled, Long excerptOffset, AudioRequest request)
+                                                               Runnable checkCancelled, Long excerptOffset, int padding, AudioRequest request)
             throws InterruptedException {
         String language = Locale.forLanguageTag(languageTag).getLanguage();
         if (language.equals("yue")) language = "zh";
@@ -101,12 +108,15 @@ class WhisperAsrAdapter {
         try {
             audio = Files.createTempFile("lingua-recognition-", ".wav");
             long offset = excerptOffset == null ? 0 : excerptOffset;
-            extract(media, audio, from - offset, to - offset, checkCancelled, excerptOffset != null);
+            extract(media, audio, from - offset, to - offset, checkCancelled, excerptOffset != null, padding);
             checkCancelled.run();
             if (Files.size(audio) <= 96) return List.of();
             JsonNode transcript = request.send(audio, language);
             checkCancelled.run();
-            return parse(transcript, from, to);
+            if (padding == 0) return parse(transcript, from, to);
+            return parse(transcript, from - padding, to).stream().filter(row -> row.endMs() > from)
+                    .map(row -> new RecognitionEngine.RawSegment(row.id(), Math.max(from,row.startMs()),
+                            row.endMs(),row.text(),row.source(),row.evidence())).toList();
         } catch (IOException ex) {
             throw failure("ASR_IO_FAILED", "无法处理临时音频或读取识别结果");
         } finally {
@@ -117,12 +127,14 @@ class WhisperAsrAdapter {
         }
     }
 
-    private void extract(Path media, Path audio, long from, long to, Runnable checkCancelled, boolean excerpt)
+    private void extract(Path media, Path audio, long from, long to, Runnable checkCancelled, boolean excerpt, int padding)
             throws IOException, InterruptedException {
         var command = new java.util.ArrayList<>(List.of(ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", seconds(from),
                 "-protocol_whitelist", "file,pipe"));
         if (excerpt) command.addAll(List.of("-f", "mov", "-enable_drefs", "0"));
-        command.addAll(List.of("-i", media.toString(), "-t", seconds(to - from), "-map", "0:a:0", "-vn", "-ac", "1",
+        command.addAll(List.of("-i", media.toString(), "-t", seconds(to - from + padding)));
+        if (padding > 0) command.addAll(List.of("-af","adelay=" + padding + ":all=1"));
+        command.addAll(List.of("-map", "0:a:0", "-vn", "-ac", "1",
                 "-ar", "16000", "-c:a", "pcm_s16le", audio.toString()));
         var process = new ProcessBuilder(command)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)

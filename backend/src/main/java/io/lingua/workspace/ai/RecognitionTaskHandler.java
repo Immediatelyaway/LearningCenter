@@ -67,7 +67,9 @@ class RecognitionTaskHandler implements TaskHandler {
         long end = task.input().path("endMs").asLong();
         long total = end - request.startMs();
         boolean excerpt = task.input().path("audioExcerpt").asBoolean();
-        var source = excerpt ? recognitionAudio.require(task.id()) : media.original(task.userId(), task.resourceId());
+        var source = excerpt ? recognitionAudio.require(task.id())
+                : task.input().path("linkedVideo").asBoolean() ? recognition.linkedSource(task.userId(), task.resourceId())
+                : media.original(task.userId(), task.resourceId());
         var context = new RecognitionEngine.Context(Long.toString(task.id()), source,
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
         if (intelligent) runAgent(execution, request, context, track, total);

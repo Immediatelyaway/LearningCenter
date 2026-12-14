@@ -25,6 +25,20 @@ function bridge(name: 'linguaLocalMedia' | 'linguaLocalFiles' | 'linguaLocalAudi
 
 export const desktopLocalMedia = Boolean(bridge())
 export const desktopLocalFiles = Boolean(bridge('linguaLocalFiles'))
+export async function localRecognitionDuration(account:string, video:LinkedMedia) {
+  const ms = await bridge('linguaLocalAudio')?.postMessage({
+    action:'recognitionDuration', account, key:video.localFileKey, sizeBytes:video.sizeBytes,
+  })
+  return typeof ms==='number' && Number.isSafeInteger(ms) && ms>0 ? ms : 0
+}
+
+export async function authorizeLocalRecognition(account:string, video:LinkedMedia) {
+  const allowed = await bridge('linguaLocalAudio')?.postMessage({
+    action:'authorizeRecognition', account, key:video.localFileKey, sizeBytes:video.sizeBytes,
+  })
+  if (allowed!==true) throw new Error('请重新关联本地视频后再识别。')
+}
+
 export const desktopAudioExcerpt = Boolean(bridge('linguaLocalAudio'))
 const isLocalUrl = (url: unknown): url is string =>
   typeof url==='string' && /^http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+$/i.test(url)

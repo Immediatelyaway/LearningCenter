@@ -137,6 +137,23 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         let existing = resolve(account: account, key: key, size: expectedSize)
+        if message.name == "linguaLocalAudio", action == "recognitionDuration" {
+            guard let existing, existing.isFileURL else { replyHandler(nil, "请重新关联本地视频。"); return }
+            Task {
+                let duration = await Task.detached { EmbeddedService.durationMs(existing) }.value
+                replyHandler(duration ?? 0, nil)
+            }
+            return
+        }
+        if message.name == "linguaLocalAudio", action == "authorizeRecognition" {
+            guard let existing, existing.isFileURL else { replyHandler(nil, "请重新关联本地视频。"); return }
+            do {
+                let grant = EmbeddedService.grants.appendingPathComponent(account + "-" + key.lowercased())
+                try Data(existing.resolvingSymlinksInPath().path.utf8).write(to: grant, options: .atomic)
+                replyHandler(true, nil)
+            } catch { replyHandler(nil, "无法授权读取已关联的视频。") }
+            return
+        }
         if message.name == "linguaLocalCover", action == "firstFrame" {
             guard let existing else { replyHandler(NSNull(), nil); return }
             // Only one decoder at a time, even when a folder contains many long videos.

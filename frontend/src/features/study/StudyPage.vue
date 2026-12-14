@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { lite } from '../../app/edition'
+import { lite, embedded } from '../../app/edition'
 import { uniqueId } from '../../app/uniqueId'
 import AgentPage from '../agent/AgentPage.vue'
 import { playbackDefaults } from '../settings/preferenceOptions'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
-import { Captions, ChevronLeft, CircleAlert, Crosshair, Download, ImagePlus, LayoutTemplate, ListChecks, NotebookPen, Pencil, Maximize, Minimize, Pause, Play, Plus, Repeat2, RotateCcw, RotateCw, ScanLine, Search, SkipBack, SkipForward, Sparkles, Rows3, Volume2, X } from 'lucide-vue-next'
+import { FileInput, Captions, ChevronLeft, CircleAlert, Crosshair, Download, ImagePlus, LayoutTemplate, ListChecks, NotebookPen, Pencil, Maximize, Minimize, Pause, Play, Plus, Repeat2, RotateCcw, RotateCw, ScanLine, Search, SkipBack, SkipForward, Sparkles, Rows3, Volume2, X } from 'lucide-vue-next'
 import { api, apiPath, query } from '../../api/http'
-import { desktopAudioExcerpt, desktopLocalMedia, extractLocalAudio } from '../../app/localMedia'
+import { authorizeLocalRecognition, localRecognitionDuration, desktopAudioExcerpt, desktopLocalMedia, extractLocalAudio } from '../../app/localMedia'
 import { useSession } from '../../stores/session'
 import { useLibrary } from '../../stores/library'
 import { useNotices } from '../../stores/notices'
@@ -141,12 +141,14 @@ const recognitionStates = ['QUEUED','RUNNING','CANCEL_REQUESTED']
 const recognitionTerminal: Record<string,string> = { TASK_SUCCEEDED:'SUCCEEDED',TASK_FAILED:'FAILED',TASK_CANCELLED:'CANCELLED' }
 const agentStages = [
   ['AGENT_EVIDENCE', '正在提取语音与画面证据'],
+  ['AGENT_VERIFY', '正在用 Whisper 复核时间和对白'],
   ['AGENT_RECOGNITION', '正在整理字幕与人物对白'],
   ['AGENT_REVIEW', '正在复核疑点'],
   ['TRANSLATION', '正在生成译文'],
 ] as const
 const recognitionRunning = computed(() => recognitionStates.includes(recognitionStatus.value))
-const speechOnly = computed(() => isAudio.value || !!video.value?.localFileKey)
+const nativeVideo = computed(() => embedded && desktopAudioExcerpt && !!video.value?.localFileKey && !isAudio.value)
+const speechOnly = computed(() => isAudio.value || (!!video.value?.localFileKey && !nativeVideo.value))
 const currentRecognitionStage = computed(() => speechOnly.value && recognitionStage.value==='AGENT_EVIDENCE'
   ? '正在分段转写音频' : speechOnly.value && recognitionStage.value==='AGENT_RECOGNITION'
     ? '正在校对文字与断句' : agentStages.find(([stage])=>stage===recognitionStage.value)?.[1] ?? '正在识别中')
@@ -327,8 +329,10 @@ const recognizedSpokenLanguage = ref('en')
 const engineMode = ref('ASR')
 const textModels = ref<{ id: string; name: string; provider: string; protocol: string; capabilities: string[] }[]>([])
 const translatorModels = computed(() => textModels.value.filter(model => model.capabilities.some(value => ['TEXT', 'TRANSLATION'].includes(value))))
+const advancedRecognition = ref(false)
+const voicePass = computed(() => speechOnly.value || agentStrength.value==='FAST')
 const agentModels = computed(() => textModels.value.filter(model => model.protocol==='OPENAI_COMPATIBLE'
-  && (speechOnly.value || model.capabilities.includes('VISION')) && model.capabilities.includes('TEXT')))
+  && (voicePass.value || model.capabilities.includes('VISION')) && model.capabilities.includes('TEXT')))
 const asrModels = computed(() => textModels.value.filter(model => model.protocol==='OPENAI_COMPATIBLE' && model.capabilities.includes('ASR')))
 const modelLoadError = ref(false)
 const freeTranslation = 'free'
@@ -340,6 +344,13 @@ function defaultTranslationSource() {
 }
 const agentModelId = ref('')
 const agentStrength = ref<AgentStrength>('BALANCED')
+const selectedAgent = computed(() => agentModels.value.find(m=>m.id===agentModelId.value))
+watch(agentStrength, () => {
+  if (!selectedAgent.value) {
+    agentModelId.value = agentModels.value.length===1 ? agentModels.value[0].id : ''
+    if (!agentModelId.value) advancedRecognition.value = true
+  }
+})
 const sourceLanguage = ref('en')
 const targetLanguage = ref('')
 const sourceOptions = computed(() => recognitionMethod.value === 'TESSERACT'
@@ -1144,7 +1155,7 @@ async function openAi() {
   const linked = !!video.value?.localFileKey
   if (recognitionRunning.value) { progressOpen.value = true; return }
   if (linked && !desktopAudioExcerpt) { notices.show('请用新版映语桌面版截取音轨并识别。'); return }
-  if (linked && !media.value?.url) { notices.show('请先重新定位可访问的本地源文件。'); return }
+  if (linked && !nativeVideo.value && !media.value?.url) { notices.show('请先重新定位可访问的本地源文件。'); return }
   const request = ++capabilityRequest
   aiOpen.value = true
   capsError.value = false
@@ -1154,6 +1165,7 @@ async function openAi() {
   modelLoadError.value = false
   translateEnabled.value = false
   translationModelId.value = agentModelId.value = asrModelId.value = agentSpeechId.value = targetLanguage.value = ''
+  advancedRecognition.value = false
   agentStrength.value = 'BALANCED'
   const preferences=session.preferences.preferences
   recognitionDefaults.value = recognitionPreferences(preferences.recognition)
@@ -1168,11 +1180,17 @@ async function openAi() {
   rangeMode.value = 'whole'
   recognitionStart.value = formatTimecode(current.value)
   recognitionEnd.value = ''
-  if (linked && totalTime.value > 3_600_000) {
+  if (linked && !nativeVideo.value && totalTime.value > 3_600_000) {
     rangeMode.value = 'custom'
     recognitionEnd.value = formatTimecode(Math.min(Math.floor(current.value) + 3_600_000, totalTime.value))
   }
   recognitionFeedback.value = ''
+  if (nativeVideo.value && !totalTime.value && video.value && session.user) {
+    const length = await localRecognitionDuration(session.user.id,video.value).catch(()=>0)
+    if (request !== capabilityRequest || !aiOpen.value) return
+    if (!totalTime.value) duration.value = length
+    if (!totalTime.value) recognitionFeedback.value = '无法读取视频时长，请重新关联源文件后重试。'
+  }
   let supported: RecognitionCapabilities
   try {
     supported = await api<RecognitionCapabilities>('/ai/recognition-capabilities')
@@ -1206,19 +1224,23 @@ async function openAi() {
     modelBindings.value = bindings
     if (asrModels.value.some(model => model.id === bindings.ASR)) asrModelId.value = bindings.ASR
     agentSpeechId.value = supported.whisperEnabled ? 'whisper' : asrModelId.value
+    if (!speechOnly.value && !agentModels.value.length && supported.whisperEnabled &&
+        textModels.value.some(m=>m.protocol==='OPENAI_COMPATIBLE' && m.capabilities.includes('TEXT'))) agentStrength.value='FAST'
     const preferredModel = speechOnly.value ? preferences.audioRecognitionModelId ?? preferences.recognitionModelId : preferences.recognitionModelId
     if (typeof preferredModel==='string' && agentModels.value.some(model=>model.id===preferredModel)) {
       agentModelId.value=preferredModel
-    }
+    } else if (agentModels.value.length===1 && preferredModel===undefined) agentModelId.value=agentModels.value[0].id
+    if (asrModels.value.length===1 && !agentSpeechId.value) agentSpeechId.value=asrModels.value[0].id
+    advancedRecognition.value = (!agentModelId.value && !!agentModels.value.length) || (speechOnly.value && !agentSpeechId.value)
   } catch {
     if (request !== capabilityRequest || !aiOpen.value) return
     modelLoadError.value = true
   }
   caps.value = supported
   const providerPreferred = recognitionDefaults.value.speechEngine === 'OPENAI_ASR' && supported.providerAsrEnabled
-  recognitionMethod.value = speechOnly.value && route.query.recognize==='audio' && supported.agentEnabled ? 'AGENT'
+  recognitionMethod.value = supported.agentEnabled ? 'AGENT'
     : providerPreferred ? 'OPENAI_ASR' : supported.whisperEnabled ? 'WHISPER'
-    : supported.providerAsrEnabled ? 'OPENAI_ASR' : supported.ocrEnabled ? 'TESSERACT' : supported.agentEnabled ? 'AGENT' : 'TEST'
+    : supported.providerAsrEnabled ? 'OPENAI_ASR' : supported.ocrEnabled ? 'TESSERACT' : 'TEST'
 }
 let idempotency = ''
 let submittedRecognition = ''
@@ -1230,7 +1252,7 @@ async function recognize(confirmed?: Track) {
   const start = rangeMode.value === 'current' ? Math.round(current.value)
     : rangeMode.value === 'custom' ? parseTimecode(recognitionStart.value) : 0
   const limit = rangeMode.value === 'custom' && recognitionEnd.value.trim() ? parseTimecode(recognitionEnd.value) : null
-  if (start === undefined || limit === undefined || (limit ?? duration.value) <= start || (limit ?? 0) > duration.value) {
+  if (start === undefined || limit === undefined || (limit ?? totalTime.value) <= start || (limit ?? 0) > totalTime.value) {
     recognitionFeedback.value = '请选择有效时段，结束时间须晚于开始时间且在媒体时长内。'
     return
   }
@@ -1245,7 +1267,7 @@ async function recognize(confirmed?: Track) {
     return
   }
   if (agent && !agentModels.value.some(model=>model.id===agentModelId.value)) {
-    recognitionFeedback.value = speechOnly.value ? '请先选择文本基座模型。' : '请先选择支持图像输入和文本生成的基座模型。'
+    recognitionFeedback.value = voicePass.value ? '请先选择文本基座模型。' : '请先选择支持图像输入和文本生成的基座模型。'
     return
   }
   if (translate && (!targetLanguage.value || targetLanguage.value===sourceLanguage.value)) {
@@ -1261,7 +1283,8 @@ async function recognize(confirmed?: Track) {
   const request = generation
   const account = session.user?.id
   const end = resource?.localFileKey ? limit ?? (resource.durationMs || totalTime.value) : limit
-  if (resource?.localFileKey && (!end || end <= start || end - start > 3_600_000)) {
+  const directVideo = nativeVideo.value && agent
+  if (resource?.localFileKey && (!end || end <= start || (!directVideo && end - start > 3_600_000))) {
     recognitionFeedback.value = '桌面音轨单次最多识别 60 分钟，请指定更短的时段。'
     return
   }
@@ -1273,7 +1296,7 @@ async function recognize(confirmed?: Track) {
   const remembered = {
     ...(method!=='TESSERACT' && method!=='TEST' ? {recognitionSourceLanguage:sourceLanguage.value} : {}),
     ...(translate ? {translationTargetLanguage:targetLanguage.value} : {}),
-    ...(audioAgent.value ? {audioRecognitionModelId:agentModelId.value} : agent ? {recognitionModelId:agentModelId.value} : {}),
+    ...(audioAgent.value ? {audioRecognitionModelId:agentModelId.value} : agent && selectedAgent.value?.capabilities.includes('VISION') ? {recognitionModelId:agentModelId.value} : {}),
   }
   const body = {
     learningLanguage: sourceLanguage.value,
@@ -1297,7 +1320,10 @@ async function recognize(confirmed?: Track) {
   recognitionPending.value = true
   try {
     let payload: typeof body | FormData = body
-    if (resource?.localFileKey && account && end) {
+    if (directVideo && resource && account) {
+      await authorizeLocalRecognition(account,resource)
+      if (session.user?.id !== account || request !== generation) return
+    } else if (resource?.localFileKey && account && end) {
       const audio = await extractLocalAudio(account,resource,start,end)
       if (session.user?.id !== account || request !== generation) return
       const form = new FormData()
@@ -1366,9 +1392,7 @@ function highlight(text: string) {
         </div>
       </div>
       <div class="heading-actions">
-        <UiButton v-if="video && !isAudio" @click="layoutOpen=true"><LayoutTemplate :size="16" /> 更改布局</UiButton>
-        <UiButton :disabled="recognitionRunning" @click="importOpen=true"><Captions :size="16" /> 导入字幕</UiButton>
-        <UiButton variant="primary" @click="openAi"><Captions :size="16" /> {{ recognitionRunning ? '识别进度' : '字幕识别' }}</UiButton>
+        <UiButton v-if="video && !isAudio" variant="icon" title="更改布局" aria-label="更改布局" @click="layoutOpen=true"><LayoutTemplate :size="17" /></UiButton>
         <UiButton v-if="video" variant="icon" :aria-label="studyFullscreen?'退出工作台全屏':'工作台全屏'" :title="studyFullscreen?'退出工作台全屏':'工作台全屏'"
           :aria-pressed="studyFullscreen" @click="studyFullscreen=!studyFullscreen"><component :is="studyFullscreen?Minimize:Maximize" :size="17" /></UiButton>
       </div>
@@ -1493,23 +1517,26 @@ function highlight(text: string) {
           </TabsContent>
           <TabsContent value="captions" force-mount v-show="sideTab==='captions'" class="study-sidebar-page captions-page">
             <section class="caption-panel" aria-label="字幕面板">
-              <div v-if="track" class="caption-tools">
-                <div class="caption-tool-row caption-search-row">
+              <div class="caption-tools">
+                <div v-if="track" class="caption-tool-row caption-search-row">
                   <div class="search-bar"><Search :size="15" /><input v-model="find" aria-label="当前字幕搜索" placeholder="搜索字幕或笔记" /></div>
                   <UiButton variant="icon" title="新增字幕" aria-label="新增字幕" :disabled="recognitionRunning" @click="openEdit()"><Plus :size="17" /></UiButton>
                   <UiButton variant="icon" :aria-pressed="selectionMode" :title="selectionMode?'完成选择':'选择'" :aria-label="selectionMode?'完成选择':'选择'" @click="selectionMode=!selectionMode; editingSelection=[]"><ListChecks :size="16" /></UiButton>
                 </div>
                 <div class="caption-tool-row caption-filters">
-                  <UiSelect v-model="cueFilter" aria-label="字幕筛选">
+                  <UiSelect v-if="track" v-model="cueFilter" aria-label="字幕筛选">
                     <option value="all">全部条目</option>
                     <option value="favorites">已收藏</option>
                     <option value="notes">有笔记</option>
                     <option value="untranslated">无译文</option>
                   </UiSelect>
-                  <UiSelect v-model="sidebarDisplay" aria-label="侧栏字幕语言"><option value="BILINGUAL">双语</option><option value="LEARNING">原文</option><option value="NATIVE">译文</option></UiSelect>
+                  <UiSelect v-if="track" v-model="sidebarDisplay" aria-label="侧栏字幕语言"><option value="BILINGUAL">双语</option><option value="LEARNING">原文</option><option value="NATIVE">译文</option></UiSelect>
+                  <span v-if="!track" class="muted">字幕</span>
                   <div class="caption-follow-actions">
-                    <UiButton variant="icon" title="自动跟随" aria-label="自动跟随" :aria-pressed="follow" @click="follow=!follow; follow && scrollToCue()"><ScanLine :size="16" /></UiButton>
-                    <UiButton variant="icon" title="回到当前字幕" aria-label="回到当前字幕" :disabled="!sidebarCue" @click="scrollToCue"><Crosshair :size="16" /></UiButton>
+                    <UiButton variant="icon" title="导入字幕" aria-label="导入字幕" :disabled="recognitionRunning" @click="importOpen=true"><FileInput :size="16" /></UiButton>
+                    <UiButton variant="icon" :title="recognitionRunning?'识别进度':'字幕识别'" :aria-label="recognitionRunning?'识别进度':'字幕识别'" @click="openAi"><Sparkles :size="16" /></UiButton>
+                    <UiButton v-if="track" variant="icon" title="自动跟随" aria-label="自动跟随" :aria-pressed="follow" @click="follow=!follow; follow && scrollToCue()"><ScanLine :size="16" /></UiButton>
+                    <UiButton v-if="track" variant="icon" title="回到当前字幕" aria-label="回到当前字幕" :disabled="!sidebarCue" @click="scrollToCue"><Crosshair :size="16" /></UiButton>
                   </div>
                 </div>
                 <div v-if="selectionMode" class="caption-tool-row caption-filters"><small>已选 {{ editingSelection.length }} 条</small><UiButton size="small" :disabled="editingSelection.length!==1" @click="batchPanel('SPLIT')">拆分</UiButton><UiButton size="small" :disabled="editingSelection.length<2 || !selectionTrack" @click="batchPanel('MERGE')">合并</UiButton></div>
@@ -1517,7 +1544,7 @@ function highlight(text: string) {
           <div v-if="recognitionRunning" class="recognition-progress">
             <button class="bare-link" type="button" @click="progressOpen=true"><span>{{ recognitionProgressText }}</span></button>
           </div>
-          <div v-if="!trackId" class="caption-empty"><EmptyState :icon="Captions" title="还没有字幕" message="导入字幕后可查词、定位和编辑。"><UiButton :disabled="recognitionRunning" @click="importOpen=true">导入字幕</UiButton><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
+          <div v-if="!trackId" class="caption-empty"><EmptyState :icon="Captions" title="还没有字幕" message="使用上方图标导入或识别字幕。"><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
           <div v-else-if="!filtered.length" class="caption-empty muted">{{ loadingRows ? '正在读取字幕…' : find || cueFilter!=='all' ? '没有匹配的字幕' : '暂无字幕条目' }}</div>
           <div v-show="!!filtered.length" ref="list" class="caption-list">
             <div v-for="group in captionGroups" :key="group[0]?.resourceId" :class="{ 'favorite-cue-group':group.length>1 }">
@@ -1730,65 +1757,74 @@ function highlight(text: string) {
         <div class="recognition-form" :class="{ 'recognition-form-columns':rangeMode==='custom' }">
           <div class="form-stack recognition-settings">
             <label>识别方式<UiSelect v-model="recognitionMethod">
+              <option value="AGENT" :disabled="!caps.agentEnabled">智能体识别（推荐）{{ !caps.agentEnabled ? ' · 未启用' : '' }}</option>
               <option value="WHISPER" :disabled="!caps.whisperEnabled">{{ video?.localFileKey ? '语音识别（Whisper）' : '本地语音识别（Whisper）' }}{{ !caps.whisperEnabled ? ' · 未启用' : '' }}</option>
               <option value="OPENAI_ASR" :disabled="!caps.providerAsrEnabled">供应商语音识别{{ !caps.providerAsrEnabled ? ' · 未配置模型' : '' }}</option>
               <option v-if="!isAudio && !video?.localFileKey" value="TESSERACT" :disabled="!caps.ocrEnabled">画面文字识别（传统 OCR）{{ !caps.ocrEnabled ? ' · 未启用' : '' }}</option>
-              <option value="AGENT" :disabled="!caps.agentEnabled">智能体识别{{ !caps.agentEnabled ? ' · 未启用' : '' }}</option>
               <option v-if="caps.testEngineEnabled" value="TEST">测试引擎</option>
             </UiSelect></label>
-            <template v-if="audioAgent">
-              <label>语音转写<UiSelect v-model="agentSpeechId" required>
-                <option value="" disabled>选择转写模型</option>
-                <option v-if="caps.whisperEnabled" value="whisper">本地 Whisper · {{ caps.whisperModel }}</option>
-                <option v-for="model in asrModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
-              </UiSelect></label>
-              <p class="muted">{{ video?.localFileKey ? '桌面版仅提交所选时段的临时音轨，单次最多 60 分钟。' : '' }}<template v-if="agentSpeechId && agentSpeechId!=='whisper'">所选语音供应商将收到音频片段。{{caps.whisperEnabled?'若转写接口不存在，将自动改用本地 Whisper。':''}}</template>基座模型根据转写文字和时间戳校对、断句。</p>
+            <template v-if="recognitionMethod==='AGENT'">
+              <AgentRecognitionControls v-model:strength="agentStrength" :audio-only="speechOnly" :disabled="recognitionPending" :whisper="caps.whisperEnabled" />
+              <p v-if="selectedAgent" class="muted agent-disclosure">{{ selectedAgent.name }} · {{ selectedAgent.provider }} 将接收{{ voicePass ? '转写文字和时间戳' : '抽取的画面和候选字幕' }}。<template v-if="audioAgent && agentSpeechId && agentSpeechId!=='whisper'">语音供应商将接收所选音轨。</template></p>
+              <RouterLink v-if="!agentModels.length" aria-label="配置基座模型" class="bare-link" to="/settings/ai?view=provider" @click="aiOpen=false">配置{{ voicePass ? '文本' : '视觉' }}模型</RouterLink>
+              <button type="button" class="bare-link agent-options" :aria-expanded="advancedRecognition" @click="advancedRecognition=!advancedRecognition">{{ advancedRecognition ? '收起选项' : '模型、语言与识别范围' }}</button>
             </template>
             <p v-else-if="video?.localFileKey" class="muted">桌面版仅提交所选时段的音轨。{{ recognitionMethod==='OPENAI_ASR' ? '映语服务会将音频发往所选供应商。' : '映语服务使用 Whisper 处理临时音频。' }}</p>
             <p v-else-if="recognitionMethod==='TEST'" class="test-engine-label">测试引擎会生成固定样例字幕。</p>
             <p v-else-if="recognitionMethod==='TESSERACT'" class="muted">使用本地 Tesseract 读取指定区域内的烧录字幕。</p>
             <p v-else-if="recognitionMethod==='OPENAI_ASR'" class="muted">提交后，选中范围的音轨会发送至所选供应商。</p>
-            <p v-else-if="recognitionMethod==='AGENT'" class="muted">基座模型会收到所选片段的抽帧和候选字幕，并根据证据整理对白。</p>
             <p v-else class="muted">使用 {{ caps.whisperModel }} 在本地从音轨生成字幕。</p>
-            <div class="form-columns">
-              <label>源语言<UiSelect v-model="sourceLanguage"><option v-for="[tag, label] in sourceOptions" :key="tag" :value="tag">{{ label }}</option></UiSelect></label>
-              <label v-if="recognitionMethod!=='TEST'" class="inline-field translation-toggle"><input v-model="translateEnabled" type="checkbox" /> 翻译字幕</label>
-            </div>
-            <template v-if="recognitionMethod==='OPENAI_ASR'">
-              <label>语音模型<UiSelect v-model="asrModelId" required>
-                <option value="" disabled>请选择带时间戳的语音模型</option>
-                <option v-for="model in asrModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
+            <div v-show="recognitionMethod!=='AGENT' || advancedRecognition" class="form-stack">
+              <label v-if="recognitionMethod==='AGENT' && agentModels.length">基座模型<UiSelect v-model="agentModelId" aria-label="基座模型">
+                <option disabled value="">选择已配置的模型</option>
+                <option v-for="model in agentModels" :key="model.id" :value="model.id">{{ model.name }} · {{ model.provider }}</option>
               </UiSelect></label>
-              <RouterLink v-if="!asrModels.length" to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置语音模型</RouterLink>
-            </template>
-            <div v-if="recognitionMethod==='TESSERACT'" class="form-columns">
-              <label>字幕区域<UiSelect v-model="recognitionDefaults.ocrRegion"><option v-for="[value,label] in ocrRegions" :key="value" :value="value">{{ label }}</option></UiSelect></label>
-              <label>抽帧频率<UiSelect v-model="recognitionDefaults.ocrFps"><option v-for="rate in ocrRates" :key="rate" :value="rate">每秒 {{ rate }} 帧</option></UiSelect></label>
-            </div>
-            <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',OCR:'画面文字（OCR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
-            <AgentRecognitionControls v-if="recognitionMethod==='AGENT'" v-model:model-id="agentModelId" v-model:strength="agentStrength"
-              :models="agentModels" :audio-only="speechOnly" :disabled="recognitionPending" />
-            <template v-if="recognitionMethod!=='TEST' && translateEnabled">
-              <div :class="{ 'form-columns':recognitionMethod!=='AGENT' }">
-                <label>目标语言<UiSelect v-model="targetLanguage" required>
-                  <option value="" disabled>请选择目标语言</option>
-                  <option v-for="[tag, label] in subtitleLanguages" :key="tag" :value="tag" :disabled="tag===sourceLanguage">{{ label }}</option>
+              <template v-if="audioAgent">
+                <label>语音转写<UiSelect v-model="agentSpeechId" required>
+                  <option value="" disabled>选择转写模型</option>
+                  <option v-if="caps.whisperEnabled" value="whisper">本地 Whisper · {{ caps.whisperModel }}</option>
+                  <option v-for="model in asrModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
                 </UiSelect></label>
-                <label v-if="recognitionMethod!=='AGENT'">翻译源<UiSelect v-model="translationModelId" required>
-                  <option value="" disabled>请选择翻译源</option>
-                  <option v-for="model in translatorModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
-                  <option v-if="caps.freeTranslationEnabled" :value="freeTranslation">免费翻译（MyMemory）</option>
-                </UiSelect></label>
-              </div>
-              <p v-if="recognitionMethod==='AGENT'" class="muted">译文由基座模型随字幕一起生成。</p>
-              <template v-else>
-                <p v-if="translationModelId===freeTranslation" class="muted">字幕文本会发送至 MyMemory，免费额度有限。</p>
-                <p v-else-if="translationModelId" class="muted">识别后的字幕文本会发送至所选翻译服务。</p>
-                <RouterLink to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置翻译源及 API</RouterLink>
+                <p class="muted">{{ video?.localFileKey ? '桌面版仅提交所选时段的临时音轨，单次最多 60 分钟。' : '' }}<template v-if="agentSpeechId && agentSpeechId!=='whisper'">所选语音供应商将收到音频片段。{{caps.whisperEnabled?'若转写接口不存在，将自动改用本地 Whisper。':''}}</template>基座模型根据转写文字和时间戳校对、断句。</p>
               </template>
-            </template>
-            <p v-if="modelLoadError && (translateEnabled || recognitionMethod==='AGENT' || recognitionMethod==='OPENAI_ASR')" class="error-text">部分模型暂时无法加载。</p>
-            <label>识别范围<UiSelect v-model="rangeMode"><option value="whole">{{ isAudio ? '整段音频' : '整个视频' }}</option><option value="current">从当前播放位置到结尾</option><option value="custom">指定时间范围</option></UiSelect></label>
+              <div class="form-columns">
+                <label>源语言<UiSelect v-model="sourceLanguage"><option v-for="[tag, label] in sourceOptions" :key="tag" :value="tag">{{ label }}</option></UiSelect></label>
+                <label v-if="recognitionMethod!=='TEST'" class="inline-field translation-toggle"><input v-model="translateEnabled" type="checkbox" /> 翻译字幕</label>
+              </div>
+              <template v-if="recognitionMethod==='OPENAI_ASR'">
+                <label>语音模型<UiSelect v-model="asrModelId" required>
+                  <option value="" disabled>请选择带时间戳的语音模型</option>
+                  <option v-for="model in asrModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
+                </UiSelect></label>
+                <RouterLink v-if="!asrModels.length" to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置语音模型</RouterLink>
+              </template>
+              <div v-if="recognitionMethod==='TESSERACT'" class="form-columns">
+                <label>字幕区域<UiSelect v-model="recognitionDefaults.ocrRegion"><option v-for="[value,label] in ocrRegions" :key="value" :value="value">{{ label }}</option></UiSelect></label>
+                <label>抽帧频率<UiSelect v-model="recognitionDefaults.ocrFps"><option v-for="rate in ocrRates" :key="rate" :value="rate">每秒 {{ rate }} 帧</option></UiSelect></label>
+              </div>
+              <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',OCR:'画面文字（OCR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
+              <template v-if="recognitionMethod!=='TEST' && translateEnabled">
+                <div :class="{ 'form-columns':recognitionMethod!=='AGENT' }">
+                  <label>目标语言<UiSelect v-model="targetLanguage" required>
+                    <option value="" disabled>请选择目标语言</option>
+                    <option v-for="[tag, label] in subtitleLanguages" :key="tag" :value="tag" :disabled="tag===sourceLanguage">{{ label }}</option>
+                  </UiSelect></label>
+                  <label v-if="recognitionMethod!=='AGENT'">翻译源<UiSelect v-model="translationModelId" required>
+                    <option value="" disabled>请选择翻译源</option>
+                    <option v-for="model in translatorModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
+                    <option v-if="caps.freeTranslationEnabled" :value="freeTranslation">免费翻译（MyMemory）</option>
+                  </UiSelect></label>
+                </div>
+                <p v-if="recognitionMethod==='AGENT'" class="muted">译文由基座模型随字幕一起生成。</p>
+                <template v-else>
+                  <p v-if="translationModelId===freeTranslation" class="muted">字幕文本会发送至 MyMemory，免费额度有限。</p>
+                  <p v-else-if="translationModelId" class="muted">识别后的字幕文本会发送至所选翻译服务。</p>
+                  <RouterLink to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置翻译源及 API</RouterLink>
+                </template>
+              </template>
+              <p v-if="modelLoadError && (translateEnabled || recognitionMethod==='AGENT' || recognitionMethod==='OPENAI_ASR')" class="error-text">部分模型暂时无法加载。</p>
+              <label>识别范围<UiSelect v-model="rangeMode"><option value="whole">{{ isAudio ? '整段音频' : '整个视频' }}</option><option value="current">从当前播放位置到结尾</option><option value="custom">指定时间范围</option></UiSelect></label>
+            </div>
           </div>
           <section v-if="rangeMode==='custom'" class="form-stack recognition-range" aria-label="识别片段预览">
             <h3>片段预览</h3>
@@ -1805,8 +1841,8 @@ function highlight(text: string) {
         <div ref="recognizeActions" class="dialog-footer">
           <UiButton :disabled="recognitionPending" @click="aiOpen=false">取消</UiButton>
           <UiButton variant="primary" type="submit"
-            :disabled="recognitionPending || (recognitionMethod==='AGENT' && !agentModelId) || (audioAgent && !agentSpeechId)">
-            <Sparkles :size="16" /> {{ recognitionPending && video?.localFileKey ? '准备并提交音轨…' : recognitionMethod==='TEST' ? '启动测试识别' : '开始识别' }}
+            :disabled="recognitionPending || (recognitionMethod==='AGENT' && !selectedAgent) || (audioAgent && !agentSpeechId)">
+            <Sparkles :size="16" /> {{ recognitionPending ? '正在提交…' : recognitionMethod==='TEST' ? '启动测试识别' : '开始识别' }}
           </UiButton>
         </div>
       </form>
@@ -1860,6 +1896,8 @@ function highlight(text: string) {
 .favorite-cue-group { background:var(--surface); border-bottom:1px solid var(--border); }
 .favorite-cue-group .caption-row { border-bottom:0; }
 .favorite-cue-group .caption-row + .caption-row { padding-top:4px; }
+.agent-disclosure { font-size:.82rem; line-height:1.5; overflow-wrap:anywhere; }
+.agent-options { justify-self:start; align-self:flex-start; font-size:.85rem; }
 .caption-follow-actions { display:flex; align-items:center; gap:3px; margin-inline-start:auto; }
 .caption-follow-actions .ui-button.icon { width:29px; height:29px; }
 .caption-row.collapsed .learning-line { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }

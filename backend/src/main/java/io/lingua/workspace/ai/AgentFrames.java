@@ -34,7 +34,21 @@ class AgentFrames {
             var output = new ArrayList<Frame>();
             for (long time : times) {
                 checkCancelled.run();
-                var frame = extract(media, image, time, width, checkCancelled);
+                // A damaged keyframe should not discard all other samples in the same window.
+                Frame frame = null;
+                try {
+                    frame = extract(media, image, time, width, checkCancelled);
+                } catch (IOException failed) {
+                    checkCancelled.run();
+                }
+                if (frame == null && width > 640) {
+                    checkCancelled.run();
+                    try {
+                        frame = extract(media, image, time, 640, checkCancelled);
+                    } catch (IOException failed) {
+                        checkCancelled.run(); // The engine will sample adjacent timestamps.
+                    }
+                }
                 if (frame != null) output.add(frame);
             }
             return output;
