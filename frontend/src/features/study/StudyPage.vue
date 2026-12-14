@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite } from '../../app/edition'
 import { uniqueId } from '../../app/uniqueId'
 import AgentPage from '../agent/AgentPage.vue'
 import { playbackDefaults } from '../settings/preferenceOptions'
@@ -1458,9 +1459,9 @@ function highlight(text: string) {
             <TabsTrigger value="transcript">文字稿</TabsTrigger>
             <TabsTrigger v-if="isAudio" value="overview">音频详情</TabsTrigger>
             <TabsTrigger value="vocabulary">词汇</TabsTrigger>
-            <TabsTrigger v-if="!isAudio" value="agent">智能体</TabsTrigger>
+            <TabsTrigger v-if="!lite && !isAudio" value="agent">智能体</TabsTrigger>
           </TabsList>
-          <TabsContent v-if="agentVisited && !isAudio && video" value="agent" force-mount v-show="sideTab==='agent'" class="study-sidebar-page">
+          <TabsContent v-if="!lite && agentVisited && !isAudio && video" value="agent" force-mount v-show="sideTab==='agent'" class="study-sidebar-page">
             <AgentPage :key="videoId" :visible="sideTab==='agent'" :video-context="{ id:videoId, title:video.title, time:timestamp(current), caption:[active?.learningText,active?.nativeText].filter(Boolean).join('\n') }" />
           </TabsContent>
           <TabsContent value="overview" force-mount v-show="sideTab==='overview'" class="study-sidebar-page overview-page">

@@ -5,31 +5,6 @@ struct WorkspaceOrigin {
     let url: URL
 
     static var hosted: String? { Bundle.main.object(forInfoDictionaryKey:"LinguaOrigin") as? String }
-    let online: Bool
-    init() {
-        // Only a build-time HTTPS origin or loopback may receive native bridge access.
-        if let address = Self.hosted, UserDefaults.standard.string(forKey:"SelectedHost") == address,
-           let trusted = URL(string:address), trusted.scheme == "https", trusted.host != nil {
-            online = true
-            url = trusted
-            return
-        }
-        online = false
-        let fallback = URL(string: "http://127.0.0.1:8088")!
-        let address = UserDefaults.standard.string(forKey: "WorkspaceURL") ?? ""
-        guard let origin = URLComponents(string: address),
-              ["http", "https"].contains(origin.scheme ?? ""),
-              ["127.0.0.1", "localhost", "::1", "[::1]"].contains(origin.host ?? ""),
-              origin.user == nil, origin.password == nil,
-              origin.path == "" || origin.path == "/",
-              origin.query == nil, origin.fragment == nil,
-              let configured = origin.url else {
-            url = fallback
-            return
-        }
-        url = configured
-    }
-
     func contains(_ candidate: URL) -> Bool {
         var address = candidate
         if candidate.scheme == "blob",
@@ -49,8 +24,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private static let backItem = NSToolbarItem.Identifier("back")
     private static let forwardItem = NSToolbarItem.Identifier("forward")
     private static let reloadItem = NSToolbarItem.Identifier("reload")
-    private var origin = WorkspaceOrigin()
-    private var offline: OfflineLibrary?
+    private var origin: WorkspaceOrigin!
+    private let service = EmbeddedService()
     private var lastRestart = Date.distantPast
     private var showingError = false
     private var window: NSWindow!
@@ -68,18 +43,46 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         window.isReleasedWhenClosed = false
         window.center()
         window.setFrameAutosaveName("LinguaWorkspace")
-        openWorkspace()
+        window.title = EmbeddedService.lite ? "映语 · 精简版" : "映语"
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        boot()
+    }
+
+    private func boot() {
+        webView?.stopLoading()
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        localMedia?.discardExcerpts()
+        historyObservations.removeAll()
+        retryURL = nil
+        window.toolbar = nil
+        let loading = NSTextField(labelWithString:"正在打开资料库…")
+        loading.textColor = .secondaryLabelColor
+        loading.font = .systemFont(ofSize:16)
+        let view = NSView()
+        loading.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loading)
+        NSLayoutConstraint.activate([loading.centerXAnchor.constraint(equalTo:view.centerXAnchor),
+                                     loading.centerYAnchor.constraint(equalTo:view.centerYAnchor)])
+        window.contentView = view
+        Task { [self] in
+            do {
+                let url = try await service.start { [weak self] in
+                    self?.webView?.navigationDelegate = nil
+                    self?.webView?.stopLoading()
+                    self?.showFailure("资料库服务已停止")
+                }
+                origin = WorkspaceOrigin(url:url)
+                openWorkspace()
+            } catch { showFailure("无法打开资料库") }
+        }
     }
 
     private func openWorkspace() {
-        let profile = UUID(uuidString: "D3373F74-FC07-4045-923D-93538D85030B")!
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
+        configuration.websiteDataStore = EmbeddedService.store
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.userContentController.addScriptMessageHandler(LoginCredentials(origin: origin), contentWorld: .page, name: "linguaLogin")
-        if !origin.online {
-            configuration.userContentController.addScriptMessageHandler(LoginCredentials(origin: origin), contentWorld: .page, name: "linguaDesktopGuest")
-        }
 
         localMedia = try? LocalMedia(origin: origin)
         if let localMedia {
@@ -120,7 +123,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        window.title = origin.online ? "映语 · 云端工作区" : "映语 · 本机工作区"
         window.contentView = webView
         let toolbar = NSToolbar(identifier: "WorkspaceNavigation")
         toolbar.delegate = self
@@ -141,37 +143,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         checkVersion(manual:false)
     }
 
-    @objc private func openOffline() {
-        if offline == nil { offline = OfflineLibrary() }
-        offline?.open()
-    }
-
-    @objc private func switchService() {
-        guard let remote = WorkspaceOrigin.hosted else { return }
-        let alert = NSAlert()
-        alert.messageText = origin.online ? "切换到本机工作区？" : "连接云端工作区？"
-        alert.informativeText = (origin.online ? "请确保已启动本机映语服务。" : "将连接 "+remote+"。登录、学习记录和模型配置由该服务处理。")
-            + " 工作区之间不会自动迁移数据。请先保存正在编辑的内容。"
-        alert.addButton(withTitle:"切换工作区")
-        alert.addButton(withTitle:"取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        UserDefaults.standard.set(origin.online ? "" : remote, forKey:"SelectedHost")
-        historyObservations.removeAll()
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.stopLoading()
-        localMedia?.discardExcerpts()
-        localMedia?.window = nil
-        retryURL = nil
-        origin = WorkspaceOrigin()
-        openWorkspace()
-    }
-
     @objc private func settings() {
         navigate("model-settings", fallback: "/settings/ai")
     }
 
-    func applicationWillTerminate(_ notification: Notification) { localMedia?.discardExcerpts() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) { service.stop(); localMedia?.discardExcerpts() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
@@ -262,7 +240,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func checkVersion(manual: Bool) {
         let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.0.0"
-        let service = origin.url
+        guard let host = WorkspaceOrigin.hosted, let service = URL(string:host) else { return }
         let url = service.appendingPathComponent("downloads/version.txt")
         Task {
             let alert = NSAlert()
@@ -297,10 +275,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         app.addItem(withTitle: "关于映语", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(withTitle:"检查更新…",action:#selector(checkForUpdates),keyEquivalent:"").target = self
         app.addItem(withTitle:"模型设置…",action:#selector(settings),keyEquivalent:",").target = self
-        app.addItem(withTitle:"离线资料库",action:#selector(openOffline),keyEquivalent:"3").target = self
-        if WorkspaceOrigin.hosted != nil {
-            app.addItem(withTitle:origin.online ? "切换到本机工作区…" : "切换到云端工作区…",action:#selector(switchService),keyEquivalent:"").target = self
-        }
         app.addItem(.separator())
         app.addItem(withTitle: "退出映语", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -313,7 +287,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         edit.addItem(withTitle: "粘贴", action: #selector(pasteWorkspace(_:)), keyEquivalent: "v").target = self
         edit.addItem(withTitle: "全选", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
 
-        let workspace = NSMenu(title: "工作区")
+        let workspace = NSMenu(title: "学习")
         for (title, action, key) in [
             ("打开资料库", #selector(showLibrary), "1"),
             ("打开智能体", #selector(showAgent), "2"),
@@ -323,6 +297,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             ("前进", #selector(goForward), "]"),
             ("刷新", #selector(reload), "r")
         ] {
+            if EmbeddedService.lite && (action == #selector(showAgent) || action == #selector(newChat)) { continue }
             workspace.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
         for menu in [app, edit, workspace] {
@@ -470,7 +445,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         guard failure.domain == NSURLErrorDomain, failure.code != NSURLErrorCancelled else { return }
         let failedURL = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL
         retryURL = failedURL.flatMap { origin.contains($0) ? $0 : nil } ?? origin.url
-        showFailure(origin.online ? "无法连接云端工作区" : "本机服务尚未连接")
+        showFailure("暂时无法打开资料库")
     }
 
     private func showFailure(_ message: String) {
@@ -478,17 +453,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         showingError = true
         let alert = NSAlert()
         alert.messageText = message
-        alert.informativeText = origin.online ? "请检查网络。当前地址为 " + origin.url.absoluteString
-            : "完整工作区需要先启动映语服务（" + origin.url.absoluteString + "）。也可以直接打开离线资料库。"
-        alert.addButton(withTitle:"重新连接")
-        alert.addButton(withTitle:"离线资料库")
-        if WorkspaceOrigin.hosted != nil { alert.addButton(withTitle:origin.online ? "切换到本机…" : "切换到云端…") }
-        alert.addButton(withTitle:"稍后重试")
+        alert.informativeText = "请确认没有重复打开映语，且磁盘有可用空间。重试不会清除资料。"
+        alert.addButton(withTitle:"重试")
+        alert.addButton(withTitle:"退出")
         alert.beginSheetModal(for: window) { [weak self] result in
-            self?.showingError = false
-            if result == .alertFirstButtonReturn { self?.reload() }
-            if result == .alertSecondButtonReturn { self?.openOffline() }
-            if result == .alertThirdButtonReturn && WorkspaceOrigin.hosted != nil { self?.switchService() }
+            guard let self else { return }
+            self.showingError = false
+            if result == .alertFirstButtonReturn {
+                if self.service.running { self.reload() } else { self.boot() }
+            } else { NSApp.terminate(nil) }
         }
     }
 }

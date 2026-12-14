@@ -48,7 +48,10 @@ class WhisperAsrAdapter {
         this.timeout = Duration.ofSeconds(Math.clamp(timeoutSeconds, 10, 1200));
     }
 
-    boolean configured() { return endpoint != null; }
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private LocalTranscriber desktop;
+
+    boolean configured() { return desktop != null || endpoint != null; }
 
     String model() { return model; }
 
@@ -140,6 +143,7 @@ class WhisperAsrAdapter {
 
     private JsonNode request(Path audio, String language, Runnable checkCancelled)
             throws IOException, InterruptedException {
+        if (desktop != null) return desktop.transcribe(audio, language, timeout, checkCancelled);
         String boundary = UUID.randomUUID().toString();
         var options = new StringBuilder();
         for (var part : List.of(new String[]{"language", language}, new String[]{"response_format", "verbose_json"},

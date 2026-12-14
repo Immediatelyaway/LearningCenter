@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite, embedded } from '../../app/edition'
 import { computed, ref, watch } from 'vue'
 import { FileText, Upload, X } from 'lucide-vue-next'
 import UiDialog from '../../components/UiDialog.vue'
@@ -71,14 +72,15 @@ async function startUpload() {
 </script>
 
 <template>
-  <UiDialog v-model="confirmUpload" :title="desktopLocalMedia ? '上传副本' : '上传资源'" wide stable :busy="saving || stoppingUpload">
+  <UiDialog v-model="confirmUpload" :title="embedded ? '导入副本' : desktopLocalMedia ? '上传副本' : '上传资源'" wide stable :busy="saving || stoppingUpload">
     <UploadBatchProgress v-if="uploadKeys.length" :keys="uploadKeys" @close="confirmUpload=false" @stopping="stoppingUpload=$event" />
     <div v-else class="form-stack">
       <p class="muted">目标目录 · {{ batch?.title }}</p>
-      <p v-if="desktopLocalMedia" class="muted">此操作会上传副本。仅保存本地链接可使用「添加资源」。</p>
+      <p v-if="embedded" class="muted">副本保存在这台电脑上。导入后可独立于原文件使用。</p>
+      <p v-else-if="desktopLocalMedia" class="muted">此操作会上传副本。仅保存本地链接可使用「添加资源」。</p>
       <label class="upload-picker">
-        <Upload :size="25" /><span>{{ uploadFiles.length ? '继续添加文件 · 已选 '+uploadFiles.length+' 个' : '选择视频、音频或文档' }}</span>
-        <small>文档 DOCX、PDF、Markdown、TXT · 视频 MP4、MOV、MKV、WebM、M4V · 音频 MP3、M4A、WAV、OGG、FLAC、AAC、Opus<span v-if="limits"> · 单文件上限 {{ fileSize(limits.maxFileBytes) }} · 配额 {{ fileSize(limits.quotaBytes) }}</span></small>
+        <Upload :size="25" /><span>{{ uploadFiles.length ? '继续添加文件 · 已选 '+uploadFiles.length+' 个' : lite ? '选择视频或音频' : '选择视频、音频或文档' }}</span>
+        <small><span v-if="!lite">文档 DOCX、PDF、Markdown、TXT · </span>视频 MP4、MOV、MKV、WebM、M4V · 音频 MP3、M4A、WAV、OGG、FLAC、AAC、Opus<span v-if="limits"> · 单文件上限 {{ fileSize(limits.maxFileBytes) }} · 配额 {{ fileSize(limits.quotaBytes) }}</span></small>
         <input type="file" class="sr-only" multiple :accept="resourceAccept" :disabled="saving" aria-label="添加文件" @change="appendUploads" />
       </label>
       <div v-for="(file,index) in uploadFiles" :key="index" class="pending-file">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite } from '../../app/edition'
 import { desktopLocalMedia } from '../../app/localMedia'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -52,6 +53,7 @@ const activeStates = ['QUEUED','RUNNING','CANCEL_REQUESTED']
 const canStop = (task: Task) => task.status === 'QUEUED' || task.status === 'RUNNING'
 const percent = (task: Task) => task.progress === null ? null : Math.max(0, Math.min(100, task.progress))
 const types: Record<string, string> = { MEDIA_PROCESS: '媒体处理', AI_RECOGNITION: '字幕识别', WORKSPACE_AGENT: '智能体对话', SUBTITLE_IMPORT: '字幕导入', VOCABULARY_IMPORT: '词库导入' }
+if (lite) delete types.WORKSPACE_AGENT
 const category = computed({
   get:() => typeof route.query.category==='string' && (route.query.category==='UPLOAD' || Object.hasOwn(types,route.query.category)) ? route.query.category : '',
   set:(value:string) => { void router.replace({ path:'/tasks',query:{ ...route.query,category:value || undefined } }) },
@@ -174,7 +176,7 @@ async function act(task: Task, action: 'cancel' | 'retry') {
         <RecognitionThread v-if="detailOpen && detail.type==='AI_RECOGNITION'" :key="detail.attempt" :task-id="detail.id" :hide-failure="!!taskError" />
         <div class="dialog-footer">
           <RouterLink v-if="(detail.videoId || detail.resourceId) && ['AI_RECOGNITION','MEDIA_PROCESS','UPLOAD_FINALIZE'].includes(detail.type)" class="ui-button default" :to="{path:'/study/' + (detail.videoId || detail.resourceId),query:failedLinkedAudio && desktopLocalMedia ? {recognize:'audio'} : {}}">{{failedLinkedAudio && desktopLocalMedia ? '重新设置识别' : detail.input?.mediaKind==='AUDIO' ? '打开音频' : '打开视频'}} <ArrowUpRight :size="15" /></RouterLink>
-          <RouterLink v-if="detail.type==='WORKSPACE_AGENT' && detail.resourceId" class="ui-button default" :to="'/agent/' + detail.resourceId">打开对话 <ArrowUpRight :size="15" /></RouterLink>
+          <RouterLink v-if="!lite && detail.type==='WORKSPACE_AGENT' && detail.resourceId" class="ui-button default" :to="'/agent/' + detail.resourceId">打开对话 <ArrowUpRight :size="15" /></RouterLink>
           <UiButton v-if="canStop(detail) && detail.type === 'AI_RECOGNITION'" :disabled="acting" variant="danger" data-action-focus @click="confirmStop(true)"><Square :size="14" /> 停止识别</UiButton>
           <UiButton v-else-if="canStop(detail)" :disabled="acting" variant="danger" @click="act(detail, 'cancel')"><Square :size="14" /> 取消任务</UiButton>
           <UiButton v-if="detail.type!=='WORKSPACE_AGENT' && !detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" variant="primary" @click="act(detail, 'retry')"><RotateCw :size="15" /> 重试</UiButton>

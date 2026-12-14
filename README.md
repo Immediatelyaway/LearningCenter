@@ -8,9 +8,9 @@
 
 ## 桌面客户端与管理端
 
-[下载映语 0.7.0 桌面版](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.7.0) · [使用与构建](desktop/README.md) · [管理端说明](docs/administration.md)
+[下载映语 0.8.0 桌面版](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.8.0) · [使用与构建](desktop/README.md) · [管理端说明](docs/administration.md)
 
-macOS 与 Windows 桌面窗口直接加载完整网页工作区。默认连接本机映语服务，带云端入口的构建可手动切换。Mac 用户可在「映语 → 离线资料库」中继续使用 0.6.0 的离线数据。本次没有发布移动端，原有 [Apple 离线版说明](apple/README.md) 保留供参考。
+macOS 与 Windows 均提供精简版和完整版。两版内置本机服务、资料库、媒体工具和 Whisper，打开即可使用，无需 Docker。公共词库在主页「搜索字幕」下方。精简版保留音视频学习、计划、任务和设置，以下文档、智能体和自测说明适用于完整版和网页。两版独立保存，旧数据不会自动迁入。
 
 ## 导入文档与双语阅读
 
@@ -48,7 +48,7 @@ curl -fsS http://127.0.0.1:8080/actuator/health
 
 从主导航进入「智能体」可以查找视频、阅读或总结字幕、提交字幕识别、批量导入字幕或添加音视频资源。聊天支持文件夹、收藏、搜索和自选模型与批准方式。 [智能体使用说明](docs/workspace-agent.md)
 
-macOS 桌面版连接同一映语服务，支持原生文件选择和工作区快捷键。将文件从访达拖入资料库会打开选择窗口，在窗口里选定要链接的文件。 [桌面版使用与构建](desktop/README.md)
+macOS 桌面版支持原生文件选择和本地链接。将文件从访达拖入资料库会打开选择窗口，在窗口里选定要链接的文件。 [桌面版使用与构建](desktop/README.md)
 
 ### 启用真实字幕识别
 

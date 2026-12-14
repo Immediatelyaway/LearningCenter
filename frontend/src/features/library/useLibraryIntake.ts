@@ -1,3 +1,4 @@
+import { lite } from '../../app/edition'
 import { onMounted, onUnmounted, ref, shallowRef, type ComputedRef } from 'vue'
 import { errorText } from '../../api/http'
 import { desktopLocalFiles, desktopLocalMedia, onDesktopFilePaste, pickLocalMedia, readDesktopFiles } from '../../app/localMedia'
@@ -37,7 +38,7 @@ export function useLibraryIntake({ folderId, destination, folderLabel, trash, su
       const selected = desktopLocalFiles ? await readDesktopFiles(owner.id,token) : {media:await pickLocalMedia(owner.id),documents:[],skipped:0}
       if (session.user !== owner) return
       if (selected.skipped) notices.show('已跳过 '+selected.skipped+' 个不支持或超出大小限制的文件。',true)
-      if(selected.documents.length) openDocumentImport(selected.documents,{folderId:targetFolder})
+      if(!lite && selected.documents.length) openDocumentImport(selected.documents,{folderId:targetFolder})
       if (!selected.media?.length) return
       const result = await library.linkLocalFiles(selected.media,targetFolder)
       if (result.linked.length) notices.show('已链接 '+result.linked.length+' 个本地文件')
@@ -97,7 +98,7 @@ export function useLibraryIntake({ folderId, destination, folderLabel, trash, su
 
   // Capture the destination now, even when the upload finishes after navigation.
   function stageUpload(files: File[]) {
-    if (files.length && files.every(file => isReadingFile(file.name))) {
+    if (!lite && files.length && files.every(file => isReadingFile(file.name))) {
       return openDocumentImport(files, {folderId: destination.value})
     }
     batch.value = {folderId: folderId.value, title: folderLabel.value, files}

@@ -15,8 +15,10 @@ case "$mode" in
   *) echo "usage: bash scripts/release.sh [--local|--cloud]" >&2; exit 2 ;;
 esac
 (cd frontend && npm test && npm run build)
-bash desktop/build.sh
-bash desktop/windows/build.sh
+for edition in lite full; do
+  LINGUA_EDITION="$edition" bash desktop/build.sh
+  LINGUA_EDITION="$edition" bash desktop/windows/build.sh
+done
 python3 scripts/stage-downloads.py
 if [[ "$mode" == --local ]]; then
   python3 scripts/stage-downloads.py deploy/downloads-built
@@ -28,6 +30,6 @@ tar -czf - backend/Dockerfile backend/pom.xml backend/src/main frontend/dist dep
   ssh -o BatchMode=yes "$LINGUA_SSH" "set -eu; umask 077; mkdir -p lingua/releases/$release; cd lingua/releases/$release; tar -xzf -; cp deploy/Dockerfile.release deploy/Dockerfile.web; SITE_HOST=${LINGUA_ORIGIN#https://} BIND_ADDRESS=127.0.0.1 docker compose --env-file \"\$HOME/.lingua.env\" -p lingua-cloud -f deploy/compose.yaml -f deploy/cloud.yaml up -d --build --wait"
 curl -fsS --retry 8 --retry-all-errors "$LINGUA_ORIGIN/release.json" | grep -F "$release"
 curl -fsS "$LINGUA_ORIGIN/api/v1/auth/csrf" >/dev/null
-for file in version.txt Lingua-macOS.zip Lingua-Windows-x64.zip; do
+for file in version.txt SHA256SUMS Lingua-{,Lite-}{macOS,Windows-x64}.zip; do
   curl -fsS "$LINGUA_ORIGIN/downloads/$file" | cmp - "frontend/dist/downloads/$file"
 done

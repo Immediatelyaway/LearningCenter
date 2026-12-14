@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite, embedded } from './edition'
 import { defineAsyncComponent, onMounted, onUnmounted, provide, ref } from 'vue'
 import { useRoute, useRouter, RouterView } from 'vue-router'
 import { CheckCircle2, CircleAlert, X } from 'lucide-vue-next'
@@ -29,11 +30,11 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
 <template>
   <RouterView v-if="route.meta.public" />
   <Workspace v-else-if="session.user"><RouterView />
-    <DocumentImport ref="importer" :key="session.user.id" />
-    <QuickSetupDialog v-if="session.preferencesReady && session.preferences.preferences.quickSetupPending === true" :key="session.user.id" />
+    <DocumentImport v-if="!lite" ref="importer" :key="session.user.id" />
+    <QuickSetupDialog v-if="!embedded && session.preferencesReady && session.preferences.preferences.quickSetupPending === true" :key="session.user.id" />
   </Workspace>
   <div v-else class="loading-app" aria-label="正在打开工作空间"><img src="/mark.svg" alt="" width="36" /></div>
-  <ReleaseUpdate :importing="!!importer?.hasWork" />
+  <ReleaseUpdate v-if="!embedded" :importing="!!importer?.hasWork" />
   <div class="notice-stack" aria-live="polite">
     <div v-for="notice in notices.items" :key="notice.id" :class="['notice', { 'notice-error': notice.error }]">
       <component :is="notice.error ? CircleAlert : CheckCircle2" :size="18" />

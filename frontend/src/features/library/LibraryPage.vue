@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite } from '../../app/edition'
 import { useForeground } from '../../app/useForeground'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -39,7 +40,7 @@ const tasks = useTasks()
 const notices = useNotices()
 const folderId = computed(() => String(route.params.folderId || library.tree.rootId))
 const trash = computed(() => route.path === '/trash')
-const addMediaHint = '可添加视频、音频、Word（.docx）、PDF、Markdown 和 TXT 文档。'
+const addMediaHint = lite ? '可添加视频和音频。' : '可添加视频、音频、Word（.docx）、PDF、Markdown 和 TXT 文档。'
 const destination=computed(()=>route.params.folderId ? folderId.value : undefined)
 const creatingDocument = ref(false)
 const scrollArea = ref<HTMLElement>()
@@ -213,7 +214,7 @@ async function load() {
   const request = controller = new AbortController()
   const signal = request.signal
   const paging = { page: page.value, size, sort: tableSort.value }
-  const includeDocuments = true
+  const includeDocuments = !lite
   failed.value = false
   try {
     if (trash.value) response.value = await api('/trash' + query({...paging,includeDocuments}), { signal })
@@ -297,7 +298,7 @@ function actOn(item: LibraryItem) {
   else void openVideoDetails(item).catch(notices.failed)
 }
 async function createDocument() {
-  if (creatingDocument.value) return
+  if (lite || creatingDocument.value) return
   creatingDocument.value=true
   try {
     const saved=await api<DocumentInfo>('/documents?summary=true',{method:'POST',body:{
@@ -482,7 +483,7 @@ function openFilePicker(event: KeyboardEvent) {
   <div class="page library-page" :class="{ 'file-drop-active': hovered, 'choosing-items':selectionMode }" @dragover.prevent="hovered=Boolean($event.dataTransfer?.types.includes('Files') && !trash)" @dragleave.self="hovered=false" @drop.prevent="dropped" @keydown.esc="context=undefined; selecting=false; clearSelection()" @keydown="handleSelectAll" tabindex="-1">
     <div ref="scrollArea" class="library-scroll fill-table-stack">
     <div class="page-heading">
-      <div><h1>{{ title }}</h1><p>{{ trash ? '管理已移除的文件夹和资源。' : '管理视频、音频和文档，查找字幕。' }}</p></div>
+      <div><h1>{{ title }}</h1><p>{{ trash ? '管理已移除的文件夹和资源。' : lite ? '管理视频和音频，查找字幕。' : '管理视频、音频和文档，查找字幕。' }}</p></div>
     </div>
     <div v-if="!trash" class="toolbar library-toolbar">
       <div class="search-bar"><Search :size="17" /><input ref="searchInput" v-model="keyword" :placeholder="subtitleSearch ? '搜索字幕原文或译文…' : '搜索资源名称或备注…'" aria-label="资料库搜索" /><button v-if="keyword" class="icon-button" aria-label="清空搜索" @click="keyword=''"><X :size="14" /></button><UiSelect v-model="searchType" aria-label="搜索范围"><option value="video">资源信息</option><option value="subtitle">字幕内容</option></UiSelect></div>

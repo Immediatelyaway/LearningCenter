@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite } from '../../app/edition'
 import { computed, onMounted, ref } from 'vue'
 import UiButton from '../../components/UiButton.vue'
 import { api, errorText } from '../../api/http'
@@ -33,7 +34,7 @@ onMounted(() => {
 async function save() {
   saving.value=true
   const preferences: Record<string,unknown> = { recognitionSourceLanguage:source.value, translationTargetLanguage:target.value, ...modelDefaults.value?.values() }
-  if (levelsLoaded.value) preferences.studyLevelCodes=[...levels.value]
+  if (!lite && levelsLoaded.value) preferences.studyLevelCodes=[...levels.value]
   try {
     await session.save({ preferences })
     notices.show('偏好已保存')
@@ -44,11 +45,11 @@ async function save() {
 
 <template>
   <section class="settings-card">
-    <h2>字幕识别、模型与学习等级</h2>
+    <h2>{{ lite ? '字幕识别与模型' : '字幕识别、模型与学习等级' }}</h2>
     <form class="form-stack" @submit.prevent="save">
       <SubtitleLanguageFields v-model:source="source" v-model:target="target" />
       <ModelDefaults ref="modelDefaults" />
-      <div class="level-preferences">
+      <div v-if="!lite" class="level-preferences">
         <WordCategoryPicker v-model="levels" :categories="levelsInCatalog" label="选择学习等级" search-label="搜索级别或词表" :disabled="!levelsLoaded" />
         <small class="muted" v-if="selectedLevels.length">{{ selectedLevels.join('、') }}</small>
         <small class="muted" v-else>应用于新建自测的默认抽题范围。</small>

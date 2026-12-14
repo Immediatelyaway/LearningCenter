@@ -11,29 +11,56 @@ using Microsoft.Web.WebView2.Core;
 
 class Workspace : Form {
     readonly WebView2 view = new WebView2 { Dock=DockStyle.Fill };
-    static readonly Uri local = new Uri("http://127.0.0.1:8088");
-    static readonly Uri deployed = new Uri(Release.Origin);
-    readonly string preference = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lingua","workspace.txt");
-    Uri origin = local;
-    readonly Button change = new Button { AutoSize=true };
+    static readonly Uri deployed = String.IsNullOrEmpty(Release.Origin) ? null : new Uri(Release.Origin);
+    readonly string service = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Service");
+    readonly string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                        Release.Lite ? "Lingua Lite" : "Lingua Desktop");
+    Uri origin;
+    Process child;
     DateTime lastRecovery = DateTime.MinValue;
-
-    void SelectWorkspace(Uri service) {
-        origin = service;
-        Text = origin == local ? "映语 · 本机工作区" : "映语 · 云端工作区";
-        change.Text = origin == local ? "切换到云端…" : "切换到本机…";
-        view.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
+    async Task Boot() {
+        Directory.CreateDirectory(home);
+        var start = new ProcessStartInfo {
+            FileName=Path.Combine(service,"windows-x64","jre","bin","java.exe"),
+            Arguments="-Xmx640m -Djava.awt.headless=true -jar \""+Path.Combine(service,"service.jar")+"\" \""+service+"\" windows-x64 .exe",
+            WorkingDirectory=home, UseShellExecute=false, CreateNoWindow=true,
+            RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true
+        };
+        foreach (var key in new[]{"JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS","SPRING_APPLICATION_JSON","SPRING_CONFIG_LOCATION"})
+            start.EnvironmentVariables.Remove(key);
+        child=Process.Start(start);
+        child.BeginErrorReadLine();
+        var ready=child.StandardOutput.ReadLineAsync();
+        if (await Task.WhenAny(ready,Task.Delay(60000))!=ready) throw new TimeoutException("打开资料库超时");
+        var parts=(await ready ?? "").Split(' ');
+        ushort port;
+        if(parts.Length!=2 || !ushort.TryParse(parts[0],out port) || parts[1].Length!=44)
+            throw new IOException("无法打开资料库，请确认没有重复启动映语且磁盘有可用空间。");
+        origin=new Uri("http://127.0.0.1:"+port);
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"WebView2"));
+        await view.EnsureCoreWebView2Async(env);
+        var cookies=view.CoreWebView2.CookieManager;
+        var cookie=cookies.CreateCookie("LINGUA_APP",parts[1],"127.0.0.1","/");
+        cookie.IsHttpOnly=true;
+        cookie.IsSecure=false;
+        cookie.SameSite=CoreWebView2CookieSameSiteKind.Lax;
+        cookies.AddOrUpdateCookie(cookie);
+        Text=Release.Lite ? "映语 · 精简版" : "映语";
+        child.SynchronizingObject=this;
+        child.Exited += delegate {
+            if(!IsDisposed && !Disposing) { view.Dispose(); MessageBox.Show("资料库服务已停止，请重新打开映语。"); Close(); }
+        };
+        child.EnableRaisingEvents=true;
     }
 
-    void SwitchWorkspace(object sender, EventArgs e) {
-        Uri next = origin == local ? deployed : local;
-        if (MessageBox.Show((sender==change ? "" : "本机映语服务未连接。")+"将连接 "+next+"。登录、学习记录和模型配置由所选服务处理。工作区之间不会自动迁移数据。请先保存正在编辑的内容。","切换工作区",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
-        try {
-            Directory.CreateDirectory(Path.GetDirectoryName(preference));
-            File.WriteAllText(preference,next.AbsoluteUri);
-            SelectWorkspace(next);
-        } catch(Exception ex) { MessageBox.Show("无法切换工作区。"+ex.Message,"映语"); }
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+        if(child!=null && !child.HasExited) {
+            child.EnableRaisingEvents=false;
+            child.StandardInput.Close();
+        }
+        base.OnFormClosed(e);
     }
+
     readonly Button check = new Button { Text="检查更新", AutoSize=true };
     static Button ActionButton(string title, EventHandler action) {
         var b = new Button {Text=title,AutoSize=true};
@@ -51,16 +78,13 @@ class Workspace : Form {
             if(view.CoreWebView2!=null) view.CoreWebView2.ExecuteScriptAsync(
                 "if (window.dispatchEvent(new CustomEvent('lingua-desktop-command',{detail:'model-settings',cancelable:true}))) location.href='/settings/ai';");
         }));
-        change.Enabled = check.Enabled = false;
-        change.Click += SwitchWorkspace;
-        if (deployed!=local) bar.Controls.Add(change);
-        bar.Controls.Add(check);
+        check.Enabled=false;
+        if(deployed!=null) bar.Controls.Add(check);
         Controls.Add(view); Controls.Add(bar);
         Shown += async delegate {
             try {
-                string profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lingua","WebView2");
-                var env=await CoreWebView2Environment.CreateAsync(null,profile);
-                await view.EnsureCoreWebView2Async(env);
+                Text="映语 · 正在打开资料库…";
+                await Boot();
                 view.CoreWebView2.NavigationStarting += (sender,e)=>{
                     Uri url;
                     e.Cancel=!Uri.TryCreate(e.Uri,UriKind.Absolute,out url) || url.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority);
@@ -82,22 +106,19 @@ class Workspace : Form {
                 };
                 view.CoreWebView2.NavigationCompleted += (sender,e)=>{
                     if (!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled && e.HttpStatusCode==0) {
-                        if (origin==local && deployed!=local) SwitchWorkspace(sender,e);
-                        else MessageBox.Show("无法连接 "+origin+"，请检查服务后刷新。","映语");
+                        MessageBox.Show("加载失败，请刷新或重新打开映语。","映语");
                     }
                 };
-                change.Enabled = true;
-                try { if(File.Exists(preference) && File.ReadAllText(preference)==deployed.AbsoluteUri) origin=deployed; }
-                catch(IOException) {} catch(UnauthorizedAccessException) {}
-                SelectWorkspace(origin);
-                await CheckVersion(false);
+                view.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
+                if(deployed!=null) await CheckVersion(false);
             } catch(Exception ex) {
-                MessageBox.Show("请安装 Microsoft Edge WebView2 Runtime 后重试。\n"+ex.Message,"映语");
+                MessageBox.Show("映语启动失败，请确认已完整解压安装包并安装 Edge WebView2。\\n"+ex.Message,"映语");
+                Close();
             }
         };
     }
     async Task CheckVersion(bool manual) {
-        var server=origin;
+        var server=deployed;
         check.Enabled=false;
         try {
             using(var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false})) {

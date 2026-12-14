@@ -79,7 +79,14 @@ class MyMemoryTranslationClient {
         if (!enabled) throw ApiException.badRequest("FREE_TRANSLATION_DISABLED", "当前部署未启用免费翻译");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private TranslationBudget desktopBudget;
+
     private void consume(int count) {
+        if (desktopBudget != null) {
+            if (!desktopBudget.reserve(count, DAILY_CHARACTERS)) throw exhausted();
+            return;
+        }
         Long allowed = redis.execute(CONSUME, List.of("lingua:translation:mymemory:daily"), String.valueOf(count),
                 String.valueOf(DAILY_CHARACTERS));
         if (!Long.valueOf(1).equals(allowed)) throw exhausted();

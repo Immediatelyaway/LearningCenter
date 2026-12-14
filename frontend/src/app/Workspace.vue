@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite, embedded } from './edition'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { Activity, Bot, BookOpen, BookOpenCheck, CalendarDays, Captions, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Film, FolderOpen, House, LogOut, PanelLeft, Settings2, Star, Trash2, Upload, UserRound, Monitor, Palette, Sparkles } from 'lucide-vue-next'
@@ -56,7 +57,6 @@ const section = computed(() => {
   if (agent.value) return 'agent'
   if (settings.value) return 'settings'
   if (route.path==='/favorites') return 'favorites'
-  if (route.path==='/dictionary') return 'dictionary'
   if (route.path==='/practice') return 'practice'
   if (route.path==='/plans') return 'plans'
   if (route.path==='/tasks') return 'tasks'
@@ -70,24 +70,24 @@ watch(() => route.path, () => {
   navClick()
   mainView.value?.scrollTo(0,0)
 }, { flush:'post' })
-const sectionTitle = { agent:'智能体',settings:'设置',favorites:'映语',dictionary:'词典',practice:'自我检测',plans:'学习计划',tasks:'任务中心',library:'映语' }
+const sectionTitle = { agent:'智能体',settings:'设置',favorites:'映语',practice:'自我检测',plans:'学习计划',tasks:'任务中心',library:'映语' }
 const practiceRound = computed(() => route.path==='/practice' && typeof route.query.round==='string' && /^\d+$/.test(route.query.round))
 const focusedPage = computed(()=>practiceRound.value || !!route.params.documentId)
 const taskLink = computed(() => ({ path: '/tasks', query: {
   folder: typeof route.params.folderId === 'string' ? route.params.folderId : undefined,
 } }))
 const ongoing = computed(() => tasks.active + uploads.running)
-const dictionaryLinks = [{ label:'公共词库',icon:BookOpenCheck,to:'/dictionary',active:true }]
 const libraryLinks = computed(() => [
   { label:'最近学习',icon:Clock3,to:'/recent',active:route.path==='/recent' },
   { label:'收藏夹',icon:Star,to:section.value==='favorites' ? route.fullPath : '/favorites',active:section.value==='favorites' },
   { label:'搜索字幕',icon:Captions,to:subtitleSearch.value ? route.fullPath : {path:'/library',query:{search:'subtitle'}},active:subtitleSearch.value },
+  { label:'公共词库',icon:BookOpenCheck,to:'/dictionary',active:route.path==='/dictionary' },
 ])
 const taskCategories = [
   { label:'全部任务',icon:Activity,value:'' },{ label:'文件上传',icon:Upload,value:'UPLOAD' },
   { label:'媒体处理',icon:Film,value:'MEDIA_PROCESS' },{ label:'字幕识别',icon:Captions,value:'AI_RECOGNITION' },
   { label:'字幕导入',icon:Captions,value:'SUBTITLE_IMPORT' },{ label:'词库导入',icon:BookOpen,value:'VOCABULARY_IMPORT' },
-  { label:'智能体对话',icon:Bot,value:'WORKSPACE_AGENT' },
+  ...lite ? [] : [{ label:'智能体对话',icon:Bot,value:'WORKSPACE_AGENT' }],
 ]
 const taskLinks = computed(() => taskCategories.map(({label,icon,value})=>({
   label,icon,active:value===(route.query.category || ''),
@@ -189,13 +189,10 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         <RouterLink to="/plans" class="rail-link" active-class="selected" title="学习计划" aria-label="学习计划" @click="navClick">
           <CalendarDays :size="19" :stroke-width="1.75" /><span class="tab-label">计划</span>
         </RouterLink>
-        <RouterLink to="/practice" class="rail-link" active-class="selected" title="自我检测" aria-label="自我检测" @click="navClick">
+        <RouterLink v-if="!lite" to="/practice" class="rail-link" active-class="selected" title="自我检测" aria-label="自我检测" @click="navClick">
           <ClipboardCheck :size="19" :stroke-width="1.75" /><span class="tab-label">自测</span>
         </RouterLink>
-        <RouterLink to="/dictionary" class="rail-link" active-class="selected" title="词典" aria-label="词典" @click="navClick">
-          <BookOpenCheck :size="19" :stroke-width="1.75" /><span class="tab-label">词典</span>
-        </RouterLink>
-        <RouterLink to="/agent" class="rail-link" :class="{ selected:agent }" title="智能体" aria-label="智能体" @click="navClick">
+        <RouterLink v-if="!lite" to="/agent" class="rail-link" :class="{ selected:agent }" title="智能体" aria-label="智能体" @click="navClick">
           <Bot :size="19" :stroke-width="1.75" /><span class="tab-label">智能体</span>
         </RouterLink>
       </div>
@@ -218,10 +215,10 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         <RouterLink class="phone-entry" :to="taskLink" @click="avatarOpen=false"><Activity :size="16"/>任务中心{{ ongoing ? ' · '+ongoing : '' }}</RouterLink>
         <RouterLink class="phone-entry" to="/settings/profile" @click="avatarOpen=false"><Settings2 :size="16"/>设置</RouterLink>
         <strong>{{ session.user?.nickname || session.user?.username }}</strong>
-        <small>{{ session.user?.email }}</small>
+        <small v-if="!embedded">{{ session.user?.email }}</small>
         <RouterLink to="/settings/profile" @click="avatarOpen=false"><UserRound :size="15" /> 个人资料</RouterLink>
-        <a v-if="!desktopGuestAvailable" href="/downloads/"><Monitor :size="15"/> 下载桌面版</a>
-        <button @click="logout"><LogOut :size="15" /> {{ desktopGuestAvailable ? '切换登录方式' : '退出登录' }}</button>
+        <a v-if="!embedded && !desktopGuestAvailable" href="/downloads/"><Monitor :size="15"/> 下载桌面版</a>
+        <button v-if="!embedded" @click="logout"><LogOut :size="15" /> {{ desktopGuestAvailable ? '切换登录方式' : '退出登录' }}</button>
       </div>
     </nav>
 
@@ -244,7 +241,6 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         <PlanSidebar v-else-if="section==='plans'" @navigate="navClick" />
         <PracticeSidebar v-else-if="section==='practice' && !practiceRound" @navigate="navClick" />
         <SidebarLinks v-else-if="section==='tasks'" label="任务中心菜单" :items="taskLinks" @navigate="navClick" />
-        <SidebarLinks v-else-if="section==='dictionary'" label="词典菜单" :items="dictionaryLinks" @navigate="navClick" />
         <template v-else-if="homeSection">
           <SidebarLinks label="资料库菜单" :items="libraryLinks" @navigate="navClick" />
           <section class="sidebar-quick-access" aria-label="快捷访问" :class="{ 'folder-drop-target':library.dropTarget==='quick-access' }"

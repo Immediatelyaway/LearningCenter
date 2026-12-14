@@ -12,7 +12,13 @@ enum MovieCache {
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         let target = folder.appendingPathComponent(name+".mp4")
         if fm.fileExists(atPath:target.path) { return target }
-        guard let binary = ["/opt/homebrew/bin/ffmpeg","/usr/local/bin/ffmpeg"].first(where:fm.isExecutableFile(atPath:)) else {
+        #if arch(arm64)
+        let platform = "mac-aarch64"
+        #else
+        let platform = "mac-x64"
+        #endif
+        let bundled = Bundle.main.resourceURL?.appendingPathComponent("Service/"+platform+"/ffmpeg").path
+        guard let binary = [bundled,"/opt/homebrew/bin/ffmpeg","/usr/local/bin/ffmpeg"].compactMap({ $0 }).first(where:fm.isExecutableFile(atPath:)) else {
             throw NSError(domain:"Lingua",code:1,userInfo:[NSLocalizedDescriptionKey:"本地播放 MKV 需要 FFmpeg。请安装 FFmpeg，再打开文件。"])
         }
         let temp = folder.appendingPathComponent(UUID().uuidString+".mp4")

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite } from '../../app/edition'
 import { computed, onMounted, ref } from 'vue'
 import { errorText } from '../../api/http'
 import { useSession } from '../../stores/session'
@@ -42,7 +43,7 @@ defineExpose({ values })
 
 <template>
   <div class="form-columns model-preferences">
-    <label>智能体对话模型<UiSelect v-model="agentModel" aria-label="智能体对话模型" :disabled="!modelsLoaded">
+    <label v-if="!lite">智能体对话模型<UiSelect v-model="agentModel" aria-label="智能体对话模型" :disabled="!modelsLoaded">
       <option value="">每次选择</option>
       <option v-for="model in agent.models" :key="model.id" :value="model.id">{{ model.label }}</option>
     </UiSelect></label>
@@ -55,7 +56,7 @@ defineExpose({ values })
       <option v-for="model in agent.models" :key="model.id" :value="model.id">{{ model.label }}</option>
     </UiSelect></label>
   </div>
-  <label>新聊天默认思考强度<UiSelect v-model="strength"><option v-for="item in strengthOptions" :key="item.value" :value="item.value">{{ item.name }}</option></UiSelect></label>
+  <label v-if="!lite">新聊天默认思考强度<UiSelect v-model="strength"><option v-for="item in strengthOptions" :key="item.value" :value="item.value">{{ item.name }}</option></UiSelect></label>
   <p v-if="modelError" class="error-text" role="alert">{{ modelError }}</p>
   <p v-else-if="unavailableModel" class="muted">之前选用的模型已不可用，可以重新选择。</p>
   <p v-else-if="modelsLoaded && (!agent.models.length || !visionModels.length)" class="muted">

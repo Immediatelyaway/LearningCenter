@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { lite, embedded } from '../../app/edition'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { BarChart3, Bot, Captions, Languages, Laptop, Link2, Mic, Plus, Eye, EyeOff, Trash2 } from 'lucide-vue-next'
@@ -107,12 +108,12 @@ async function saveDefaults() {
   defaultsSaving.value = true
   try {
     await session.save({ preferences:defaultsEditor.value.values() })
-    notices.show('智能体默认模型已保存',false,'model-settings')
+    notices.show(lite ? '字幕默认模型已保存' : '智能体默认模型已保存',false,'model-settings')
   } catch (error) { notices.failed(error) }
   finally { defaultsSaving.value = false }
 }
 const roles = [
-  { name:'对话与文档', caps:['TEXT'] },
+  { name:lite ? '文本校对' : '对话与文档', caps:['TEXT'] },
   { name:'图片与视频理解', caps:['TEXT','VISION'] },
   { name:'音频转字幕', caps:['ASR'] },
   { name:'仅翻译', caps:['TRANSLATION'] },
@@ -354,7 +355,7 @@ onMounted(()=>{
     <div v-if="section==='local'" class="settings-card-wrap recognition-settings">
       <p v-if="capsFailed" class="error-text" role="alert">暂时无法读取识别服务。</p>
       <section class="settings-card setup-guide">
-        <div class="section-heading"><h2>模型配置</h2><small class="muted">{{ onDevice ? '本机服务' : '远程服务' }} · {{ locationHost }}</small></div>
+        <div class="section-heading"><h2>模型配置</h2><small class="muted">{{ embedded ? '保存在此电脑' : (onDevice ? '本机服务' : '远程服务') + ' · ' + locationHost }}</small></div>
         <div class="setup-steps">
           <button :disabled="providersLoading" @click="select(nextProvider)">
             <span>01</span><strong>连接服务</strong>
@@ -369,7 +370,7 @@ onMounted(()=>{
             <small>{{ defaultsCount ? '已选择 '+defaultsCount+' 项默认模型' : '按任务选择，也可稍后设置' }}</small>
           </button>
         </div>
-        <p class="muted">配置和密钥保存在当前映语服务。调用模型时，所选内容会发给对应供应商。{{ onDevice ? '使用本机 Ollama 可免填密钥。' : '远程服务无法直接连接你电脑上的 Ollama。' }}</p>
+        <p class="muted">{{ embedded ? '配置和密钥保存在这台电脑上。' : '配置和密钥保存在当前映语服务。' }}调用模型时，所选内容会发给对应供应商。{{ onDevice ? '使用本机 Ollama 可免填密钥。' : '远程服务无法直接连接你电脑上的 Ollama。' }}</p>
       </section>
       <section class="settings-card">
         <div class="recognition-heading"><span class="recognition-icon"><Bot :size="19" /></span><div><h2>智能体识别</h2><p class="muted">视频结合语音与画面识别，音频按时间戳转写、校对与断句。</p></div></div>
@@ -453,11 +454,11 @@ onMounted(()=>{
     </div>
     <div v-else-if="section==='bindings'" class="settings-card-wrap">
       <section v-if="recognition" class="settings-card recognition-settings">
-        <h2>智能体默认模型</h2>
-        <p class="muted">对话和音频校对使用文本模型。视频识别还需要视觉能力。实际听写引擎在「识别设置」中选择。</p>
+        <h2>{{ lite ? '字幕默认模型' : '智能体默认模型' }}</h2>
+        <p class="muted">{{ lite ? '音频校对使用文本模型。' : '对话和音频校对使用文本模型。' }}视频识别还需要视觉能力。实际听写引擎在「识别设置」中选择。</p>
         <form class="form-stack" @submit.prevent="saveDefaults">
           <ModelDefaults ref="defaultsEditor" />
-          <small>极速适合短问答，均衡适合日常学习，精细适合复杂整理，通常需要更多时间。</small>
+          <small v-if="!lite">极速适合短问答，均衡适合日常学习，精细适合复杂整理，通常需要更多时间。</small>
           <div class="dialog-footer"><UiButton type="submit" variant="primary" :disabled="defaultsSaving">保存默认模型</UiButton></div>
         </form>
       </section>
@@ -491,10 +492,11 @@ onMounted(()=>{
           <label>API 格式<UiSelect v-model="form.apiProtocol"><option value="OPENAI_COMPATIBLE">OpenAI 兼容</option><option value="LIBRETRANSLATE">LibreTranslate</option><option value="ANTHROPIC_MESSAGES" disabled>Anthropic Messages（待接入）</option></UiSelect></label>
           <label>Base URL<input v-model.trim="form.baseUrl" required type="url" :placeholder="libreTranslate ? 'https://translate.example.com' : 'https://api.example.com/v1'" /></label>
           <small v-if="!localProvider && !libreTranslate">填写供应商的接口根地址，通常以 /v1 结尾。无需添加 /chat/completions。</small>
-          <small v-if="localProvider">地址须由后端服务访问。Docker 部署可将 <code>AI_LOCAL_OLLAMA_URL</code> 配置为 <code>http://host.docker.internal:11434/v1</code>。<button type="button" class="bare-link" @click="section='local-models'">查看本地模型</button></small>
+          <small v-if="localProvider && embedded">映语直接连接这台电脑上的 Ollama。请确认已启动 Ollama 并已安装所选模型。</small>
+          <small v-else-if="localProvider">地址须由后端服务访问。Docker 部署可将 <code>AI_LOCAL_OLLAMA_URL</code> 配置为 <code>http://host.docker.internal:11434/v1</code>。<button type="button" class="bare-link" @click="section='local-models'">查看本地模型</button></small>
           <small v-if="libreTranslate">填写服务根地址。保存后可在字幕识别中选择该翻译源。</small>
           <label>API Key<span class="input-with-button"><input v-model="apiKey" aria-label="API Key" :type="visible?'text':'password'" :placeholder="form.hasApiKey ? form.keyMask || '••••••••' : (localProvider ? '本机服务可留空' : libreTranslate ? '按实例要求填写' : '输入 API Key')" autocomplete="off" /><button class="icon-button" type="button" :aria-label="visible?'隐藏输入的密钥':'显示输入的密钥'" @click="visible=!visible"><component :is="visible?EyeOff:Eye" :size="16" /></button></span></label>
-          <small>{{ form.hasApiKey ? '密钥已保存，留空会继续使用原密钥。' : '密钥将保存到当前映语服务（'+locationHost+'）。' }}</small>
+          <small>{{ form.hasApiKey ? '密钥已保存，留空会继续使用原密钥。' : embedded ? '密钥仅保存在此电脑。' : '密钥将保存到当前映语服务（'+locationHost+'）。' }}</small>
           <button v-if="form.hasApiKey" type="button" class="bare-link justify-self-start" @click="confirm='key'">清除已保存密钥</button>
           <details><summary>高级设置 · 超时、重试与启停</summary><small>响应较慢时可适当增加等待时间。10000 毫秒等于 10 秒。</small><div class="form-columns"><label>超时（毫秒）<input v-model.number="form.timeoutMs" type="number" min="1000" max="60000" /></label><label>临时故障重试次数<input v-model.number="form.maxRetries" type="number" min="0" max="2" /></label></div><label class="inline-field"><input v-model="form.enabled" type="checkbox" /> 启用供应商</label></details>
           <label v-if="saved&&form.apiProtocol==='OPENAI_COMPATIBLE'&&testChoices.length">连接测试目标<UiSelect v-model="testModelId"><option value="">读取模型列表</option><option v-for="test in testChoices" :key="test.id" :value="test.id">{{ test.label }}</option></UiSelect></label>

@@ -8,7 +8,9 @@ output_dir="$(cd "$output_dir" && pwd)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-application="$stage/映语.app"
+name="映语"
+if [[ "${LINGUA_EDITION:-full}" == lite ]]; then name="映语精简版"; fi
+application="$stage/$name.app"
 contents="$application/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$source_dir/Info.plist" "$contents/"
@@ -23,12 +25,14 @@ fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 binaries=()
-npm --prefix "$source_dir/../frontend" run build:apple
-cp -R "$source_dir/../frontend/dist-apple" "$contents/Resources/LocalUI"
+if [[ "$name" == 映语精简版 ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.lingua.desktop.lite" -c "Set :CFBundleName $name" -c "Set :CFBundleDisplayName $name" -c "Add :LinguaLite bool true" "$contents/Info.plist"
+fi
+bash "$source_dir/service/stage.sh" "$contents/Resources/Service" mac-aarch64 mac-x64
 for architecture in arm64 x86_64; do
   binary="$stage/Lingua-$architecture"
-  xcrun swiftc -O -D DESKTOP_SHELL -D LOCAL_RELEASE -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
-    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/LoginCredentials.swift" "$source_dir/Offline.swift" "$source_dir"/../apple/{LocalBridge,LocalCatalog,MovieCache,DeviceSpeech,ReaderView,LibraryStorage}.swift -o "$binary"
+  xcrun swiftc -O -D DESKTOP_SHELL -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
+    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/EmbeddedService.swift" "$source_dir/../apple/MovieCache.swift" -o "$binary"
   binaries+=("$binary")
 done
 xcrun lipo -create "${binaries[@]}" -output "$contents/MacOS/Lingua"
@@ -44,9 +48,9 @@ fi
 codesign --verify --strict "$application"
 
 # Verify the archive in a fresh directory before publishing to a synced folder.
-ditto -c -k --norsrc --noextattr --keepParent "$application" "$stage/映语-macOS.zip"
-ditto -x -k "$stage/映语-macOS.zip" "$stage/verify"
-codesign --verify --strict --deep "$stage/verify/映语.app"
-ditto --norsrc --noextattr "$application" "$output_dir/映语.app"
-mv -f "$stage/映语-macOS.zip" "$output_dir/映语-macOS.zip"
-printf '%s\n' "$output_dir/映语.app" "$output_dir/映语-macOS.zip"
+ditto -c -k --norsrc --noextattr --keepParent "$application" "$stage/$name-macOS.zip"
+ditto -x -k "$stage/$name-macOS.zip" "$stage/verify"
+codesign --verify --strict --deep "$stage/verify/$name.app"
+ditto --norsrc --noextattr "$application" "$output_dir/$name.app"
+mv -f "$stage/$name-macOS.zip" "$output_dir/$name-macOS.zip"
+printf '%s\n' "$output_dir/$name.app" "$output_dir/$name-macOS.zip"

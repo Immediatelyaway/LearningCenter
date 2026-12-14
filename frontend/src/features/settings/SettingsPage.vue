@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { embedded, lite } from '../../app/edition'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Globe2, Monitor, Moon, Sun, UserRound } from 'lucide-vue-next'
@@ -21,10 +22,10 @@ const session = useSession()
 const notices = useNotices()
 const section = computed(() => String(route.params.section))
 const headings: Record<string, { title: string; description: string }> = {
-  profile: { title:'个人资料', description:'管理账户资料与登录安全。' },
+  profile: { title:'个人资料', description:embedded ? '编辑这台电脑上的学习资料。' : '管理账户资料与登录安全。' },
   appearance: { title:'外观', description:'设置工作空间的配色和显示方式。' },
-  general: { title:'学习偏好', description:'设置播放、字幕、自测和查词的默认行为。' },
-  ai: { title:'AI 供应商与模型', description:'连接模型服务，设置对话、语音识别、画面字幕和翻译偏好。' },
+  general: { title:'学习偏好', description:lite ? '设置播放、字幕和查词的默认行为。' : '设置播放、字幕、自测和查词的默认行为。' },
+  ai: { title:'AI 供应商与模型', description:lite ? '设置语音识别、画面字幕和翻译偏好。' : '连接模型服务，设置对话、语音识别、画面字幕和翻译偏好。' },
 }
 const username = ref(session.user?.username || '')
 const nickname = ref(session.user?.nickname || '')
@@ -85,9 +86,9 @@ onMounted(() => { void api<{accountEmail:boolean}>('/auth/capabilities').then(re
       <section class="settings-card">
         <h2>账户资料</h2>
         <div class="settings-avatar"><div class="avatar"><img v-if="session.user?.avatarUrl" :src="session.user.avatarUrl" alt=""/><UserRound v-else :size="25" /></div><label class="ui-button default">更换头像<input type="file" class="sr-only" accept="image/jpeg,image/png" aria-label="更换头像" @change="avatar" /></label><small>JPG 或 PNG，最多 2 MB</small></div>
-        <form class="form-stack" @submit.prevent="profile"><label>昵称<input v-model.trim="nickname" required maxlength="80" autocomplete="nickname"/></label><label>用户名<input v-model.trim="username" required minlength="3" maxlength="40" autocomplete="username" /></label><label>邮箱<input :value="session.user?.email" readonly type="email" /></label><div class="dialog-footer"><UiButton type="submit" variant="primary">保存资料</UiButton></div></form>
+        <form class="form-stack" @submit.prevent="profile"><label>昵称<input v-model.trim="nickname" required maxlength="80" autocomplete="nickname"/></label><label>用户名<input v-model.trim="username" required minlength="3" maxlength="40" autocomplete="username" /></label><label v-if="!embedded">邮箱<input :value="session.user?.email" readonly type="email" /></label><div class="dialog-footer"><UiButton type="submit" variant="primary">保存资料</UiButton></div></form>
       </section>
-      <section class="settings-card"><h2>登录安全</h2><div class="setting-row"><div><strong>账户密码</strong><small>使用当前密码确认修改。</small></div><UiButton @click="currentPassword='';newPassword='';passwordOpen=true">修改密码</UiButton></div><div v-if="emailAllowed" class="setting-row"><div><strong>登录邮箱</strong><small>验证新的邮箱后更新。</small></div><UiButton @click="emailOpen=true">更改邮箱</UiButton></div></section>
+      <section v-if="!embedded" class="settings-card"><h2>登录安全</h2><div class="setting-row"><div><strong>账户密码</strong><small>使用当前密码确认修改。</small></div><UiButton @click="currentPassword='';newPassword='';passwordOpen=true">修改密码</UiButton></div><div v-if="emailAllowed" class="setting-row"><div><strong>登录邮箱</strong><small>验证新的邮箱后更新。</small></div><UiButton @click="emailOpen=true">更改邮箱</UiButton></div></section>
     </div>
     <div v-else-if="section==='appearance'" class="settings-card-wrap">
       <section class="settings-card"><h2>主题</h2>
@@ -124,7 +125,7 @@ onMounted(() => { void api<{accountEmail:boolean}>('/auth/capabilities').then(re
           <div class="dialog-footer"><UiButton type="submit" variant="primary">保存学习偏好</UiButton></div>
         </form>
       </section>
-      <section class="settings-card">
+      <section v-if="!lite" class="settings-card">
         <h2>自测默认设置</h2>
         <form class="form-stack" @submit.prevent="save({preferences:{...practice}},true)">
           <div class="form-columns">

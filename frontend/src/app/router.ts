@@ -1,3 +1,4 @@
+import { lite, embedded } from './edition'
 import { createRouter, createWebHistory } from 'vue-router'
 import { initializeDesktopWorkspace, shouldOpenDesktopGuest } from './desktopGuest'
 import { desktopLocalMedia } from './localMedia'
@@ -34,8 +35,11 @@ export const router = createRouter({
 })
 
 router.beforeEach(async to => {
+  if (lite && /^\/(agent|documents|practice)(\/|$)/.test(to.path)) return '/library'
+  if (embedded && to.meta.public) return '/library'
   const session = useSession()
   try { await session.initialize() } catch {
+    if (embedded) throw new Error('无法打开资料库，请重新启动映语。')
     if (!to.meta.public) return { path:'/login', query:{ next:to.fullPath } }
     return
   }

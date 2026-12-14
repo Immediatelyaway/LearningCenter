@@ -266,7 +266,7 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
 
     private func preference(_ account: String, _ key: String) -> String {
         // Keep existing loopback bookmarks. A hosted account can have the same numeric ID.
-        let scope = origin.online ? "host." + origin.url.absoluteString + "." : ""
+        let scope = EmbeddedService.lite ? "lite." : "desktop."
         return "mediaLink." + scope + account + "." + key
     }
 
@@ -293,7 +293,7 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
         panel.title = library ? "添加资源" : documents ? "添加聊天附件" : multiple ? "链接本地媒体" : "重新定位源文件"
         panel.prompt = (library || documents) ? "添加" : "链接"
         if library {
-            panel.message = "音视频链接到本机，文档转换为可编辑文稿。文档每份最多 32 MB，合计最多 64 MB。"
+            panel.message = EmbeddedService.lite ? "选择要添加的视频或音频，原文件保留在当前位置。" : "音视频链接到本机，文档转换为可编辑文稿。文档每份最多 32 MB，合计最多 64 MB。"
         } else if documents {
             panel.message = "音视频将链接到本机源文件。字幕和文档将在发送消息时作为附件提交。"
         }
@@ -373,7 +373,7 @@ extension LocalMedia {
 
     private func fileTarget(_ url: URL) -> FileTarget? {
         guard url.scheme != "blob", origin.contains(url) else { return nil }
-        if url.path == "/agent" || url.path.hasPrefix("/agent/") { return .agent }
+        if !EmbeddedService.lite && (url.path == "/agent" || url.path.hasPrefix("/agent/")) { return .agent }
         if url.path == "/library" || url.path.hasPrefix("/library/") { return .library }
         return nil
     }
@@ -454,7 +454,7 @@ extension LocalMedia {
         }
     }
 
-    nonisolated private static let readingExtensions = ["docx","pdf","md","markdown","txt"]
+    nonisolated private static let readingExtensions = Bundle.main.object(forInfoDictionaryKey:"LinguaLite") as? Bool == true ? [] : ["docx","pdf","md","markdown","txt"]
     nonisolated private static let documentExtensions = [
         "srt","vtt","ass","ssa","json","txt","md","markdown","jsonl","csv","tsv","log","yaml","yml",
         "xml","html","css","js","ts","jsx","tsx","mjs","cjs","py","sql","ini","toml",
