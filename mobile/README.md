@@ -1,3 +1,9 @@
+# 映语 iPhone 和 iPad 原生版
+
+当前构建使用 [Apple 共享工作区](../apple/README.md)。原生版不再启动 WebView。以下内容只适用于旧版或原有 Safari 在线站点。
+
+---
+
 # 在 iPhone 和 iPad 上使用映语
 
 ## 用 Safari 打开

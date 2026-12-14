@@ -16,7 +16,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import io.lingua.workspace.admin.Administration;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -37,12 +37,16 @@ public class AuthController {
             """, Long.class);
 
     private final AccountService accounts;
+    private final Administration administration;
+    private final AppleIdentity apple;
     private final StringRedisTemplate redis;
     private final HttpSessionSecurityContextRepository contexts;
     private final HttpSessionCsrfTokenRepository csrf;
 
     AuthController(AccountService accounts, StringRedisTemplate redis,
-                   HttpSessionSecurityContextRepository contexts, HttpSessionCsrfTokenRepository csrf) {
+                   HttpSessionSecurityContextRepository contexts, HttpSessionCsrfTokenRepository csrf, Administration administration, AppleIdentity apple) {
+        this.administration = administration;
+        this.apple = apple;
         this.accounts = accounts;
         this.redis = redis;
         this.contexts = contexts;
@@ -61,7 +65,7 @@ public class AuthController {
                                     HttpServletResponse response) {
         limit("register", request, 12);
         var profile = accounts.register(form.username(), form.email(), form.password());
-        authenticate(profile.id(), request, response);
+        authenticate(profile.id(), request, response, false);
         return profile;
     }
 
@@ -70,7 +74,29 @@ public class AuthController {
                                  HttpServletResponse response) {
         limit("login", request, 30);
         var profile = accounts.login(form.identifier(), form.password());
-        authenticate(profile.id(), request, response);
+        authenticate(profile.id(), request, response, false);
+        return profile;
+    }
+
+    @PostMapping("/admin-login")
+    AccountService.Profile console(@Valid @RequestBody Login form, HttpServletRequest request, HttpServletResponse response) {
+        limit("login", request, 30);
+        var profile = accounts.login(form.identifier(), form.password());
+        authenticate(profile.id(), request, response, true);
+        return profile;
+    }
+
+    @PostMapping("/apple/nonce")
+    Map<String,String> nonce(HttpServletRequest request) {
+        limit("apple-nonce", request, 30);
+        return Map.of("nonce", apple.challenge());
+    }
+
+    @PostMapping("/apple/login")
+    AccountService.Profile appleLogin(@Valid @RequestBody AppleIdentity.Login form, HttpServletRequest request, HttpServletResponse response) {
+        limit("apple-login", request, 30);
+        var profile = apple.login(form);
+        authenticate(profile.id(),request,response,false);
         return profile;
     }
 
@@ -83,13 +109,14 @@ public class AuthController {
         SecurityContextHolder.clearContext();
     }
 
-    private void authenticate(String userId, HttpServletRequest request, HttpServletResponse response) {
+    private void authenticate(String userId, HttpServletRequest request, HttpServletResponse response, boolean console) {
+        var grants = administration.login(Long.parseLong(userId), console);
         request.getSession();
         request.changeSessionId();
         csrf.saveToken(null, request, response);
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-                userId, null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+                userId, null, grants));
         SecurityContextHolder.setContext(context);
         contexts.saveContext(context, request, response);
     }

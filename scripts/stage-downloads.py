@@ -7,7 +7,7 @@ out=Path(sys.argv[1]) if len(sys.argv)>1 else root/'frontend/dist/downloads'
 out.mkdir(exist_ok=True,parents=True)
 version=(root/'desktop/version.txt').read_text().strip()
 origin=os.environ.get('LINGUA_ORIGIN')
-service='连接 '+origin if origin else '本机服务版，需在使用电脑上运行映语服务（127.0.0.1:8088）'
+service='连接 '+origin if origin else 'Mac 支持离线使用 · Windows 需启动本机服务'
 checks=[]
 for platform in ('macOS','Windows-x64'):
     source=Path(os.environ.get('LINGUA_PACKAGE_DIR',root/'desktop/dist'))/f'映语-{platform}.zip'

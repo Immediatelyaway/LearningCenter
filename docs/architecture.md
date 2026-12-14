@@ -1,6 +1,8 @@
 # 映语维护指南
 
-映语共用一套 Vue 前端与 Spring Boot 服务。浏览器、macOS、Windows 和移动端加载同一个网页版本，原生客户端负责本机能力。开发环境见 [README](../README.md)，发布与回退见 [发布说明](cloud-release.md)。
+Apple 客户端自 0.5.0 起使用 [SwiftUI 原生工作区](../apple/README.md)。Mac、iPhone 和 iPad 共用源码，需分别构建发布。文件、媒体和学习处理在设备上运行，只有账号、公告及更新检查按需连接服务。管理操作使用[管理控制台](administration.md)。
+
+以下内容适用于浏览器、Windows 和旧版在线工作区，共用 Vue 前端与 Spring Boot 服务。开发环境见 [README](../README.md)，发布与回退见 [发布说明](cloud-release.md)。
 
 ## 从哪里改起
 

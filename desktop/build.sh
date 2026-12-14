@@ -23,17 +23,28 @@ fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 binaries=()
+swift_flags=()
+if [[ -n "${LINGUA_SIGN_IDENTITY:-}" ]]; then
+  : "${LINGUA_PROFILE:?Provide the Apple login provisioning profile}"
+  cp "$LINGUA_PROFILE" "$contents/embedded.provisionprofile"
+  swift_flags+=(-D LINGUA_APPLE_SIGN_IN)
+fi
 for architecture in arm64 x86_64; do
   binary="$stage/Lingua-$architecture"
-  xcrun swiftc -O -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
-    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/LoginCredentials.swift" -o "$binary"
+  xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
+    -module-cache-path "$stage/cache" -parse-as-library "$source_dir"/../apple/*.swift -o "$binary"
   binaries+=("$binary")
 done
 xcrun lipo -create "${binaries[@]}" -output "$contents/MacOS/Lingua"
 
 swift -module-cache-path "$stage/cache" "$source_dir/make-icon.swift" "$source_dir/../frontend/public/mark.svg" "$stage/Lingua.iconset"
 iconutil --convert icns "$stage/Lingua.iconset" --output "$contents/Resources/Lingua.icns"
-codesign --force --sign - "$application"
+if [[ -n "${LINGUA_SIGN_IDENTITY:-}" ]]; then
+  : "${LINGUA_SIGN_ENTITLEMENTS:?Provide the profile-specific entitlements}"
+  codesign --force --options runtime --sign "$LINGUA_SIGN_IDENTITY" --entitlements "$LINGUA_SIGN_ENTITLEMENTS" "$application"
+else
+  codesign --force --sign - "$application"
+fi
 codesign --verify --strict "$application"
 
 # Verify the archive in a fresh directory before publishing to a synced folder.

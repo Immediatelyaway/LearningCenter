@@ -7,3 +7,6 @@ INFOPLIST_FILE = Info.plist
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 PRODUCT_NAME = Lingua
 ALWAYS_SEARCH_USER_PATHS = NO
+
+// Opt in only after enabling the capability and choosing your provisioning team.
+#include? "Signing.local.xcconfig"

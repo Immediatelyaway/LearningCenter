@@ -6,9 +6,11 @@
 
 [Agent Kit 独立接入指南](agent-kit/README.md) 提供模型配置、聊天界面和后端工具的源码导出、启动与扩展示例。
 
-## iPhone 和 iPad
+## Apple 客户端与管理端
 
-打开 [连接说明](mobile/README.md) 可使用 Safari 主屏幕版或 iOS 通用工程。移动端、Mac 和浏览器从同一服务加载同一版本的映语。
+Mac 0.5 起与 iPhone、iPad 使用[原生离线工作区](apple/README.md)，支持本地和 iCloud 云盘两个资料根目录。账号与公告是可选联网功能。管理入口见[管理端说明](docs/administration.md)。
+
+以下功能说明针对原有 Web 工作区和旧版桌面客户端。
 
 ## 导入文档与双语阅读
 

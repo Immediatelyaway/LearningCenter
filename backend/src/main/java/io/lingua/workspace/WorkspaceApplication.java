@@ -9,6 +9,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class WorkspaceApplication {
     public static void main(String[] args) {
-        SpringApplication.run(WorkspaceApplication.class, args);
+        Class<?> entry = Boolean.parseBoolean(System.getenv("LINGUA_ACCOUNTS_ONLY"))
+                ? io.lingua.console.AccountsOnly.class : WorkspaceApplication.class;
+        SpringApplication.run(entry, args);
     }
 }

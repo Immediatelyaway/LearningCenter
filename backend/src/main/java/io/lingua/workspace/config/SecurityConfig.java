@@ -1,5 +1,7 @@
 package io.lingua.workspace.config;
 
+import io.lingua.workspace.admin.Administration;
+import org.springframework.security.authorization.AuthorizationDecision;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiResponse;
 import jakarta.servlet.DispatcherType;
@@ -30,7 +32,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, HttpSessionSecurityContextRepository contexts,
-                                 HttpSessionCsrfTokenRepository csrf, ObjectMapper json) throws Exception {
+                                 HttpSessionCsrfTokenRepository csrf, ObjectMapper json, Administration access) throws Exception {
         http.securityContext(context -> context.securityContextRepository(contexts))
             .csrf(config -> config.csrfTokenRepository(csrf))
             .requestCache(cache -> cache.disable())
@@ -40,10 +42,13 @@ public class SecurityConfig {
             .authorizeHttpRequests(routes -> routes
                     .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
                     .requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/login", "/api/v1/auth/register",
-                            "/api/v1/auth/capabilities", "/api/v1/auth/password-reset/**",
+                            "/api/v1/auth/admin-login", "/api/v1/auth/apple/nonce", "/api/v1/auth/apple/login",
+                            "/api/v1/releases/latest", "/api/v1/auth/capabilities", "/api/v1/auth/password-reset/**",
                             "/actuator/health", "/actuator/health/**", "/swagger-ui/**", "/swagger-ui.html",
                             "/v3/api-docs/**").permitAll()
-                    .anyRequest().authenticated())
+                    .requestMatchers("/api/v1/auth/logout").authenticated()
+                    .requestMatchers("/api/v1/admin/**").access((auth, ctx) -> new AuthorizationDecision(access.allowed(auth.get(), true)))
+                    .anyRequest().access((auth, ctx) -> new AuthorizationDecision(access.allowed(auth.get(), false))))
             .exceptionHandling(errors -> errors
                     .authenticationEntryPoint((request, response, ignored) -> {
                         response.setStatus(401);
