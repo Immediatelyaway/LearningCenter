@@ -913,16 +913,16 @@ class WorkspaceAgent implements TaskHandler {
             if (matches.size()!=1) return reply("无法唯一确定指定的资源。请复制学习页链接，发送「导入字幕到 /study/资源编号」。");
             targetId = matches.getFirst();
         }
-        var sources = WorkspaceSubtitleImports.sources(ctx.run().attachments(),targetId,targets);
+        var sources = WorkspaceSubtitleBatch.sources(ctx.run().attachments(),targetId,targets);
         if (sources.isEmpty()) return reply(IMPORT_HINT);
         if (sources.size()>1 && targetId!=null) return reply("每个资源只能保留一条字幕。请只附上一份字幕，或去掉指定的资源，让我按文件名逐一匹配。");
         var items = subtitleBatchImport.preview(ctx.user(),sources);
         long ready = items.stream().filter(SubtitleBatchImport.Item::ready).count();
-        long replace = WorkspaceSubtitleImports.replacements(items);
+        long replace = WorkspaceSubtitleBatch.replacements(items);
         var payload = action("IMPORT_SUBMIT",plan,targetId);
         payload.set("targets",targets);
         payload.set("items",json.valueToTree(items));
-        String summary = WorkspaceSubtitleImports.summary(items,ctx.run().attachments().size()-sources.size());
+        String summary = WorkspaceSubtitleBatch.summary(items,ctx.run().attachments().size()-sources.size());
         boolean canRematch = items.stream().anyMatch(item -> switch (item.status()) {
             case "UNMATCHED", "AMBIGUOUS", "DUPLICATE" -> true;
             default -> false;
@@ -946,7 +946,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result submitImport(Context ctx, JsonNode data, boolean newOnly) {
-        var files = WorkspaceSubtitleImports.sources(ctx.run().attachments(),data.path("id").asText(null),data.path("targets"));
+        var files = WorkspaceSubtitleBatch.sources(ctx.run().attachments(),data.path("id").asText(null),data.path("targets"));
         var checked = json.convertValue(data.path("items"),SubtitleBatchImport.Item[].class);
         var selected = new ArrayList<SubtitleBatchImport.Item>();
         for (var item : checked) {
@@ -1799,36 +1799,6 @@ class WorkspaceAgent implements TaskHandler {
                 : retry.failure().getMessage();
         details.putObject("output").put("message",reason).put("attempt",retry.nextAttempt());
         log(ctx,"",details);
-    }
-
-    private class ReplyStream {
-        private final TaskExecution task;
-        private final StringBuilder buffer = new StringBuilder();
-        private int sent;
-        private long updated;
-        private boolean closed;
-
-        ReplyStream(TaskExecution task) { this.task = task; }
-
-        synchronized void accept(String delta) {
-            if (closed) return;
-            int left = 9000 - sent - buffer.length();
-            if (left <= 0) return;
-            int size = Math.min(left, delta.length());
-            if (size > 0 && Character.isHighSurrogate(delta.charAt(size - 1))) size--;
-            buffer.append(delta, 0, size);
-            if (sent == 0 || buffer.length() >= 480 || System.nanoTime() - updated >= 130_000_000) flush();
-        }
-
-        synchronized void flush() {
-            if (buffer.isEmpty()) return;
-            task.note("AGENT_TEXT_DELTA", json.createObjectNode().put("delta", buffer.toString()));
-            sent += buffer.length();
-            buffer.setLength(0);
-            updated = System.nanoTime();
-        }
-
-        synchronized void close() { closed = true; }
     }
 
     private void log(Context ctx, String text, JsonNode details) {

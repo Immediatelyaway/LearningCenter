@@ -4,6 +4,8 @@
 
 [维护指南](docs/architecture.md) 说明了智能体工具、文件导入和播放布局的扩展方式与回归测试。
 
+[Agent Kit 独立接入指南](agent-kit/README.md) 提供模型配置、聊天界面和后端工具的源码导出、启动与扩展示例。
+
 ## iPhone 和 iPad
 
 打开 [连接说明](mobile/README.md) 可使用 Safari 主屏幕版或 iOS 通用工程。移动端、Mac 和浏览器从同一服务加载同一版本的映语。

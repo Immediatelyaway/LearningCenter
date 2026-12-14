@@ -5,7 +5,7 @@ import { defaultAgentStrength } from '../settings/preferenceOptions'
 import { desktopDirectFolder, desktopFolderRelink, relinkFolder, desktopLocalMedia, desktopLocalFiles, onDesktopFilePaste, readDesktopFiles, pickLocalMedia } from '../../app/localMedia'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, BarChart3, BookOpenText, CalendarDays, Captions, ChevronDown, CircleAlert, ClipboardCheck, Clock3, FileDown, FolderOpen, LoaderCircle, Search, ShieldCheck, Star, Trash2, Upload } from 'lucide-vue-next'
+import { Activity, BookOpenText, ChevronDown, CircleAlert, FolderOpen, LoaderCircle, ShieldCheck, Star, Trash2, Upload } from 'lucide-vue-next'
 import { api, apiPath, errorText } from '../../api/http'
 import { fileSize } from '../../app/format'
 import UiButton from '../../components/UiButton.vue'
@@ -15,8 +15,7 @@ import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
 import AgentComposer from './AgentComposer.vue'
 import AgentProgress from './AgentProgress.vue'
-import { useDocumentIntake } from '../reading/documentIntake'
-import { isReadingFile } from '../reading/model'
+import { agentName, quickActions, moreActions, workspaceMedia, useDocumentIntake, isReadingFile } from './workspace'
 import AgentThread from './AgentThread.vue'
 import type { TaskEvent } from '../../types/model'
 import AgentSubtitleFiles from './AgentSubtitleFiles.vue'
@@ -62,30 +61,6 @@ let request: AbortController | undefined
 let readToken = 0
 let stale = false
 let updatingStrength = Promise.resolve()
-
-const quickActions = [
-  { title:'生成自测', icon:ClipboardCheck, prompt:'帮我随机生成20个雅思单词测试的题' },
-  { title:'创建计划', icon:CalendarDays, prompt:'创建一个从今天开始、持续 7 天的英语学习计划' },
-  { title:'分析学习', icon:Activity, prompt:'分析我的最近学习情况' },
-  { title:desktopLocalMedia ? '添加资源' : '上传视频', icon:Upload, prompt:'上传视频', pickFile:true },
-]
-const moreActions = [
-  { title:'查阅文档', icon:BookOpenText, prompt:'列出文档' },
-  { title:'计划进度', icon:Clock3, prompt:'查看计划列表' },
-  { title:'收藏单词', icon:BookOpenText, prompt:'查看生词本' },
-  { title:'阅读附件', icon:FileDown, prompt:'列出附件', pickFile:true },
-  { title:'整理资料', icon:FolderOpen, prompt:'查找视频「视频名称」，然后新建文件夹「复习」，把视频移入并添加标签「待复习」', example:'视频名称' },
-  { title:'视频词汇自测', icon:ClipboardCheck, prompt:'用「视频名称」生成 10 道六级和雅思词汇自测',
-    example:'视频名称' },
-  { title:'资料库统计', icon:BarChart3, prompt:'目前我有多少视频？' },
-  { title:'导入字幕', icon:Captions, prompt:'帮我导入字幕', pickFile:true },
-  { title:'识别字幕', icon:Captions, prompt:'识别字幕：' },
-  { title:'总结视频', icon:BookOpenText, prompt:'总结视频：' },
-  { title:'搜索台词', icon:Search, prompt:'在台词中搜索 make progress', example:'make progress' },
-  { title:'浏览资料库', icon:FolderOpen, prompt:'浏览资料库' },
-  { title:'最近学习', icon:Clock3, prompt:'查看最近学习' },
-  { title:'导出视频清单', icon:FileDown, prompt:'导出资料库视频清单为 Word' },
-]
 
 const pending = computed(() => detail.value?.pending || undefined)
 const showWelcome = computed(() => !loading.value && !failed.value && !active.value &&
@@ -216,6 +191,10 @@ onMounted(() => { void store.loadModels().catch(notices.failed).finally(()=>{ ch
 onUnmounted(() => { stale=true; request?.abort(); stream?.close(); clearRefresh() })
 
 function attach(selected: AgentFile[], skipped=0) {
+  if (!workspaceMedia && selected.some(file=>isSupportedMediaFile(file.name))) {
+    operationError.value='当前应用未接入音视频资料库，请选择文本、文档或图片。'
+    return
+  }
   const supported=desktopLocalMedia ? selected.filter(file=>'local' in file || !isSupportedMediaFile(file.name)) : selected
   const result=collectAgentFiles(files.value,supported)
   files.value=result.files
@@ -293,7 +272,7 @@ async function send() {
   const previousText = draft.value
   const requested = draft.value.trim()
   const fallback = selectedFiles.some(file=>isSupportedMediaFile(file.name)) ? (desktopLocalMedia ? '添加本地资源' : '上传视频')
-    : selectedFiles.every(isSubtitleFile) ? '先检查这些字幕和同名资源的匹配情况' : '总结附件'
+    : workspaceMedia && selectedFiles.every(isSubtitleFile) ? '先检查这些字幕和同名资源的匹配情况' : '总结附件'
   const text = requested || fallback
   const video = props.videoContext
   const chosenModel = modelSelection.value
@@ -501,7 +480,7 @@ async function favoriteChat() {
 </script>
 
 <template>
-  <section class="agent-page" :class="{'agent-page-start':showWelcome,'agent-embedded':!!videoContext}" aria-label="映语智能体">
+  <section class="agent-page" :class="{'agent-page-start':showWelcome,'agent-embedded':!!videoContext}" :aria-label="agentName">
     <header v-if="!showWelcome || detail" class="agent-page-heading">
       <div class="agent-heading-title">
         <p v-if="groupName" class="muted">{{ groupName }}</p>
@@ -607,7 +586,7 @@ async function favoriteChat() {
             <component :is="action.icon" :size="17" aria-hidden="true" />
             {{ action.title }}
           </button>
-          <button type="button" :aria-expanded="showMoreActions" aria-controls="agent-more-actions" @click="showMoreActions=!showMoreActions">
+          <button v-if="moreActions.length" type="button" :aria-expanded="showMoreActions" aria-controls="agent-more-actions" @click="showMoreActions=!showMoreActions">
             <ChevronDown :size="17" aria-hidden="true" /> 更多任务
           </button>
         </div>

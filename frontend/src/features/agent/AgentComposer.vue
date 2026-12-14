@@ -4,7 +4,7 @@ import { useSession } from '../../stores/session'
 import { desktopLocalFiles } from '../../app/localMedia'
 import { fileSize } from '../../app/format'
 import { isAudioFile } from '../../app/mediaFiles'
-import { isReadingFile } from '../reading/model'
+import { isReadingFile, workspaceMedia } from './workspace'
 import { isSubtitleFile, type AgentFile } from './agentFiles'
 import MediaGlyph from '../../components/MediaGlyph.vue'
 import { Plus, ShieldCheck, X } from 'lucide-vue-next'
@@ -61,13 +61,13 @@ function drop(event: DragEvent) {
 <template>
   <AgentComposerBox ref="box" :data-agent-account="session.user?.id" v-model="draft" :landing="landing" aria-label="智能体消息" :can-send="canSend"
     :disabled="blocked || working" @send="emit('send')" @dragover.prevent @drop.prevent="drop"
-    :placeholder="blocked ? '请先处理上方的待确认事项' : onlySubtitles ? '告诉我如何处理字幕，或发送以检查同名资源' : '询问资料库、字幕或学习内容'">
+    :placeholder="blocked ? '请先处理上方的待确认事项' : !workspaceMedia ? '输入消息或添加附件' : onlySubtitles ? '告诉我如何处理字幕，或发送以检查同名资源' : '询问资料库、字幕或学习内容'">
     <template #context>
       <div v-if="files.length" class="attachment-info">
         <span>已选 {{ files.length }} 个文件</span>
         <span v-if="files.some(file=>/\.pdf$/i.test(file.name))">发送 PDF 时仅附上提取的文字</span>
         <button v-if="files.every(file=>isReadingFile(file.name))" type="button" :disabled="working || blocked" @click="emit('importDocuments')">整理并导入文档</button>
-        <button v-if="onlySubtitles && !draft.trim()" type="button" :disabled="working || blocked" @click="draft='按同名资源导入字幕'; focus()">按同名资源导入字幕</button>
+        <button v-if="workspaceMedia && onlySubtitles && !draft.trim()" type="button" :disabled="working || blocked" @click="draft='按同名资源导入字幕'; focus()">按同名资源导入字幕</button>
         <button type="button" :disabled="working || blocked" @click="emit('clear')">清空</button>
       </div>
       <ul v-if="files.length" class="agent-composer-files" aria-label="已选附件">

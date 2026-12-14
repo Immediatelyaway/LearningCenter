@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import LibraryVideoPicker from '../library/LibraryVideoPicker.vue'
+import { LibraryVideoPicker } from './workspace'
 import { ArrowUpRight, Check, CircleAlert, FileText } from 'lucide-vue-next'
 
 interface Row {
@@ -15,7 +15,7 @@ interface Row {
 }
 const props=defineProps<{rows:unknown; editable?:boolean; disabled?:boolean}>()
 const emit=defineEmits<{rematch:[decision:string]}>()
-const picker=ref<InstanceType<typeof LibraryVideoPicker>>()
+const picker=ref<{show:()=>void}>()
 const current=ref<Row>()
 function choose(row:Row) {
   current.value=row
@@ -53,7 +53,7 @@ const visible=computed(()=>showFlagged.value ? flagged.value : rows.value)
         </small>
       </li>
     </ul>
-    <LibraryVideoPicker v-if="editable" ref="picker" single :model-value="[]" apply-label="重新匹配"
+    <LibraryVideoPicker v-if="editable && LibraryVideoPicker" ref="picker" single :model-value="[]" apply-label="重新匹配"
       :description="'为「'+(current?.name || '')+'」选择一个资源。确认对应关系后才会写入字幕。'" @update:model-value="rematch" />
   </div>
 </template>

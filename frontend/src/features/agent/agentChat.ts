@@ -1,9 +1,8 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { api, errorText } from '../../api/http'
-import { useUploads } from '../../stores/uploads'
+import { useUploads, useLibrary } from './workspace'
 import { useSession } from '../../stores/session'
-import { useLibrary } from '../../stores/library'
 import { isSupportedMediaFile } from '../../app/mediaFiles'
 import { desktopLocalMedia } from '../../app/localMedia'
 import type { AgentFile } from './agentFiles'
@@ -11,7 +10,7 @@ import type { AgentFile } from './agentFiles'
 export type Approval = 'ASK' | 'CHANGES' | 'AUTO'
 export type ChatStrength = 'FAST' | 'BALANCED' | 'PRECISE'
 export const approvalModes = [
-  { value:'ASK', name:'逐项确认', description:'每次调用映语工具前询问。' },
+  { value:'ASK', name:'逐项确认', description:'每次调用工具前询问。' },
   { value:'CHANGES', name:'修改前确认', description:'查询自动执行。修改资料前先展示操作清单。' },
   { value:'AUTO', name:'常规操作自动执行', description:'明确的常规指令可直接执行。批量修改和覆盖字幕仍需确认。' },
 ] as const
@@ -185,6 +184,7 @@ export const useAgentChats = defineStore('agent-chats', () => {
     const done=reportedLinks.get(id) ?? new Map<string,string>()
     reportedLinks.set(id,done)
     const remaining=media.filter(file=>!done.has(file.key))
+    if (!library) throw new Error('当前项目没有接入资料库。')
     const {linked,failures}=await library.linkLocalFiles(remaining,folder)
     if (account!==accountGeneration) return
     for (const video of linked) if (video.localFileKey) done.set(video.localFileKey,video.id)
@@ -199,6 +199,7 @@ export const useAgentChats = defineStore('agent-chats', () => {
   }
 
   function rowsFor(handoff: ChatUpload) {
+    if (!uploads) return []
     return handoff.keys.flatMap(key => {
       const row = uploads.items.find(item=>item.key===key)
       return row ? [row] : []
@@ -213,6 +214,7 @@ export const useAgentChats = defineStore('agent-chats', () => {
     }
     const label = typeof pending.data?.folderName === 'string' ? pending.data.folderName : '资料库'
     const account = accountGeneration
+    if (!uploads) throw new Error('当前项目没有接入资源上传。')
     const {maxFileBytes}=await uploads.getLimits()
     if (account !== accountGeneration) return
     if (files.some(file=>file.size>maxFileBytes)) throw new Error('有文件超过上传大小限制，请重新选择。')
@@ -247,13 +249,13 @@ export const useAgentChats = defineStore('agent-chats', () => {
     if (!handoff) return
     handoff.state='uploading'
     handoff.error=undefined
-    rowsFor(handoff).filter(row=>row.status==='failed' || row.status==='paused').forEach(uploads.resume)
+    rowsFor(handoff).filter(row=>row.status==='failed' || row.status==='paused').forEach(row=>uploads?.resume(row))
     void reportUpload(id,handoff)
   }
   async function stopUpload(id: string) {
     const handoff = handoffs.value[id]
     if (!handoff || handoff.state==='reporting') return
-    await uploads.cancelBatch(handoff.keys)
+    await uploads?.cancelBatch(handoff.keys)
     delete handoffs.value[id]
   }
   watch(() => Object.entries(handoffs.value).map(([id,handoff]) => ({

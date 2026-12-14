@@ -24,10 +24,12 @@ const route = useRoute()
 const router = useRouter()
 const session = useSession()
 const notices = useNotices()
+const props = withDefaults(defineProps<{ recognition?:boolean }>(), {recognition:true})
 const settingsViews = ['provider', 'local', 'local-models', 'bindings', 'usage'] as const
 type SettingsView = typeof settingsViews[number]
 const section = computed<SettingsView>({
-  get: () => settingsViews.find(view=>view===route.query.view) ?? 'local',
+  get: () => settingsViews.find(view=>view===route.query.view && (view!=='local' || props.recognition))
+    ?? (props.recognition ? 'local' : 'provider'),
   set: view => {
     if (view!==section.value) void router.push({ query:{ ...route.query, view:view==='local' ? undefined : view } })
   },
@@ -278,7 +280,7 @@ onMounted(()=>{
 <template>
   <div class="providers-layout">
     <div class="provider-selector" aria-label="模型配置导航">
-      <button class="provider-link" :class="{active:section==='local'}" :aria-pressed="section==='local'" @click="section='local'"><Captions :size="17" /> 识别设置</button>
+      <button v-if="recognition" class="provider-link" :class="{active:section==='local'}" :aria-pressed="section==='local'" @click="section='local'"><Captions :size="17" /> 识别设置</button>
       <button class="provider-link" :class="{active:section==='local-models'}" :aria-pressed="section==='local-models'" @click="section='local-models'"><Laptop :size="17" /> 本地模型</button>
       <button class="provider-link" :class="{active:section==='bindings'}" :aria-pressed="section==='bindings'" @click="section='bindings'"><Link2 :size="17" /> 用途绑定</button>
       <button class="provider-link" :class="{active:section==='usage'}" :aria-pressed="section==='usage'" @click="section='usage'"><BarChart3 :size="17" /> 模型用量</button>
@@ -336,7 +338,7 @@ onMounted(()=>{
           <div><strong>{{ selectedLocal.name }}</strong><small class="local-address">{{ selectedLocal.baseUrl }}</small></div>
           <span v-if="!selectedLocal.enabled" class="status-pill">已禁用</span>
         </div>
-        <p v-else class="muted">{{ providersLoading ? '正在读取本地模型配置…' : '连接运行中的 Ollama，再添加要在映语使用的模型。' }}</p>
+        <p v-else class="muted">{{ providersLoading ? '正在读取本地模型配置…' : '连接运行中的 Ollama，再添加要使用的模型。' }}</p>
         <div v-for="model in selectedLocalModels" :key="model.id" class="setting-row">
           <div><strong>{{ model.displayName }}</strong><small>{{ model.modelIdentifier }} · {{ model.capabilities.map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled ? '' : ' · 已禁用' }}</small></div>
           <UiButton size="small" @click="select(selectedLocal, false); editModel(model)">编辑</UiButton>
@@ -397,7 +399,7 @@ onMounted(()=>{
           <label>供应商名称<input v-model.trim="form.name" required maxlength="100" /></label>
           <label>API 格式<UiSelect v-model="form.apiProtocol"><option value="OPENAI_COMPATIBLE">OpenAI 兼容</option><option value="LIBRETRANSLATE">LibreTranslate</option><option value="ANTHROPIC_MESSAGES">Anthropic Messages（待接入）</option></UiSelect></label>
           <label>Base URL<input v-model.trim="form.baseUrl" required type="url" :placeholder="libreTranslate ? 'https://translate.example.com' : 'https://api.example.com/v1'" /></label>
-          <small v-if="localProvider">地址须由映语服务访问。Docker 部署可将 <code>AI_LOCAL_OLLAMA_URL</code> 配置为 <code>http://host.docker.internal:11434/v1</code>。<button type="button" class="bare-link" @click="section='local-models'">查看本地模型</button></small>
+          <small v-if="localProvider">地址须由后端服务访问。Docker 部署可将 <code>AI_LOCAL_OLLAMA_URL</code> 配置为 <code>http://host.docker.internal:11434/v1</code>。<button type="button" class="bare-link" @click="section='local-models'">查看本地模型</button></small>
           <small v-if="libreTranslate">填写服务根地址。保存后可在字幕识别中选择该翻译源。</small>
           <label>API Key<span class="input-with-button"><input v-model="apiKey" aria-label="API Key" :type="visible?'text':'password'" :placeholder="form.hasApiKey ? form.keyMask || '••••••••' : (localProvider ? '本机服务可留空' : libreTranslate ? '按实例要求填写' : '输入 API Key')" autocomplete="off" /><button class="icon-button" type="button" :aria-label="visible?'隐藏输入的密钥':'显示输入的密钥'" @click="visible=!visible"><component :is="visible?EyeOff:Eye" :size="16" /></button></span></label>
           <button v-if="form.hasApiKey" type="button" class="bare-link justify-self-start" @click="confirm='key'">清除已保存密钥</button>
