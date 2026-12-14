@@ -179,7 +179,16 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
                 let destination = FileManager.default.temporaryDirectory
                     .appendingPathComponent("lingua-voice-" + UUID().uuidString + ".m4a")
                 do {
-                    try await LocalAudioExcerpt.write(from: existing, to: destination, startMs: start, endMs: end)
+                    // AVFoundation cannot read Matroska. Reuse playback's cached MP4 and its audio timeline.
+                    let source: URL
+                    if existing.pathExtension.lowercased() == "mkv" {
+                        source = try await Task.detached(priority: .utility) {
+                            try Self.compatibleMovie(existing, identity: account+"/"+key)
+                        }.value
+                    } else {
+                        source = existing
+                    }
+                    try await LocalAudioExcerpt.write(from: source, to: destination, startMs: start, endMs: end)
                     guard let address = self.server.url(for: destination)?.absoluteString else {
                         throw LocalAudioExcerpt.Failure.encoding
                     }

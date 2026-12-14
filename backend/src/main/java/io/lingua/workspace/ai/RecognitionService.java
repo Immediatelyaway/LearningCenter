@@ -101,12 +101,12 @@ public class RecognitionService {
         if (excerpt && !linked) {
             throw ApiException.badRequest("LOCAL_MEDIA_REQUIRED","音频片段仅用于桌面版的本地链接资源。");
         }
-        boolean audioOnly = "AUDIO".equals(media.get("mediaKind"));
+        boolean audioOnly = excerpt || "AUDIO".equals(media.get("mediaKind"));
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
         boolean localSpeech = WhisperAsrAdapter.ENGINE.equals(engine);
         boolean remoteSpeech = WhisperAsrAdapter.PROVIDER_ENGINE.equals(engine);
         boolean agent = AgentRecognitionEngine.ENGINE.equals(engine);
-        if (excerpt && (!(localSpeech || remoteSpeech || agent && audioOnly) || request.mode() != RecognitionEngine.Mode.ASR)) {
+        if (excerpt && (!(localSpeech || remoteSpeech || agent) || request.mode() != RecognitionEngine.Mode.ASR)) {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE","音频片段适用于语音识别。");
         }
         boolean picture = TesseractSubtitleAdapter.ENGINE.equals(engine);
@@ -158,11 +158,12 @@ public class RecognitionService {
         }
         var active = tasks.active(user, video, TYPE);
         if (active.isPresent()) return accepted(active.get());
-        if (!"READY".equals(media.get("mediaStatus")) || !(media.get("durationMs") instanceof Number duration)) {
+        long duration = media.get("durationMs") instanceof Number value ? value.longValue() : 0;
+        if (!"READY".equals(media.get("mediaStatus")) || (duration <= 0 && !excerpt)) {
             throw ApiException.conflict("MEDIA_NOT_READY", "请等待媒体处理完成");
         }
-        long end = request.endMs() == null ? duration.longValue() : request.endMs();
-        if (end > duration.longValue() || end <= request.startMs()) {
+        long end = request.endMs() == null ? duration : request.endMs();
+        if ((duration > 0 && end > duration) || end <= request.startMs()) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出媒体时长或无有效区间");
         }
         if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000)) {
@@ -220,7 +221,7 @@ public class RecognitionService {
                 : remoteSpeech ? "供应商语音识别" : "语音识别";
         ObjectNode input = json.createObjectNode().put("title", label + " · " + media.get("title"))
                 .put("engine", engine).put("endMs", end).put("segmentNamespace", true)
-                .put("mediaKind", audioOnly ? "AUDIO" : "VIDEO");
+                .put("mediaKind", "AUDIO".equals(media.get("mediaKind")) ? "AUDIO" : "VIDEO");
         if (excerpt) input.put("audioExcerpt", true);
         input.set("request", submitted);
         var task = tasks.enqueue(user, video, TYPE, input, key);

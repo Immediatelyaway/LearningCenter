@@ -145,8 +145,9 @@ const agentStages = [
   ['TRANSLATION', '正在生成译文'],
 ] as const
 const recognitionRunning = computed(() => recognitionStates.includes(recognitionStatus.value))
-const currentRecognitionStage = computed(() => isAudio.value && recognitionStage.value==='AGENT_EVIDENCE'
-  ? '正在分段转写音频' : isAudio.value && recognitionStage.value==='AGENT_RECOGNITION'
+const speechOnly = computed(() => isAudio.value || !!video.value?.localFileKey)
+const currentRecognitionStage = computed(() => speechOnly.value && recognitionStage.value==='AGENT_EVIDENCE'
+  ? '正在分段转写音频' : speechOnly.value && recognitionStage.value==='AGENT_RECOGNITION'
     ? '正在校对文字与断句' : agentStages.find(([stage])=>stage===recognitionStage.value)?.[1] ?? '正在识别中')
 const recognitionProgressText = computed(() => recognitionStatus.value==='CANCEL_REQUESTED'
   ? '正在停止识别…' : currentRecognitionStage.value
@@ -320,13 +321,13 @@ const recognitionDefaults = ref(recognitionPreferences(undefined))
 const modelBindings = ref<Record<string,string>>({})
 const asrModelId = ref('')
 const agentSpeechId = ref('')
-const audioAgent = computed(() => isAudio.value && recognitionMethod.value==='AGENT')
+const audioAgent = computed(() => speechOnly.value && recognitionMethod.value==='AGENT')
 const recognizedSpokenLanguage = ref('en')
 const engineMode = ref('ASR')
 const textModels = ref<{ id: string; name: string; provider: string; protocol: string; capabilities: string[] }[]>([])
 const translatorModels = computed(() => textModels.value.filter(model => model.capabilities.some(value => ['TEXT', 'TRANSLATION'].includes(value))))
 const agentModels = computed(() => textModels.value.filter(model => model.protocol==='OPENAI_COMPATIBLE'
-  && (isAudio.value || model.capabilities.includes('VISION')) && model.capabilities.includes('TEXT')))
+  && (speechOnly.value || model.capabilities.includes('VISION')) && model.capabilities.includes('TEXT')))
 const asrModels = computed(() => textModels.value.filter(model => model.protocol==='OPENAI_COMPATIBLE' && model.capabilities.includes('ASR')))
 const modelLoadError = ref(false)
 const freeTranslation = 'free'
@@ -1136,7 +1137,7 @@ async function updateCover() {
 }
 
 watch([() => route.query.recognize, loaded], ([mode,ready]) => {
-  if (ready && mode==='audio' && isAudio.value && desktopAudioExcerpt && video.value?.localFileKey) void openAi()
+  if (ready && mode==='audio' && desktopAudioExcerpt && video.value?.localFileKey) void openAi()
 })
 async function openAi() {
   const linked = !!video.value?.localFileKey
@@ -1166,6 +1167,10 @@ async function openAi() {
   rangeMode.value = 'whole'
   recognitionStart.value = formatTimecode(current.value)
   recognitionEnd.value = ''
+  if (linked && totalTime.value > 3_600_000) {
+    rangeMode.value = 'custom'
+    recognitionEnd.value = formatTimecode(Math.min(Math.floor(current.value) + 3_600_000, totalTime.value))
+  }
   recognitionFeedback.value = ''
   let supported: RecognitionCapabilities
   try {
@@ -1173,7 +1178,7 @@ async function openAi() {
     if (request !== capabilityRequest || !aiOpen.value) return
     if (linked) {
       supported={ ...supported, available:!!supported.audioExcerptEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
-        testEngineEnabled:false, ocrEnabled:false, agentEnabled:isAudio.value && supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
+        testEngineEnabled:false, ocrEnabled:false, agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
         modes:supported.modes.filter(mode=>mode==='ASR') }
     } else if (isAudio.value) {
       supported={ ...supported, available:supported.whisperEnabled || supported.providerAsrEnabled || supported.testEngineEnabled,
@@ -1200,7 +1205,7 @@ async function openAi() {
     modelBindings.value = bindings
     if (asrModels.value.some(model => model.id === bindings.ASR)) asrModelId.value = bindings.ASR
     agentSpeechId.value = supported.whisperEnabled ? 'whisper' : asrModelId.value
-    const preferredModel = isAudio.value ? preferences.audioRecognitionModelId ?? preferences.recognitionModelId : preferences.recognitionModelId
+    const preferredModel = speechOnly.value ? preferences.audioRecognitionModelId ?? preferences.recognitionModelId : preferences.recognitionModelId
     if (typeof preferredModel==='string' && agentModels.value.some(model=>model.id===preferredModel)) {
       agentModelId.value=preferredModel
     }
@@ -1210,7 +1215,7 @@ async function openAi() {
   }
   caps.value = supported
   const providerPreferred = recognitionDefaults.value.speechEngine === 'OPENAI_ASR' && supported.providerAsrEnabled
-  recognitionMethod.value = isAudio.value && route.query.recognize==='audio' && supported.agentEnabled ? 'AGENT'
+  recognitionMethod.value = speechOnly.value && route.query.recognize==='audio' && supported.agentEnabled ? 'AGENT'
     : providerPreferred ? 'OPENAI_ASR' : supported.whisperEnabled ? 'WHISPER'
     : supported.providerAsrEnabled ? 'OPENAI_ASR' : supported.ocrEnabled ? 'TESSERACT' : supported.agentEnabled ? 'AGENT' : 'TEST'
 }
@@ -1239,7 +1244,7 @@ async function recognize(confirmed?: Track) {
     return
   }
   if (agent && !agentModels.value.some(model=>model.id===agentModelId.value)) {
-    recognitionFeedback.value = isAudio.value ? '请先选择文本基座模型。' : '请先选择支持图像输入和文本生成的基座模型。'
+    recognitionFeedback.value = speechOnly.value ? '请先选择文本基座模型。' : '请先选择支持图像输入和文本生成的基座模型。'
     return
   }
   if (translate && (!targetLanguage.value || targetLanguage.value===sourceLanguage.value)) {
@@ -1254,7 +1259,7 @@ async function recognize(confirmed?: Track) {
   const id = videoId.value
   const request = generation
   const account = session.user?.id
-  const end = resource?.localFileKey ? limit ?? resource.durationMs : limit
+  const end = resource?.localFileKey ? limit ?? (resource.durationMs || totalTime.value) : limit
   if (resource?.localFileKey && (!end || end <= start || end - start > 3_600_000)) {
     recognitionFeedback.value = '桌面音轨单次最多识别 60 分钟，请指定更短的时段。'
     return
@@ -1272,7 +1277,7 @@ async function recognize(confirmed?: Track) {
   const body = {
     learningLanguage: sourceLanguage.value,
     nativeLanguage: translate ? targetLanguage.value : method === 'TEST' ? subtitleLanguage(nativeLanguage.value, 'zh-CN') : sourceLanguage.value,
-    mode: method === 'TEST' ? engineMode.value : agent && !isAudio.value ? 'ASR_OCR' : method === 'TESSERACT' ? 'OCR' : 'ASR',
+    mode: method === 'TEST' ? engineMode.value : agent && !speechOnly.value ? 'ASR_OCR' : method === 'TESSERACT' ? 'OCR' : 'ASR',
     startMs: start, endMs: end,
     asrModelId: method === 'OPENAI_ASR' ? asrModelId.value
       : audioAgent.value && agentSpeechId.value!=='whisper' ? agentSpeechId.value : undefined,
@@ -1727,7 +1732,7 @@ function highlight(text: string) {
               <option value="WHISPER" :disabled="!caps.whisperEnabled">{{ video?.localFileKey ? '语音识别（Whisper）' : '本地语音识别（Whisper）' }}{{ !caps.whisperEnabled ? ' · 未启用' : '' }}</option>
               <option value="OPENAI_ASR" :disabled="!caps.providerAsrEnabled">供应商语音识别{{ !caps.providerAsrEnabled ? ' · 未配置模型' : '' }}</option>
               <option v-if="!isAudio && !video?.localFileKey" value="TESSERACT" :disabled="!caps.ocrEnabled">画面文字识别（传统 OCR）{{ !caps.ocrEnabled ? ' · 未启用' : '' }}</option>
-              <option v-if="!video?.localFileKey || isAudio" value="AGENT" :disabled="!caps.agentEnabled">智能体识别{{ !caps.agentEnabled ? ' · 未启用' : '' }}</option>
+              <option value="AGENT" :disabled="!caps.agentEnabled">智能体识别{{ !caps.agentEnabled ? ' · 未启用' : '' }}</option>
               <option v-if="caps.testEngineEnabled" value="TEST">测试引擎</option>
             </UiSelect></label>
             <template v-if="audioAgent">
@@ -1761,7 +1766,7 @@ function highlight(text: string) {
             </div>
             <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',OCR:'画面文字（OCR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
             <AgentRecognitionControls v-if="recognitionMethod==='AGENT'" v-model:model-id="agentModelId" v-model:strength="agentStrength"
-              :models="agentModels" :audio-only="isAudio" :disabled="recognitionPending" />
+              :models="agentModels" :audio-only="speechOnly" :disabled="recognitionPending" />
             <template v-if="recognitionMethod!=='TEST' && translateEnabled">
               <div :class="{ 'form-columns':recognitionMethod!=='AGENT' }">
                 <label>目标语言<UiSelect v-model="targetLanguage" required>

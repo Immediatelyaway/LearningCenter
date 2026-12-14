@@ -415,7 +415,7 @@ async function submitAudioAgent(page: Page) {
   return {taskId, request:response.request(), items:track.items}
 }
 
-test('audio agent sends only a linked excerpt and preserves absolute times from chat', async ({page},info)=>{
+for (const mkv of [false,true]) test((mkv ? 'MKV' : 'audio')+' agent sends only a linked excerpt and preserves absolute times from chat', async ({page},info)=>{
   test.skip(!process.env.AGENT_VISION_FIXTURE_URL || !process.env.TIMED_ASR_FIXTURE_URL,'Requires isolated text and speech fixtures.')
   const key='ff56cc19-5043-4f9b-9097-a3ab9354b29f'
   const clip='10f49183-37bc-46c2-8051-bf896209f1cb'
@@ -443,17 +443,19 @@ test('audio agent sends only a linked excerpt and preserves absolute times from 
     '-ss','2','-t','2','-c:a','aac','-b:a','32000',excerpt])
   const wav = readFileSync(file)
   const audio = readFileSync(excerpt)
-  await page.route('**/'+key,route=>route.fulfill({contentType:'audio/wav',body:wav}))
+  const playback = info.outputPath('compatible.webm')
+  if (mkv) execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','color=size=160x90:d=7', '-i',file,'-c:v','libvpx','-c:a','libopus',playback])
+  await page.route('**/'+key,route=>route.fulfill(mkv ? {contentType:'video/webm',body:readFileSync(playback)} : {contentType:'audio/wav',body:wav}))
   await page.route('**/'+clip,route=>route.fulfill({contentType:'audio/mp4',body:audio}))
-  const resource=await post('/library/local-files',{key,filename:'英语访谈.wav',sizeBytes:wav.length,durationMs:7000})
+  const resource=await post('/library/local-files',{key,filename:mkv ? '英语访谈.mkv' : '英语访谈.wav',sizeBytes:wav.length,durationMs:mkv ? null : 7000})
   await page.reload() // Reload preferences saved through the API before opening the chat.
   await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'智能体',exact:true}).click()
-  await page.getByRole('textbox',{name:'聊天消息'}).fill('转写音频：英语访谈')
+  await page.getByRole('textbox',{name:'聊天消息'}).fill(mkv ? '识别字幕 英语访谈' : '转写音频：英语访谈')
   await page.getByRole('button',{name:'发送消息',exact:true}).click()
   const link=page.getByRole('link',{name:/打开音频识别设置/})
   await expect(link).toHaveAttribute('href',new RegExp('/study/'+resource.id+'[?].*recognize=audio'))
   await link.click()
-  await expectWaveform(page)
+  if (!mkv) await expectWaveform(page)
   await expect(selectedValue(page,'识别方式')).toHaveAttribute('data-value','AGENT')
   await choose(page,'语音转写','语音测试 · 转写')
   await choose(page,'识别范围','指定时间范围')
@@ -469,6 +471,7 @@ test('audio agent sends only a linked excerpt and preserves absolute times from 
   expect(items).toHaveLength(1)
   expect(items[0]).toMatchObject({learningText:'Timed model fixture caption.',startMs:2250,endMs:3500})
 
+  if (mkv) return
   // Reopen a historical desktop failure after its temporary clip has expired.
   await page.route('**/api/v1/tasks/'+taskId,async route=>{
     const response=await route.fetch()
@@ -1780,7 +1783,7 @@ test('study overview exposes favorite, download and directory navigation and lay
   expect((await sidebar.boundingBox())!.y).toBeGreaterThan((await video.boundingBox())!.y)
 })
 
-test('agent recognition validates real frame requests, persists evidence and counts provider tokens', async ({ page }, testInfo) => {
+for (const format of ['mp4','mkv']) test(format+' agent recognition validates real frame requests, persists evidence and counts provider tokens', async ({ page }, testInfo) => {
   const fixture = process.env.AGENT_VISION_FIXTURE_URL
   test.skip(!fixture, 'Requires the isolated multimodal provider fixture.')
   await register(page)
@@ -1801,11 +1804,11 @@ test('agent recognition validates real frame requests, persists evidence and cou
   const shortTest = await post('/ai/providers/'+provider.id+'/test',{modelId:model.id,purpose:'AGENT'})
   expect(shortTest.message).toContain('已通过图片')
 
-  const file = testInfo.outputPath('agent-sample.mp4')
+  const file = testInfo.outputPath('agent-sample.'+format)
   execFileSync('ffmpeg', ['-v','error','-y','-f','lavfi','-i','color=c=0x263a4d:size=640x360:rate=20',
     '-vf','drawtext=text=Practice makes progress:fontsize=32:fontcolor=white:x=(w-tw)/2:y=h*0.8',
     '-t','6','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',file])
-  await uploadMedia(page,readFileSync(file))
+  await uploadMedia(page,readFileSync(file),'agent-sample.'+format,format==='mkv' ? 'video/x-matroska' : 'video/mp4')
   const video = page.url().split('/').at(-1)
   const created = await post('/videos/'+video+'/recognitions',{
     mode:'ASR_OCR',learningLanguage:'en',nativeLanguage:'zh-CN',startMs:1000,endMs:5000,

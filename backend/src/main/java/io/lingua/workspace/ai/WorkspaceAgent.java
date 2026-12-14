@@ -872,7 +872,7 @@ class WorkspaceAgent implements TaskHandler {
         if (plan.tool() == AgentTool.RECOGNIZE_VIDEO) {
             var resource = library.requireVideo(ctx.user(),longId(id));
             audio = "AUDIO".equals(resource.get("mediaKind"));
-            if (audio && resource.get("localFileKey") != null) return localAudioLink(resource);
+            if (resource.get("localFileKey") != null) return localAudioLink(resource);
             if (audio) {
                 plan = audioPlan(ctx,plan);
                 if (plan.recognitionModelId()==null) return reply("请先在对话或学习偏好中选择音频识别用的文本模型。");
@@ -1502,8 +1502,8 @@ class WorkspaceAgent implements TaskHandler {
     private Result offerRecognition(Context ctx,AgentPlan plan,long id,String prompt) {
         var next = configureRecognition(ctx,new AgentPlan(AgentTool.RECOGNIZE_VIDEO,plan.query(),"","",plan.strength(),null,null),"");
         var resource = library.requireVideo(ctx.user(),id);
+        if (resource.get("localFileKey") != null) return localAudioLink(resource);
         if ("AUDIO".equals(resource.get("mediaKind"))) {
-            if (resource.get("localFileKey") != null) return localAudioLink(resource);
             next = audioPlan(ctx,next);
         }
         return pending("APPROVAL",AgentTool.RECOGNIZE_VIDEO,"先生成字幕？",prompt + " 可以先启动字幕识别，完成后再请求总结。",
@@ -1652,7 +1652,7 @@ class WorkspaceAgent implements TaskHandler {
     private Result recognize(Context ctx, AgentPlan plan, long id, String trackId, String revision) {
         var video = library.requireVideo(ctx.user(),id);
         boolean audio = "AUDIO".equals(video.get("mediaKind"));
-        if (audio && video.get("localFileKey") != null) return localAudioLink(video);
+        if (video.get("localFileKey") != null) return localAudioLink(video);
         String selected = audio ? audioModel(ctx,plan) : visionModel(ctx,plan);
         if (selected == null) return reply(audio ? "音频识别模型不可用或已变更，请重新选择文本模型。"
                 : "字幕识别基座模型未设置、已停用或已变更，请重新选择可用的视觉模型后再发送请求。");
@@ -1717,7 +1717,7 @@ class WorkspaceAgent implements TaskHandler {
     private Result localAudioLink(Map<String,Object> resource) {
         var data = json.createObjectNode();
         data.putArray("videos").add(videoLink(json.valueToTree(resource)).put("recognizeAudio",true));
-        return result("ASSISTANT","这是本地链接。请在桌面版打开下方音频，确认识别范围和模型后再开始转写。",data);
+        return result("ASSISTANT","这是本地链接。请在桌面版打开下方资源，确认识别范围和模型后再开始转写。",data);
     }
 
     private AgentPlan audioPlan(Context ctx, AgentPlan plan) {
