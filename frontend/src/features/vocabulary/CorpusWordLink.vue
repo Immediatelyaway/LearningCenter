@@ -1,9 +1,10 @@
 <script setup lang="ts">
+const local=import.meta.env.MODE==='apple'
 defineProps<{ term: string }>()
 </script>
 
 <template>
-  <div class="word-corpus-action">
+  <div v-if="!local" class="word-corpus-action">
     <RouterLink class="bare-link" :to="{path:'/library',query:{search:'subtitle',q:term}}">在资料库字幕中查找</RouterLink>
   </div>
 </template>

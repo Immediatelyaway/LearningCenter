@@ -167,6 +167,13 @@ async function loadActivity() {
   }
 }
 useForeground(() => { void loadPlans(); void loadActivity() })
+function reloadPlayback() {
+  if (open.value || saving.value || deleteItem.value) return
+  void loadPlans()
+  void loadActivity()
+  if (selectedPlanId.value) void loadDetail()
+}
+if(import.meta.env.MODE==='apple') window.addEventListener('offline-activity',reloadPlayback)
 watch(month,()=>{
   plans.value=[]
   void loadPlans()
@@ -177,6 +184,7 @@ watch(year,()=>{
 },{ immediate:true })
 watch(selectedPlanId,id=>void loadDetail(id),{ immediate:true })
 onUnmounted(()=>{
+  window.removeEventListener('offline-activity',reloadPlayback)
   pageActive=false
   planRequest?.abort()
   activityRequest?.abort()

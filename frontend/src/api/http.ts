@@ -28,7 +28,17 @@ export async function csrfHeaders() {
 }
 
 type Options = Omit<RequestInit, 'body'> & { body?: unknown; announceUnauthorized?: boolean }
+type LocalTransport = (path:string, options:Options) => Promise<unknown>
+let localTransport:LocalTransport | undefined
+export function installLocalTransport(transport:LocalTransport) { localTransport=transport }
+
 export async function api<T = void>(path: string, options: Options = {}, recover = true): Promise<T> {
+  if (localTransport) {
+    options.signal?.throwIfAborted()
+    const result=await localTransport(path,options)
+    options.signal?.throwIfAborted()
+    return result as T
+  }
   const { body, method = 'GET', announceUnauthorized = true, ...init } = options
   const headers = new Headers(init.headers)
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {

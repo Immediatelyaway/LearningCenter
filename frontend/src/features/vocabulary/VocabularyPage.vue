@@ -27,7 +27,7 @@ const route=useRoute()
 const initialQuery=typeof route.query.q==='string' ? route.query.q.slice(0,200) : ''
 const dictionaryTerm=ref(initialQuery)
 const dictionaryQuery=ref(initialQuery.trim())
-const dictionaryCategory=ref<string[]>([])
+const dictionaryCategory=ref<string[]>(import.meta.env.MODE==='apple' && route.query.saved ? ['saved'] : [])
 const match=ref('SMART')
 const categories=ref<Category[]>([])
 const page=ref(1)

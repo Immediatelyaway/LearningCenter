@@ -36,3 +36,5 @@ DerivedData/
 *.exe
 *.jar
 /mobile/Signing.local.xcconfig
+
+/frontend/dist-apple/

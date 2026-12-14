@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "build:apple": "vite build --mode apple --config vite.apple.ts",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:e2e": "playwright test"

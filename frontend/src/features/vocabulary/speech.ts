@@ -62,6 +62,11 @@ export async function speak(text: string, language: string, source?: string, pre
   if (pronunciationBusy.value || !text.trim()) return
   pronunciationBusy.value = true
   try {
+    if(import.meta.env.MODE==='apple') {
+      const {invoke}=await import('../../local/runtime')
+      await invoke('speak',{word:text,locale:preference})
+      return
+    }
     if (source) {
       try {
         const url = new URL(source, window.location.origin)

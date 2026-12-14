@@ -6,8 +6,8 @@
 <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>2</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
 <key>UILaunchScreen</key><dict/>
 <key>NSSpeechRecognitionUsageDescription</key><string>在本机识别媒体对白并生成字幕。</string>
 <key>LinguaOrigin</key><string>$(LINGUA_ACCOUNT_ORIGIN)</string>

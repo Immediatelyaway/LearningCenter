@@ -4,7 +4,7 @@ import SwiftUI
 struct LinguaApp: App {
     var body: some Scene {
         WindowGroup {
-            AppleWorkspace()
+            HybridWorkspace()
                 #if os(macOS)
                 .frame(minWidth:620,minHeight:440)
                 #endif

@@ -8,7 +8,7 @@
 
 ## Apple 客户端与管理端
 
-Mac 0.5 起与 iPhone、iPad 使用[原生离线工作区](apple/README.md)，支持本地和 iCloud 云盘两个资料根目录。账号与公告是可选联网功能。管理入口见[管理端说明](docs/administration.md)。
+[下载映语 0.6.0](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.6.0) · Mac、iPhone 和 iPad 共用[本地混合工作区](apple/README.md)。公开版提供音视频资料库、学习计划、离线公共词库和设置。移动端附件用于 Xcode 模拟器。管理入口见[管理端说明](docs/administration.md)。
 
 以下功能说明针对原有 Web 工作区和旧版桌面客户端。
 

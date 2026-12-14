@@ -23,7 +23,9 @@ fi
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 binaries=()
-swift_flags=()
+npm --prefix "$source_dir/../frontend" run build:apple
+cp -R "$source_dir/../frontend/dist-apple" "$contents/Resources/LocalUI"
+swift_flags=(-D LOCAL_RELEASE)
 if [[ -n "${LINGUA_SIGN_IDENTITY:-}" ]]; then
   : "${LINGUA_PROFILE:?Provide the Apple login provisioning profile}"
   cp "$LINGUA_PROFILE" "$contents/embedded.provisionprofile"
@@ -32,7 +34,7 @@ fi
 for architecture in arm64 x86_64; do
   binary="$stage/Lingua-$architecture"
   xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
-    -module-cache-path "$stage/cache" -parse-as-library "$source_dir"/../apple/*.swift -o "$binary"
+    -module-cache-path "$stage/cache" -parse-as-library "$source_dir"/../apple/{LinguaApp,LocalBridge,LocalCatalog,MovieCache,DeviceSpeech,ReaderView,LibraryStorage}.swift -o "$binary"
   binaries+=("$binary")
 done
 xcrun lipo -create "${binaries[@]}" -output "$contents/MacOS/Lingua"

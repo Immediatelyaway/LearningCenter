@@ -1,6 +1,6 @@
 # 映语发布
 
-用 macOS 构建，需 Xcode 命令行工具、Node 22、Mono mcs、Python 3、curl、zip，先在 frontend 执行 npm ci。运行 `bash scripts/release.sh --local` 生成本机服务版和下载文件，再按原 Compose 流程部署。本机版只连接本机服务。首次 Windows 构建会校验 NuGet 组件的 SHA-256。Mac 使用本机临时签名，Windows 为未签名的 WebView2 x64 客户端。Mac 原生版在菜单中手动检查更新，Windows 仍使用在线版。网页资源按 release.json 独立更新。
+用 macOS 构建，需 Xcode 命令行工具、Node 22、Mono mcs、Python 3、curl、zip，先在 frontend 执行 npm ci。运行 `bash scripts/release.sh --local` 生成本机服务版和下载文件，再按原 Compose 流程部署。本机版只连接本机服务。首次 Windows 构建会校验 NuGet 组件的 SHA-256。Mac 使用本机临时签名，Windows 为未签名的 WebView2 x64 客户端。配置了 HTTPS 源站的 Mac 离线学习版在菜单中手动检查更新，Windows 仍使用在线版。网页资源按 release.json 独立更新。
 
 ## 云端
 

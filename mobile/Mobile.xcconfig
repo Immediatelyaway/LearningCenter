@@ -10,3 +10,5 @@ ALWAYS_SEARCH_USER_PATHS = NO
 
 // Opt in only after enabling the capability and choosing your provisioning team.
 #include? "Signing.local.xcconfig"
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) LOCAL_RELEASE

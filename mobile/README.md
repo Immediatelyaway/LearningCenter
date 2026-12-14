@@ -1,6 +1,6 @@
-# 映语 iPhone 和 iPad 原生版
+# 映语 iPhone 和 iPad 离线学习版
 
-当前构建使用 [Apple 共享工作区](../apple/README.md)。原生版不再启动 WebView。以下内容只适用于旧版或原有 Safari 在线站点。
+当前构建使用 [Apple 共享工作区](../apple/README.md)。应用加载包内 Vue 界面，由 Swift 提供本机文件和播放功能。以下内容只适用于旧版或原有 Safari 在线站点。
 
 ---
 

@@ -6,7 +6,7 @@ import type { Video } from '../types/model'
 import MediaGlyph from './MediaGlyph.vue'
 
 const props = defineProps<{
-  item: Partial<Pick<Video, 'coverUrl' | 'mediaKind' | 'localFileKey' | 'sizeBytes'>>
+  item: Partial<Pick<Video, 'id' | 'coverUrl' | 'mediaKind' | 'localFileKey' | 'sizeBytes'>>
   preview?: string
   alt?: string
   size?: number
@@ -25,14 +25,18 @@ watchEffect(onCleanup => {
   failed.value = undefined
   const { localFileKey: key, mediaKind, sizeBytes, coverUrl } = props.item
   const account = session.user?.id
-  if (!desktopCover || !holder.value || !account || !key || !sizeBytes || mediaKind === 'AUDIO' || coverUrl || props.preview) return
+  const offline=import.meta.env.MODE==='apple' && props.item.id
+  if ((!offline && (!desktopCover || !account || !key || !sizeBytes)) || !holder.value || mediaKind === 'AUDIO' || coverUrl || props.preview) return
 
   // Decode only visible local links. A late reply must not replace a new selection.
   let stale = false
   const observer = new IntersectionObserver(entries => {
     if (!entries.some(entry => entry.isIntersecting)) return
     observer.disconnect()
-    void readLocalCover(account, key, sizeBytes).then(value => {
+    const cover=offline
+      ? import('../local/runtime').then(({invoke})=>invoke<string>('preview',{id:offline}))
+      : readLocalCover(account!, key!, sizeBytes!)
+    void cover.then(value => {
       if (!stale) local.value = value
     }).catch(() => { /* Keep the file glyph when the source is unavailable. */ })
   }, { rootMargin: '160px' })

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+#if !LOCAL_RELEASE
 import PDFKit
 import QuickLook
 
@@ -99,6 +100,8 @@ private struct PDFReader: PlatformView {
     #endif
 }
 
+#endif
+
 struct Cue: Identifiable {
     var id: Int
     let start: Double
@@ -133,9 +136,23 @@ struct Cue: Identifiable {
     var srt: String { "\(id+1)\n\(Self.timestamp(start)) --> \(Self.timestamp(end))\n\(text)\n\n" }
 }
 
-private struct MediaStudy: View {
+struct MediaStudy: View {
     let resource: Resource
     @Binding var excerpt: String
+    var mediaID=""
+    var language="en-US"
+    @State private var watched=0
+    private func recordActivity() {
+        guard !mediaID.isEmpty, watched>0 else { return }
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat="yyyy-MM-dd"
+        let date=formatter.string(from:Date())
+        var history=UserDefaults.standard.dictionary(forKey:"offline.activity") as? [String:[String:Int]] ?? [:]
+        history[date,default:[:]][mediaID,default:0]+=watched
+        UserDefaults.standard.set(history,forKey:"offline.activity")
+        watched=0
+    }
     @State private var player: AVPlayer?
     @State private var source: URL?
     @State private var problem=""
@@ -159,8 +176,8 @@ private struct MediaStudy: View {
                         Button("停止"){ recognizing.cancel() }
                     } else {
                         Menu("本机识别字幕") {
-                            Button("英语"){ transcribe("en-US") }
-                            Button("普通话"){ transcribe("zh-CN") }
+                            Button(language=="zh-CN" ? "普通话" : "英语"){ transcribe(language) }
+                            Button(language=="zh-CN" ? "英语" : "普通话"){ transcribe(language=="zh-CN" ? "en-US" : "zh-CN") }
                         }.fixedSize()
                     }
                 }.padding(.horizontal)
@@ -181,7 +198,8 @@ private struct MediaStudy: View {
         .onDisappear { player?.pause(); recognizing?.cancel(); savePosition() }
     }
     func savePosition(){
-        if position.isFinite && position>=0 { UserDefaults.standard.set(position,forKey:key) }
+        recordActivity()
+        if player != nil && position.isFinite && position>=0 { UserDefaults.standard.set(position,forKey:key) }
     }
     func load() async {
         do {
@@ -203,14 +221,18 @@ private struct MediaStudy: View {
             }
             source=file
             let av=AVPlayer(playerItem:AVPlayerItem(asset:asset))
+            let duration=(try? await asset.load(.duration).seconds) ?? 0
+            if duration.isFinite && duration>0 { UserDefaults.standard.set(duration,forKey:"duration."+mediaID) }
             let resume=UserDefaults.standard.double(forKey:key)
-            if resume>0 { await av.seek(to:CMTime(seconds:resume,preferredTimescale:1000)) }
+            if resume>0 && resume<duration-0.4 { position=resume; await av.seek(to:CMTime(seconds:resume,preferredTimescale:1000)) }
             player=av
+            av.play()
             var ticks=0
             while !Task.isCancelled {
                 try await Task.sleep(for:.milliseconds(250))
                 let time=av.currentTime().seconds
                 if time.isFinite {
+                    if av.rate>0 && time>position && time-position<1 { watched+=250 }
                     position=time
                     let line=cues.last(where:{$0.start<=time && $0.end>time})?.text ?? ""
                     if !line.isEmpty && excerpt != line { excerpt=line }
