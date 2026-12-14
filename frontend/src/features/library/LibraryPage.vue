@@ -334,8 +334,17 @@ function clickItem(item: LibraryItem, index: number, event: MouseEvent | Keyboar
 }
 const isSelected = (item: LibraryItem) => selected.value.some(other => other.id === item.id && other.type === item.type)
 const selectedResources = (items: LibraryItem[]) => items.map(({ id, type }) => ({ id, type }))
-function menu(item: LibraryItem, event: MouseEvent) {
-  context.value = { item, x: Math.min(innerWidth - 184, event.clientX || (event.currentTarget as Element).getBoundingClientRect().left), y: Math.min(innerHeight - 252, event.clientY || (event.currentTarget as Element).getBoundingClientRect().bottom) }
+const resourceMenu = ref<HTMLElement>()
+let menuTrigger: HTMLElement | null
+function menu(item: LibraryItem, event: MouseEvent | KeyboardEvent) {
+  const target = event.currentTarget as HTMLElement
+  menuTrigger = target.querySelector('.table-title') ?? target
+  const rect = target.getBoundingClientRect()
+  const pointer = event instanceof MouseEvent && (event.clientX || event.clientY)
+  const x = pointer ? event.clientX : rect.left
+  const y = pointer ? event.clientY : rect.bottom
+  context.value = { item, x: Math.min(innerWidth - 184, x), y: Math.min(innerHeight - 252, y) }
+  void nextTick(() => resourceMenu.value?.querySelector('button')?.focus({preventScroll:true}))
 }
 function editFolder(item?: Folder, mode: 'create'|'rename'|'appearance' = 'create') {
   editingFolder.value = item
@@ -544,7 +553,7 @@ function openFilePicker(event: KeyboardEvent) {
       </template>
     </nav>
     <button v-if="context" class="context-dismiss" aria-label="关闭菜单" @click="context=undefined" />
-    <div v-if="context" class="context-menu" :style="{left:context.x+'px',top:context.y+'px'}">
+    <div v-if="context" ref="resourceMenu" class="context-menu" @keydown.esc.stop="context=undefined; menuTrigger?.focus({preventScroll:true})" :style="{left:context.x+'px',top:context.y+'px'}">
       <button v-if="!trash" @click="actOn(context.item); context=undefined">打开</button>
       <button v-if="!trash && context.item.type==='folder'" @click="editFolder(context.item,'rename'); context=undefined">重命名</button>
       <button v-if="!trash && context.item.type==='folder'" @click="editFolder(context.item,'appearance'); context=undefined">自定义外观…</button>

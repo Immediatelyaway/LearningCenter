@@ -42,6 +42,34 @@ async function uploadMedia(page: Page, file: Buffer, filename = 'learning-sample
   await expect(page).toHaveURL(/\/study\/\d+$/)
 }
 
+test('library list gives unused space to long titles and keeps timestamps readable', async ({page}) => {
+  const filename = '【英语中字】' + 'Listening practice '.repeat(5) + '01.mkv'
+  await page.setViewportSize({width:1530,height:850})
+  await page.addInitScript(name => {
+    Object.defineProperty(window, 'webkit', {value:{messageHandlers:{
+      linguaLocalMedia:{postMessage:async () => [{key:crypto.randomUUID(),filename:name,sizeBytes:12000}]},
+    }}})
+  },filename)
+  await register(page)
+  await page.getByRole('button',{name:'列表视图'}).click()
+  await page.getByRole('button',{name:'新建或添加'}).click()
+  await page.getByRole('button',{name:'添加资源',exact:true}).click()
+  const row = page.getByRole('row').filter({hasText:filename})
+  await expect(row.locator('td')).toHaveCount(5)
+  await expect(row.locator('time')).toBeVisible()
+  const metrics = await row.evaluate(tr => {
+    const stamp = tr.lastElementChild!
+    return [tr.firstElementChild!.clientWidth / tr.clientWidth, stamp.scrollWidth-stamp.clientWidth,
+      tr.querySelector('.list-thumbnail')!.clientWidth]
+  })
+  expect(metrics[0]).toBeGreaterThan(.45)
+  expect(metrics[1]).toBe(0)
+  expect(metrics[2]).toBeLessThan(48)
+  await page.setViewportSize({width:390,height:780})
+  await expect(row.getByRole('button',{name:'更多操作'})).toBeInViewport()
+  await expect(row.locator('time')).toBeHidden()
+})
+
 test('library table fills the workspace and sorts and resizes from the header', async ({page}) => {
   await register(page)
   for (const name of ['Zebra lessons','Apple lessons','Lesson 10','Lesson 2']) {
@@ -93,7 +121,12 @@ test('trash confirmation keeps the selection count clear of the footer', async (
   await page.getByLabel('文件夹名称').fill(folder)
   await page.getByRole('button', { name: '创建', exact: true }).click()
   const row = page.getByRole('row').filter({ hasText: folder })
-  await row.getByRole('button', { name: '更多操作' }).click()
+  await expect(row.getByRole('button',{name:'更多操作'})).toBeHidden()
+  await row.locator('.table-title').press('Shift+F10')
+  await expect(page.locator('.context-menu button').first()).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(row.locator('.table-title')).toBeFocused()
+  await row.click({button:'right'})
   await page.getByRole('button', { name: '移入回收站', exact: true }).click()
 
   const dialog = page.getByRole('dialog', { name: '移入回收站', exact: true })
@@ -960,7 +993,7 @@ test('desktop first frame stays local and yields to a saved cover', async ({ pag
   const row = page.getByRole('row').filter({ hasText:'Local.mp4' })
   const preview = row.locator('.list-thumbnail img')
   await expect(preview).toHaveAttribute('src', /^data:image\/jpeg;base64,/)
-  await row.getByRole('button', { name:'更多操作' }).click()
+  await row.click({button:'right'})
   await page.getByRole('button', { name:'编辑视频详情' }).click()
   await expect(page.getByAltText('视频封面预览')).toHaveAttribute('src', /^data:image\/jpeg;base64,/)
   expect(writes).toEqual([])
@@ -1548,13 +1581,13 @@ test('task center combines uploads and background tasks and preserves the active
   expect((await sorted).ok()).toBe(true)
   await page.goto(folderURL)
   const row = page.getByRole('row').filter({hasText:'task-sample.mp4'})
-  await row.getByRole('button',{name:'更多操作'}).click()
+  await row.click({button:'right'})
   await page.getByRole('button',{name:'编辑视频详情'}).click()
   const details = page.getByRole('dialog',{name:'视频详情'})
   await details.getByLabel('备注').fill('来自资料库的备注')
   await details.getByRole('button',{name:'保存',exact:true}).click()
   await expect(details).toHaveCount(0)
-  await row.getByRole('button',{name:'更多操作'}).click()
+  await row.click({button:'right'})
   await page.getByRole('button',{name:'编辑视频详情'}).click()
   await expect(details.getByLabel('备注')).toHaveValue('来自资料库的备注')
   await details.getByRole('button',{name:'关闭'}).click()

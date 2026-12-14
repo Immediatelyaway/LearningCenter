@@ -94,8 +94,7 @@
   .library-scroll .file-card-label .ui-button.icon { width:34px }
   .library-scroll .media-list-table { width:100%!important; min-width:0!important }
   .library-scroll .media-list-table :is(col,th,td):first-child { width:auto!important }
-  .library-scroll .media-list-table :is(col,th,td):not(:first-child,:last-child) { display:none }
-  .library-scroll .media-list-table :is(col,th,td):last-child { width:48px!important }
+  .library-scroll .media-list-table :is(col,th,td):not(:first-child) { display:none }
   .library-scroll .media-list-table td { padding-inline:4px }
   .library-scroll .media-list-table .table-title { gap:9px }
   .study-board .study-sidebar { height:max(320px,48dvh) }
@@ -190,8 +189,7 @@
   .library-scroll .media-list-table col[data-field=duration] { width:80px!important }
   .library-scroll .media-list-table col[data-field=tags] { width:15%!important }
   .library-scroll .media-list-table col[data-field=status] { width:90px!important }
-  .library-scroll .media-list-table col[data-field=updated] { width:148px!important }
-  .library-scroll .media-list-table col.detail-actions-col { width:48px }
+  .library-scroll .media-list-table col[data-field=updated] { width:162px!important }
   .library-scroll .media-list-table :is(th,td) { padding-inline:6px }
   .library-scroll .media-list-table .table-resize-grip { display:none }
   .library-scroll .media-list-table .list-thumbnail { width:76px }
