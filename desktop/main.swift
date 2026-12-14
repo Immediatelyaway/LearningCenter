@@ -4,13 +4,17 @@ import WebKit
 struct WorkspaceOrigin {
     let url: URL
 
+    static var hosted: String? { Bundle.main.object(forInfoDictionaryKey:"LinguaOrigin") as? String }
+    let online: Bool
     init() {
         // Only a build-time HTTPS origin or loopback may receive native bridge access.
-        if let address = Bundle.main.object(forInfoDictionaryKey:"LinguaOrigin") as? String,
+        if let address = Self.hosted, UserDefaults.standard.string(forKey:"SelectedHost") == address,
            let trusted = URL(string:address), trusted.scheme == "https", trusted.host != nil {
+            online = true
             url = trusted
             return
         }
+        online = false
         let fallback = URL(string: "http://127.0.0.1:8088")!
         let address = UserDefaults.standard.string(forKey: "WorkspaceURL") ?? ""
         guard let origin = URLComponents(string: address),
@@ -45,7 +49,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private static let backItem = NSToolbarItem.Identifier("back")
     private static let forwardItem = NSToolbarItem.Identifier("forward")
     private static let reloadItem = NSToolbarItem.Identifier("reload")
-    private let origin = WorkspaceOrigin()
+    private var origin = WorkspaceOrigin()
+    private var offline: OfflineLibrary?
+    private var lastRestart = Date.distantPast
+    private var showingError = false
     private var window: NSWindow!
     private var webView: WKWebView!
     private var localMedia: LocalMedia?
@@ -54,12 +61,25 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var replacementFiles: [ObjectIdentifier: (staging: URL, destination: URL)] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1216, height: 800),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.minSize = NSSize(width: 580, height: 430)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName("LinguaWorkspace")
+        openWorkspace()
+    }
+
+    private func openWorkspace() {
         let profile = UUID(uuidString: "D3373F74-FC07-4045-923D-93538D85030B")!
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addScriptMessageHandler(LoginCredentials(origin: origin), contentWorld: .page, name: "linguaLogin")
-        configuration.userContentController.addScriptMessageHandler(LoginCredentials(origin: origin), contentWorld: .page, name: "linguaDesktopGuest")
+        if !origin.online {
+            configuration.userContentController.addScriptMessageHandler(LoginCredentials(origin: origin), contentWorld: .page, name: "linguaDesktopGuest")
+        }
 
         localMedia = try? LocalMedia(origin: origin)
         if let localMedia {
@@ -100,12 +120,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1216, height: 800),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                          backing: .buffered, defer: false)
-        window.title = "映语"
-        window.minSize = NSSize(width: 580, height: 430)
-        window.isReleasedWhenClosed = false
+        window.title = origin.online ? "映语 · 云端工作区" : "映语 · 本机工作区"
         window.contentView = webView
         let toolbar = NSToolbar(identifier: "WorkspaceNavigation")
         toolbar.delegate = self
@@ -119,13 +134,41 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
         webView.allowsBackForwardNavigationGestures = true
         localMedia?.window = window
-        window.center()
-        window.setFrameAutosaveName("LinguaWorkspace")
         NSApp.mainMenu = makeMenu()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         navigate("library", fallback: "/library")
         checkVersion(manual:false)
+    }
+
+    @objc private func openOffline() {
+        if offline == nil { offline = OfflineLibrary() }
+        offline?.open()
+    }
+
+    @objc private func switchService() {
+        guard let remote = WorkspaceOrigin.hosted else { return }
+        let alert = NSAlert()
+        alert.messageText = origin.online ? "切换到本机工作区？" : "连接云端工作区？"
+        alert.informativeText = (origin.online ? "请确保已启动本机映语服务。" : "将连接 "+remote+"。登录、学习记录和模型配置由该服务处理。")
+            + " 工作区之间不会自动迁移数据。请先保存正在编辑的内容。"
+        alert.addButton(withTitle:"切换工作区")
+        alert.addButton(withTitle:"取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        UserDefaults.standard.set(origin.online ? "" : remote, forKey:"SelectedHost")
+        historyObservations.removeAll()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.stopLoading()
+        localMedia?.discardExcerpts()
+        localMedia?.window = nil
+        retryURL = nil
+        origin = WorkspaceOrigin()
+        openWorkspace()
+    }
+
+    @objc private func settings() {
+        navigate("model-settings", fallback: "/settings/ai")
     }
 
     func applicationWillTerminate(_ notification: Notification) { localMedia?.discardExcerpts() }
@@ -219,7 +262,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func checkVersion(manual: Bool) {
         let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.0.0"
-        let url = origin.url.appendingPathComponent("downloads/version.txt")
+        let service = origin.url
+        let url = service.appendingPathComponent("downloads/version.txt")
         Task {
             let alert = NSAlert()
             do {
@@ -234,7 +278,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                     alert.addButton(withTitle:"稍后")
                     alert.beginSheetModal(for:window) { result in
                         if result == .alertFirstButtonReturn {
-                            NSWorkspace.shared.open(self.origin.url.appendingPathComponent("downloads",isDirectory:true))
+                            NSWorkspace.shared.open(service.appendingPathComponent("downloads",isDirectory:true))
                         }
                     }
                     return
@@ -252,6 +296,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let app = NSMenu(title: "映语")
         app.addItem(withTitle: "关于映语", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(withTitle:"检查更新…",action:#selector(checkForUpdates),keyEquivalent:"").target = self
+        app.addItem(withTitle:"模型设置…",action:#selector(settings),keyEquivalent:",").target = self
+        app.addItem(withTitle:"离线资料库",action:#selector(openOffline),keyEquivalent:"3").target = self
+        if WorkspaceOrigin.hosted != nil {
+            app.addItem(withTitle:origin.online ? "切换到本机工作区…" : "切换到云端工作区…",action:#selector(switchService),keyEquivalent:"").target = self
+        }
         app.addItem(.separator())
         app.addItem(withTitle: "退出映语", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
@@ -398,18 +447,48 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { retryURL = nil }
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === self.webView else { return }
+        if Date().timeIntervalSince(lastRestart) < 30 {
+            showFailure("网页进程已多次退出")
+        } else {
+            lastRestart = Date()
+            reload()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        webViewFailed(error)
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        webViewFailed(error)
+    }
+
+    private func webViewFailed(_ error: Error) {
         let failure = error as NSError
         guard failure.domain == NSURLErrorDomain, failure.code != NSURLErrorCancelled else { return }
         let failedURL = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL
         retryURL = failedURL.flatMap { origin.contains($0) ? $0 : nil } ?? origin.url
+        showFailure(origin.online ? "无法连接云端工作区" : "本机服务尚未连接")
+    }
+
+    private func showFailure(_ message: String) {
+        guard !showingError else { return }
+        showingError = true
         let alert = NSAlert()
-        alert.messageText = "无法连接映语服务"
-        alert.informativeText = "请确认本机服务已启动。当前地址为 " + origin.url.absoluteString
-        alert.addButton(withTitle: "重新连接")
-        alert.addButton(withTitle: "稍后重试")
+        alert.messageText = message
+        alert.informativeText = origin.online ? "请检查网络。当前地址为 " + origin.url.absoluteString
+            : "完整工作区需要先启动映语服务（" + origin.url.absoluteString + "）。也可以直接打开离线资料库。"
+        alert.addButton(withTitle:"重新连接")
+        alert.addButton(withTitle:"离线资料库")
+        if WorkspaceOrigin.hosted != nil { alert.addButton(withTitle:origin.online ? "切换到本机…" : "切换到云端…") }
+        alert.addButton(withTitle:"稍后重试")
         alert.beginSheetModal(for: window) { [weak self] result in
+            self?.showingError = false
             if result == .alertFirstButtonReturn { self?.reload() }
+            if result == .alertSecondButtonReturn { self?.openOffline() }
+            if result == .alertThirdButtonReturn && WorkspaceOrigin.hosted != nil { self?.switchService() }
         }
     }
 }

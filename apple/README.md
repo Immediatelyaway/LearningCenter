@@ -1,5 +1,7 @@
 # 映语 Apple 离线学习版 0.6.0
 
+以下说明针对 v0.6.0 标签。当前 Mac 构建请参阅[桌面版说明](../desktop/README.md)。
+
 [公开下载](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.6.0) · 支持 macOS 14、iOS 17 和 iPadOS 17 起的系统。Mac 为本地临时签名，未经开发者签名与公证，系统可能阻止启动。移动端附件只适用于 Xcode 模拟器。真机需要自行配置签名。
 
 ## 使用

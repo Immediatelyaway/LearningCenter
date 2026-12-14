@@ -136,6 +136,7 @@ struct Cue: Identifiable {
     var srt: String { "\(id+1)\n\(Self.timestamp(start)) --> \(Self.timestamp(end))\n\(text)\n\n" }
 }
 
+#if !DESKTOP_SHELL
 struct MediaStudy: View {
     let resource: Resource
     @Binding var excerpt: String
@@ -262,3 +263,5 @@ struct MediaStudy: View {
         }
     }
 }
+
+#endif

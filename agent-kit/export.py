@@ -28,7 +28,7 @@ def web(out):
       components/ActionMenu.vue components/ContextCover.vue components/MediaGlyph.vue
       components/UiButton.vue components/UiSelect.vue components/UiDialog.vue components/EmptyState.vue
       components/TableHead.vue components/tableSorting.ts
-      features/settings/ProviderSettings.vue features/settings/ModelUsagePanel.vue features/settings/localModels.ts
+      features/settings/ProviderSettings.vue features/settings/ModelDefaults.vue features/settings/ModelUsagePanel.vue features/settings/localModels.ts
       features/settings/preferenceOptions.ts features/study/languages.ts features/study/recognitionSettings.ts
       features/reading/useReadingVoice.ts features/reading/tools/types.ts features/reading/import/format.ts
       features/reading/import/pdf.ts features/reading/import/pdfLayout.ts features/reading/import/pdfStructure.ts'''.split():

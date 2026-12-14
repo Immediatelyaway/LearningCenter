@@ -48,6 +48,9 @@ window.addEventListener('lingua-desktop-command', event => {
   if (!(event instanceof CustomEvent)) return
   const route = router.currentRoute.value
   switch (event.detail) {
+    case 'model-settings':
+      void router.push('/settings/ai')
+      break
     case 'library':
       void router.push('/library')
       break

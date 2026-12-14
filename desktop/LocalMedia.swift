@@ -264,7 +264,11 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
         try? FileManager.default.removeItem(at: file)
     }
 
-    private func preference(_ account: String, _ key: String) -> String { "mediaLink." + account + "." + key }
+    private func preference(_ account: String, _ key: String) -> String {
+        // Keep existing loopback bookmarks. A hosted account can have the same numeric ID.
+        let scope = origin.online ? "host." + origin.url.absoluteString + "." : ""
+        return "mediaLink." + scope + account + "." + key
+    }
 
     private func save(_ url: URL, account: String, key: String) -> Bool {
         guard let bookmark = try? url.bookmarkData(),

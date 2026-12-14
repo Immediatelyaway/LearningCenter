@@ -24,7 +24,7 @@ const headings: Record<string, { title: string; description: string }> = {
   profile: { title:'个人资料', description:'管理账户资料与登录安全。' },
   appearance: { title:'外观', description:'设置工作空间的配色和显示方式。' },
   general: { title:'学习偏好', description:'设置播放、字幕、自测和查词的默认行为。' },
-  ai: { title:'AI 供应商', description:'配置本地语音、画面文字和供应商模型。' },
+  ai: { title:'AI 供应商与模型', description:'连接模型服务，设置对话、语音识别、画面字幕和翻译偏好。' },
 }
 const username = ref(session.user?.username || '')
 const nickname = ref(session.user?.nickname || '')

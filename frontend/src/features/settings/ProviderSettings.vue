@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { BarChart3, Bot, Captions, Languages, Laptop, Link2, Mic, Plus, Eye, EyeOff, Trash2 } from 'lucide-vue-next'
 import { api } from '../../api/http'
@@ -10,6 +10,7 @@ import UiButton from '../../components/UiButton.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import EmptyState from '../../components/EmptyState.vue'
+import ModelDefaults from './ModelDefaults.vue'
 import ModelUsagePanel from './ModelUsagePanel.vue'
 import { localModelRecommendations, ollamaDownloads, ollamaImportGuide, type LocalModelRecommendation } from './localModels'
 import { ocrRates, ocrRegions, recognitionPreferences, type RecognitionCapabilities } from '../study/recognitionSettings'
@@ -34,6 +35,11 @@ const section = computed<SettingsView>({
     if (view!==section.value) void router.push({ query:{ ...route.query, view:view==='local' ? undefined : view } })
   },
 })
+const layout = ref<HTMLElement>()
+watch(section, () => {
+  const page = layout.value?.closest('.settings-page')
+  if (page && page.getBoundingClientRect().top < 0) page.scrollIntoView({ block:'start' })
+}, { flush:'post' })
 const caps = ref<RecognitionCapabilities>()
 const capsFailed = ref(false)
 const preferences = ref(recognitionPreferences(session.preferences.preferences.recognition))
@@ -46,7 +52,7 @@ async function loadCaps() {
 async function savePreferences() {
   try {
     await session.save({ preferences: { recognition: { ...preferences.value } } })
-    notices.show('识别偏好已保存')
+    notices.show('识别偏好已保存',false,'model-settings')
   } catch (error) { notices.failed(error) }
 }
 const providers = ref<Provider[]>([])
@@ -87,11 +93,30 @@ const presets: Record<string,{name:string,url:string,protocol:string}> = {
   OPENAI:{name:'OpenAI',url:'https://api.openai.com/v1',protocol:'OPENAI_COMPATIBLE'},
   DEEPSEEK:{name:'DeepSeek',url:'https://api.deepseek.com/v1',protocol:'OPENAI_COMPATIBLE'},
   LIBRETRANSLATE:{name:'LibreTranslate',url:'',protocol:'LIBRETRANSLATE'},
-  ANTHROPIC:{name:'Anthropic',url:'https://api.anthropic.com/v1',protocol:'ANTHROPIC_MESSAGES'},
+  ANTHROPIC:{name:'Anthropic（待接入）',url:'https://api.anthropic.com/v1',protocol:'ANTHROPIC_MESSAGES'},
   CUSTOM:{name:'',url:'',protocol:'OPENAI_COMPATIBLE'},
 }
 const defaults = ():Provider=>({id:'',name:'',providerType:'CUSTOM',apiProtocol:'OPENAI_COMPATIBLE',baseUrl:'',keyMask:'',hasApiKey:false,enabled:true,timeoutMs:10000,maxRetries:2,extraConfig:{},revision:0})
 const form = ref(defaults())
+const locationHost = location.host
+const onDevice = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const defaultsEditor = ref<InstanceType<typeof ModelDefaults>>()
+const defaultsSaving = ref(false)
+async function saveDefaults() {
+  if (!defaultsEditor.value || defaultsSaving.value) return
+  defaultsSaving.value = true
+  try {
+    await session.save({ preferences:defaultsEditor.value.values() })
+    notices.show('智能体默认模型已保存',false,'model-settings')
+  } catch (error) { notices.failed(error) }
+  finally { defaultsSaving.value = false }
+}
+const roles = [
+  { name:'对话与文档', caps:['TEXT'] },
+  { name:'图片与视频理解', caps:['TEXT','VISION'] },
+  { name:'音频转字幕', caps:['ASR'] },
+  { name:'仅翻译', caps:['TRANSLATION'] },
+]
 const saved = computed(() => !!current.value)
 function isLocalProvider(provider: Provider) {
   const localUrl = caps.value?.localOllamaUrl
@@ -105,6 +130,14 @@ const selectedLocal = computed(() => localProviders.value.find(provider=>provide
 const selectedLocalModels = computed(() => allModels.value.filter(model=>model.providerId===selectedLocal.value?.id))
 const visualModels = computed(() => allModels.value.filter(model => model.enabled && model.providerEnabled && model.apiProtocol==='OPENAI_COMPATIBLE'
   && model.capabilities.includes('TEXT') && model.capabilities.includes('VISION')))
+const enabledProviders = computed(() => providers.value.filter(p=>p.enabled && p.apiProtocol!=='ANTHROPIC_MESSAGES'))
+const enabledModels = computed(() => allModels.value.filter(m=>m.enabled && m.providerEnabled && m.apiProtocol!=='ANTHROPIC_MESSAGES'))
+const nextProvider = computed(() => enabledProviders.value.find(p=>p.apiProtocol==='OPENAI_COMPATIBLE') ?? enabledProviders.value[0])
+const defaultsCount = computed(() => {
+  const prefs = session.preferences.preferences
+  return [prefs.agentModelId, prefs.recognitionModelId, prefs.audioRecognitionModelId, bindings.value.ASR, bindings.value.TRANSLATION]
+    .filter(id=>id && enabledModels.value.some(model=>model.id===id)).length
+})
 const libreTranslate = computed(() => form.value.apiProtocol === 'LIBRETRANSLATE')
 function bindingModels(use: typeof uses[number]) {
   return allModels.value.filter(model => model.enabled && model.providerEnabled
@@ -115,6 +148,12 @@ function unavailableBinding(use: typeof uses[number]) {
   const id = bindings.value[use.key]
   return !!id && !bindingModels(use).some(model=>model.id===id)
 }
+const modified = computed(() => {
+  const original = providers.value.find(p=>p.id===current.value)
+  return !!original && (!!apiKey.value || clearKey.value ||
+    (['name','providerType','apiProtocol','baseUrl','timeoutMs','maxRetries','enabled'] as const).some(key=>form.value[key]!==original[key]))
+})
+watch([form, apiKey, testModelId], () => { checkMessage.value='' }, { deep:true })
 const canSaveBindings = computed(() => bindingsLoaded.value && !bindingSaving.value && !uses.some(unavailableBinding))
 function select(provider?:Provider, navigate = true) {
   if (navigate) section.value = 'provider'
@@ -123,6 +162,14 @@ function select(provider?:Provider, navigate = true) {
   current.value=provider?.id || '';form.value=provider?{...provider}:defaults();editing.value=true;apiKey.value='';clearKey.value=false;visible.value=false;checkMessage.value='';testModelId.value=''
   models.value = []
   if (provider) void api<Model[]>('/ai/providers/'+provider.id+'/models').then(items=>{if(current.value===provider.id)models.value=items}).catch(notices.failed)
+}
+const modelSection = ref<HTMLElement>()
+async function openModelList() {
+  if (!nextProvider.value) { select(); return }
+  select(nextProvider.value, false)
+  await router.push({ query:{...route.query, view:'provider'} })
+  await nextTick()
+  modelSection.value?.scrollIntoView({ block:'center' })
 }
 function addLocalProvider() {
   select()
@@ -133,6 +180,10 @@ function addLocalProvider() {
 }
 function preset() {
   const value = presets[form.value.providerType]
+  if (!saved.value) {
+    apiKey.value=''
+    visible.value=false
+  }
   if (!saved.value && value) Object.assign(form.value,{name:value.name,baseUrl:value.url,apiProtocol:value.protocol})
   if (!saved.value && localProvider.value) Object.assign(form.value,{
     name:'本机 Ollama',baseUrl:caps.value?.localOllamaUrl || '',apiProtocol:'OPENAI_COMPATIBLE',timeoutMs:60000,
@@ -177,13 +228,23 @@ async function refresh(preferred?:string) {
 async function saveProvider() {
   if (busy.value) return
   const submitted = form.value
+  const original = providers.value.find(p=>p.id===current.value)
+  if (original?.hasApiKey && original.baseUrl!==submitted.baseUrl && !apiKey.value && !clearKey.value) {
+    notices.show('地址已更改。请重新填写密钥或先清除原密钥，以免误发到其他服务。',true)
+    return
+  }
+  if (submitted.apiProtocol==='OPENAI_COMPATIBLE' && /\/(chat\/completions|completions|models|responses|audio\/transcriptions)\/?$/i.test(submitted.baseUrl)) {
+    notices.show('请填写接口根地址，去掉末尾的具体请求路径，例如 /chat/completions。',true)
+    return
+  }
   const nextModel = localProvider.value ? pendingLocalModel.value : undefined
   busy.value=true
   try {
     const result=await api<Provider>(saved.value?'/ai/providers/'+current.value:'/ai/providers',{method:saved.value?'PATCH':'POST',body:{...submitted,id:undefined,apiKey:apiKey.value,clearApiKey:clearKey.value}})
     const sameEditor = form.value === submitted
+    if (sameEditor) { apiKey.value=''; visible.value=false }
     await Promise.all([refresh(sameEditor ? result.id : undefined),loadCaps()])
-    notices.show('供应商配置已保存')
+    notices.show('供应商配置已保存',false,'model-settings')
     if (nextModel && sameEditor && section.value === 'provider' && current.value === result.id) {
       localSelection.value = result.id
       section.value = 'local-models'
@@ -193,11 +254,13 @@ async function saveProvider() {
   finally { busy.value=false }
 }
 async function testConnection() {
+  const selected = current.value
+  if (busy.value || modified.value) return
   busy.value=true;checkMessage.value=''
   try {
     const [modelId, purpose] = testModelId.value.split(':')
     const result = await api<{status:string;message:string}>('/ai/providers/'+current.value+'/test',{method:'POST',body:{modelId:modelId || undefined,purpose}})
-    checkMessage.value=result.message || result.status
+    if (current.value===selected && !modified.value) checkMessage.value=result.message || result.status
   }
   catch(error) { notices.failed(error) }
   finally { busy.value=false }
@@ -240,7 +303,7 @@ async function saveModel() {
     })
     modelOpen.value=false
     await Promise.all([refresh(),loadCaps()])
-    notices.show('模型已保存')
+    notices.show('模型已保存',false,'model-settings')
   } catch(error) { notices.failed(error) }
   finally { modelSaving.value=false }
 }
@@ -260,7 +323,7 @@ async function saveBindings() {
   try {
     const purposes = Object.entries(bindings.value).filter(([purpose,value]) => value && purpose!=='AGENT' && purpose!=='ASSISTANT')
     bindings.value=await api('/ai/model-bindings',{method:'PUT',body:Object.fromEntries(purposes)})
-    notices.show('用途绑定已保存')
+    notices.show('用途绑定已保存',false,'model-settings')
     await loadCaps()
   }
   catch(error) { notices.failed(error) }
@@ -270,7 +333,7 @@ async function applyConfirm() {
   try {
     if (confirm.value==='key') { clearKey.value=true;apiKey.value='';confirm.value='';await saveProvider();return }
     await api('/ai/providers/'+current.value,{method:'DELETE'})
-    confirm.value='';editing.value=false;current.value='';await Promise.all([refresh(),loadCaps()]);notices.show('供应商已删除')
+    confirm.value='';editing.value=false;current.value='';await Promise.all([refresh(),loadCaps()]);notices.show('供应商已删除',false,'model-settings')
   } catch(error) { notices.failed(error) }
 }
 onMounted(()=>{
@@ -278,7 +341,7 @@ onMounted(()=>{
 })
 </script>
 <template>
-  <div class="providers-layout">
+  <div ref="layout" class="providers-layout">
     <div class="provider-selector" aria-label="模型配置导航">
       <button v-if="recognition" class="provider-link" :class="{active:section==='local'}" :aria-pressed="section==='local'" @click="section='local'"><Captions :size="17" /> 识别设置</button>
       <button class="provider-link" :class="{active:section==='local-models'}" :aria-pressed="section==='local-models'" @click="section='local-models'"><Laptop :size="17" /> 本地模型</button>
@@ -290,6 +353,24 @@ onMounted(()=>{
     </div>
     <div v-if="section==='local'" class="settings-card-wrap recognition-settings">
       <p v-if="capsFailed" class="error-text" role="alert">暂时无法读取识别服务。</p>
+      <section class="settings-card setup-guide">
+        <div class="section-heading"><h2>模型配置</h2><small class="muted">{{ onDevice ? '本机服务' : '远程服务' }} · {{ locationHost }}</small></div>
+        <div class="setup-steps">
+          <button :disabled="providersLoading" @click="select(nextProvider)">
+            <span>01</span><strong>连接服务</strong>
+            <small>{{ providersLoading ? '读取中…' : enabledProviders.length ? enabledProviders.length+' 个供应商已启用' : '添加地址与密钥' }}</small>
+          </button>
+          <button :disabled="providersLoading" @click="openModelList">
+            <span>02</span><strong>添加与测试模型</strong>
+            <small>{{ enabledModels.length ? enabledModels.length+' 个模型已启用' : '获取列表或填写模型 ID' }}</small>
+          </button>
+          <button @click="section='bindings'">
+            <span>03</span><strong>设置默认用途</strong>
+            <small>{{ defaultsCount ? '已选择 '+defaultsCount+' 项默认模型' : '按任务选择，也可稍后设置' }}</small>
+          </button>
+        </div>
+        <p class="muted">配置和密钥保存在当前映语服务。调用模型时，所选内容会发给对应供应商。{{ onDevice ? '使用本机 Ollama 可免填密钥。' : '远程服务无法直接连接你电脑上的 Ollama。' }}</p>
+      </section>
       <section class="settings-card">
         <div class="recognition-heading"><span class="recognition-icon"><Bot :size="19" /></span><div><h2>智能体识别</h2><p class="muted">视频结合语音与画面识别，音频按时间戳转写、校对与断句。</p></div></div>
         <div class="setting-row"><div><strong>{{ visualModels.length ? visualModels.length+' 个可用视觉模型' : '尚未配置视觉模型' }}</strong><small>视频需要支持图像输入的模型。音频可使用文本模型，配合本地 Whisper 或带时间戳的语音模型。</small></div></div>
@@ -306,7 +387,7 @@ onMounted(()=>{
           <div v-if="useCloudByDefault" class="setting-row"><div><strong>{{ allModels.find(model=>model.id===bindings.ASR)?.displayName || '尚未绑定默认语音模型' }}</strong><small>选择供应商识别时，音频片段会发送给所选服务。</small></div><UiButton size="small" @click="section='bindings'">选择模型</UiButton></div>
         </section>
         <section class="settings-card">
-          <div class="recognition-heading"><span class="recognition-icon"><Captions :size="19" /></span><div><h2>画面字幕 OCR</h2><p class="muted">在本地读取视频画面中烧录的字幕。</p></div><span class="status-pill" :class="{succeeded:caps?.ocrEnabled}">{{ caps?.ocrEnabled ? '可用' : '未启用' }}</span></div>
+          <div class="recognition-heading"><span class="recognition-icon"><Captions :size="19" /></span><div><h2>画面字幕 OCR</h2><p class="muted">由当前映语服务读取视频画面中烧录的字幕。</p></div><span class="status-pill" :class="{succeeded:caps?.ocrEnabled}">{{ caps?.ocrEnabled ? '可用' : '未启用' }}</span></div>
           <label>默认 OCR 模型<UiSelect v-model="preferences.ocrLanguage">
             <option v-for="[tag, label] in subtitleLanguages.filter(([tag])=>['en','zh-CN'].includes(tag))" :key="tag" :value="tag">Tesseract · {{ label }}</option>
           </UiSelect></label>
@@ -371,6 +452,15 @@ onMounted(()=>{
       </section>
     </div>
     <div v-else-if="section==='bindings'" class="settings-card-wrap">
+      <section v-if="recognition" class="settings-card recognition-settings">
+        <h2>智能体默认模型</h2>
+        <p class="muted">对话和音频校对使用文本模型。视频识别还需要视觉能力。实际听写引擎在「识别设置」中选择。</p>
+        <form class="form-stack" @submit.prevent="saveDefaults">
+          <ModelDefaults ref="defaultsEditor" />
+          <small>极速适合短问答，均衡适合日常学习，精细适合复杂整理，通常需要更多时间。</small>
+          <div class="dialog-footer"><UiButton type="submit" variant="primary" :disabled="defaultsSaving">保存默认模型</UiButton></div>
+        </form>
+      </section>
       <section class="settings-card recognition-settings">
         <h2>语音与翻译模型</h2>
         <form class="form-stack" @submit.prevent="saveBindings">
@@ -395,23 +485,28 @@ onMounted(()=>{
       <section v-else class="settings-card">
         <h2>{{ saved ? '供应商配置' : '添加供应商' }}</h2>
         <form class="form-stack" @submit.prevent="saveProvider">
-          <label>供应商预设<UiSelect v-model="form.providerType" @change="preset"><option v-for="(value,key) in presets" :key="key" :value="key">{{ value.name || '自定义供应商' }}</option><option value="OLLAMA">本机 Ollama</option></UiSelect></label>
+          <p class="muted">{{ saved ? '先保存更改，再测试连接。测试使用已保存的配置。' : '选择服务可自动填写地址。使用第三方中转或自建接口时，请选择自定义供应商。' }}</p>
+          <label>供应商预设<UiSelect v-model="form.providerType" :disabled="saved" @change="preset"><option v-for="(value,key) in presets" :key="key" :value="key" :disabled="key==='ANTHROPIC'">{{ value.name || '自定义供应商' }}</option><option value="OLLAMA">本机 Ollama</option></UiSelect></label>
           <label>供应商名称<input v-model.trim="form.name" required maxlength="100" /></label>
-          <label>API 格式<UiSelect v-model="form.apiProtocol"><option value="OPENAI_COMPATIBLE">OpenAI 兼容</option><option value="LIBRETRANSLATE">LibreTranslate</option><option value="ANTHROPIC_MESSAGES">Anthropic Messages（待接入）</option></UiSelect></label>
+          <label>API 格式<UiSelect v-model="form.apiProtocol"><option value="OPENAI_COMPATIBLE">OpenAI 兼容</option><option value="LIBRETRANSLATE">LibreTranslate</option><option value="ANTHROPIC_MESSAGES" disabled>Anthropic Messages（待接入）</option></UiSelect></label>
           <label>Base URL<input v-model.trim="form.baseUrl" required type="url" :placeholder="libreTranslate ? 'https://translate.example.com' : 'https://api.example.com/v1'" /></label>
+          <small v-if="!localProvider && !libreTranslate">填写供应商的接口根地址，通常以 /v1 结尾。无需添加 /chat/completions。</small>
           <small v-if="localProvider">地址须由后端服务访问。Docker 部署可将 <code>AI_LOCAL_OLLAMA_URL</code> 配置为 <code>http://host.docker.internal:11434/v1</code>。<button type="button" class="bare-link" @click="section='local-models'">查看本地模型</button></small>
           <small v-if="libreTranslate">填写服务根地址。保存后可在字幕识别中选择该翻译源。</small>
           <label>API Key<span class="input-with-button"><input v-model="apiKey" aria-label="API Key" :type="visible?'text':'password'" :placeholder="form.hasApiKey ? form.keyMask || '••••••••' : (localProvider ? '本机服务可留空' : libreTranslate ? '按实例要求填写' : '输入 API Key')" autocomplete="off" /><button class="icon-button" type="button" :aria-label="visible?'隐藏输入的密钥':'显示输入的密钥'" @click="visible=!visible"><component :is="visible?EyeOff:Eye" :size="16" /></button></span></label>
+          <small>{{ form.hasApiKey ? '密钥已保存，留空会继续使用原密钥。' : '密钥将保存到当前映语服务（'+locationHost+'）。' }}</small>
           <button v-if="form.hasApiKey" type="button" class="bare-link justify-self-start" @click="confirm='key'">清除已保存密钥</button>
-          <details><summary>高级设置</summary><div class="form-columns"><label>超时（毫秒）<input v-model.number="form.timeoutMs" type="number" min="1000" max="60000" /></label><label>临时故障重试次数<input v-model.number="form.maxRetries" type="number" min="0" max="2" /></label></div><label class="inline-field"><input v-model="form.enabled" type="checkbox" /> 启用供应商</label></details>
+          <details><summary>高级设置 · 超时、重试与启停</summary><small>响应较慢时可适当增加等待时间。10000 毫秒等于 10 秒。</small><div class="form-columns"><label>超时（毫秒）<input v-model.number="form.timeoutMs" type="number" min="1000" max="60000" /></label><label>临时故障重试次数<input v-model.number="form.maxRetries" type="number" min="0" max="2" /></label></div><label class="inline-field"><input v-model="form.enabled" type="checkbox" /> 启用供应商</label></details>
           <label v-if="saved&&form.apiProtocol==='OPENAI_COMPATIBLE'&&testChoices.length">连接测试目标<UiSelect v-model="testModelId"><option value="">读取模型列表</option><option v-for="test in testChoices" :key="test.id" :value="test.id">{{ test.label }}</option></UiSelect></label>
+          <small v-if="saved && !libreTranslate">{{ modified ? '有未保存的更改，请保存后再测试。' : testModelId ? '将实际调用所选模型，可能产生少量费用。' : '读取列表仅检查连接。添加模型后可选择具体模型试用。' }}</small>
           <p v-if="checkMessage" class="connection-message" role="status">{{ checkMessage }}</p>
-          <div class="dialog-footer"><UiButton v-if="saved" variant="icon" aria-label="删除供应商" title="删除供应商" @click="confirm='provider'"><Trash2 :size="16" /></UiButton><UiButton v-if="saved && form.apiProtocol!=='ANTHROPIC_MESSAGES'" :disabled="busy||!form.enabled" @click="testConnection">测试连接</UiButton><UiButton type="submit" variant="primary" :disabled="busy">{{ pendingLocalModel && localProvider ? '保存并添加模型' : '保存配置' }}</UiButton></div>
+          <div class="dialog-footer"><UiButton v-if="saved" variant="icon" aria-label="删除供应商" title="删除供应商" @click="confirm='provider'"><Trash2 :size="16" /></UiButton><UiButton v-if="saved && form.apiProtocol!=='ANTHROPIC_MESSAGES'" :disabled="busy||!form.enabled||modified" @click="testConnection">测试连接</UiButton><UiButton type="submit" variant="primary" :disabled="busy">{{ pendingLocalModel && localProvider ? '保存并添加模型' : '保存配置' }}</UiButton></div>
         </form>
       </section>
-      <section v-if="saved" class="settings-card">
-        <div class="section-heading"><h2>{{ libreTranslate ? '翻译能力' : '模型' }}</h2><div v-if="!libreTranslate" class="heading-actions"><UiButton size="small" :disabled="busy||form.apiProtocol!=='OPENAI_COMPATIBLE'" @click="discover">获取模型</UiButton><UiButton size="small" @click="editModel()"><Plus :size="15" /> 手动添加</UiButton></div></div>
-        <p v-if="!models.length" class="muted">暂无模型。</p>
+      <section v-if="saved" ref="modelSection" class="settings-card">
+        <div class="section-heading"><h2>{{ libreTranslate ? '翻译能力' : '模型' }}</h2><div v-if="!libreTranslate" class="heading-actions"><UiButton size="small" :disabled="busy||modified||!form.enabled||form.apiProtocol!=='OPENAI_COMPATIBLE'" @click="discover">获取模型</UiButton><UiButton size="small" @click="editModel()"><Plus :size="15" /> 手动添加</UiButton></div></div>
+        <p v-if="!models.length" class="muted">暂无模型。可从供应商获取列表，或手动填写控制台中的模型 ID。</p>
+        <div v-else class="setting-row"><small>在用途绑定中选择各项任务的默认模型。</small><UiButton size="small" @click="section='bindings'">设置默认用途</UiButton></div>
         <div v-for="model in models" :key="model.id" class="setting-row"><div><strong>{{ model.displayName || model.modelIdentifier }}</strong><small>{{ model.capabilities.map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled?'':' · 已禁用' }}</small></div><UiButton v-if="!libreTranslate" size="small" @click="editModel(model)">编辑</UiButton></div>
       </section>
     </div>
@@ -425,6 +520,13 @@ onMounted(()=>{
       <label>模型 ID<input v-model.trim="modelForm.modelIdentifier" required maxlength="200" :placeholder="localProvider ? '例如 my-model:latest' : undefined" /></label>
       <small v-if="localProvider">填写 <code>ollama list</code> 中的完整模型名，包含标签。选中视觉能力前请确认模型支持图片输入。</small>
       <label>显示名称<input v-model.trim="modelForm.displayName" maxlength="200" /></label>
+      <div class="form-stack">
+        <strong>按用途选择能力</strong>
+        <div class="role-picks"><button v-for="role in roles" :key="role.name" type="button"
+          :aria-pressed="role.caps.length===modelForm.capabilities.length && role.caps.every(cap=>modelForm.capabilities.includes(cap))"
+          @click="modelForm.capabilities=[...role.caps]">{{ role.name }}</button></div>
+        <small>快捷选项会替换下方勾选。请按模型实际支持的能力调整，勾选不会改变模型本身。</small>
+      </div>
       <div class="tag-list"><label v-for="(label,key) in capabilityLabels" :key="key" class="inline-field"><input v-model="modelForm.capabilities" type="checkbox" :value="key" />{{ label }}</label></div>
       <small v-if="modelForm.capabilities.includes('ASR')">语音模型需要支持带分段时间戳的接口。OpenAI 可使用 whisper-1。</small>
       <label class="inline-field"><input v-model="modelForm.enabled" type="checkbox" /> 启用模型</label>
@@ -438,6 +540,22 @@ onMounted(()=>{
 </template>
 
 <style scoped>
+@media (min-width:1000px) {
+  .provider-selector { position:sticky; top:14px; max-height:calc(100vh - 60px); align-self:start; overflow:auto; }
+}
+.setup-guide .section-heading { flex-wrap:wrap; margin:0; }
+.setup-guide h2 { margin:0; }
+.setup-guide p, .recognition-settings p { font-size:.85rem; line-height:1.6; margin:0; }
+.setup-steps { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); }
+.setup-steps button { display:grid; grid-template-columns:auto 1fr; gap:5px 8px; align-content:start; padding:14px 12px; border:1px solid var(--border); border-radius:10px; text-align:left; }
+.setup-steps span { color:var(--accent-ink); background:var(--accent-wash); border-radius:5px; font-size:.75rem; padding:2px 5px; align-self:center; font-weight:650; }
+.setup-steps strong { font-size:.9rem; }
+.setup-steps small { grid-column:2; font-size:.8rem; color:var(--muted); }
+.role-picks { display:flex; flex-wrap:wrap; gap:6px; }
+.role-picks button { border:1px solid var(--border); border-radius:7px; padding:7px 10px; font-size:.84rem; }
+.setup-steps button:hover,.role-picks button:hover { background:var(--hover); }
+.role-picks [aria-pressed=true] { background:var(--accent-wash); color:var(--accent-ink); border-color:var(--accent-ink); }
+
 .recognition-heading { display:flex; align-items:center; gap:11px; margin-bottom:5px; }
 .recognition-heading h2 { margin:0; }
 .recognition-heading .status-pill { margin-left:auto; flex:none; }

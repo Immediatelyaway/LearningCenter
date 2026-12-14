@@ -26,6 +26,9 @@ final class LocalBridge: NSObject, ObservableObject, WKScriptMessageHandlerWithR
         if let data=UserDefaults.standard.data(forKey:cloudKey) { grant=try? FolderGrant.restore(data) }
     }
 
+    #if DESKTOP_SHELL
+    var showPlayer: ((PlayingFile, String) -> Void)?
+    #endif
     func browser() -> WKWebView {
         let config=WKWebViewConfiguration()
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"lingua")
@@ -58,8 +61,18 @@ final class LocalBridge: NSObject, ObservableObject, WKScriptMessageHandlerWithR
         selecting=nil
     }
     func choose(folder:Bool) async throws -> [URL] {
+        #if DESKTOP_SHELL
+        guard let window=web?.window else { throw LibraryIssue("请重新打开离线资料库。") }
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=folder
+        panel.canChooseFiles = !folder
+        panel.allowsMultipleSelection = !folder
+        if !folder { panel.allowedContentTypes = [.audio,.movie]+Catalog.formats.compactMap { UTType(filenameExtension:$0) } }
+        return await panel.beginSheetModal(for:window) == .OK ? panel.urls : []
+        #else
         folderPicker=folder
         return try await withCheckedThrowingContinuation { selecting=$0; picking=true }
+        #endif
     }
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,
                                replyHandler:@escaping (Any?,String?)->Void) {
@@ -152,7 +165,11 @@ final class LocalBridge: NSObject, ObservableObject, WKScriptMessageHandlerWithR
             try Catalog.saveLinks(current.links.filter { !ids.contains($0.id) })
         case "play":
             language=body["language"] as? String == "zh-CN" ? "zh-CN" : "en-US"
+            #if DESKTOP_SHELL
+            showPlayer?(try current.ready(id),language)
+            #else
             playing=try current.ready(id)
+            #endif
             return true
         default: throw LibraryIssue("不支持的本地操作。")
         }
@@ -163,6 +180,7 @@ final class LocalBridge: NSObject, ObservableObject, WKScriptMessageHandlerWithR
     }
 }
 
+#if !DESKTOP_SHELL
 #if os(macOS)
 struct LocalBrowser:NSViewRepresentable {
     let host:LocalBridge
@@ -205,3 +223,5 @@ struct HybridWorkspace:View {
             }
     }
 }
+
+#endif

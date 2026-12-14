@@ -6,11 +6,11 @@
 
 [Agent Kit 独立接入指南](agent-kit/README.md) 提供模型配置、聊天界面和后端工具的源码导出、启动与扩展示例。
 
-## Apple 客户端与管理端
+## 桌面客户端与管理端
 
-[下载映语 0.6.0](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.6.0) · Mac、iPhone 和 iPad 共用[本地混合工作区](apple/README.md)。公开版提供音视频资料库、学习计划、离线公共词库和设置。移动端附件用于 Xcode 模拟器。管理入口见[管理端说明](docs/administration.md)。
+[下载映语 0.7.0 桌面版](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.7.0) · [使用与构建](desktop/README.md) · [管理端说明](docs/administration.md)
 
-以下功能说明针对原有 Web 工作区和旧版桌面客户端。
+macOS 与 Windows 桌面窗口直接加载完整网页工作区。默认连接本机映语服务，带云端入口的构建可手动切换。Mac 用户可在「映语 → 离线资料库」中继续使用 0.6.0 的离线数据。本次没有发布移动端，原有 [Apple 离线版说明](apple/README.md) 保留供参考。
 
 ## 导入文档与双语阅读
 

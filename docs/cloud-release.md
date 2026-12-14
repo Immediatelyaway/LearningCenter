@@ -1,6 +1,6 @@
 # 映语发布
 
-用 macOS 构建，需 Xcode 命令行工具、Node 22、Mono mcs、Python 3、curl、zip，先在 frontend 执行 npm ci。运行 `bash scripts/release.sh --local` 生成本机服务版和下载文件，再按原 Compose 流程部署。本机版只连接本机服务。首次 Windows 构建会校验 NuGet 组件的 SHA-256。Mac 使用本机临时签名，Windows 为未签名的 WebView2 x64 客户端。配置了 HTTPS 源站的 Mac 离线学习版在菜单中手动检查更新，Windows 仍使用在线版。网页资源按 release.json 独立更新。
+用 macOS 构建，需 Xcode 命令行工具、Node 22、Mono mcs、Python 3、curl、zip，先在 frontend 执行 npm ci。运行 `bash scripts/release.sh --local` 生成本机服务版和下载文件，再按原 Compose 流程部署。本机版只连接本机服务。首次 Windows 构建会校验 NuGet 组件的 SHA-256。Mac 使用本机临时签名，Windows 为未签名的 WebView2 x64 客户端。两端默认使用本机服务。带 HTTPS 源站的桌面包可手动切换到该工作区。更新检查使用所选服务。网页资源按 release.json 独立更新。
 
 ## 云端
 
@@ -10,7 +10,7 @@
 LINGUA_SSH=your-host LINGUA_ORIGIN=https://your-domain.example bash scripts/release.sh --cloud
 ```
 
-云版安装包绑定指定 HTTPS 域名。脚本按发布 ID 保留构建目录，固定 Compose 项目名复用远端卷，并校验 release.json、CSRF 及安装包。数据库结构变更前先备份。失败后按迁移兼容性选择旧版构建目录或恢复备份，勿删除卷。
+云版安装包提供指定 HTTPS 站点作为可选工作区。脚本按发布 ID 保留构建目录，固定 Compose 项目名复用远端卷，并校验 release.json、CSRF 及安装包。数据库结构变更前先备份。失败后按迁移兼容性选择旧版构建目录或恢复备份，勿删除卷。
 
 ## 首次迁移
 

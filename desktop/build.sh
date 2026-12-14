@@ -25,16 +25,10 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 binaries=()
 npm --prefix "$source_dir/../frontend" run build:apple
 cp -R "$source_dir/../frontend/dist-apple" "$contents/Resources/LocalUI"
-swift_flags=(-D LOCAL_RELEASE)
-if [[ -n "${LINGUA_SIGN_IDENTITY:-}" ]]; then
-  : "${LINGUA_PROFILE:?Provide the Apple login provisioning profile}"
-  cp "$LINGUA_PROFILE" "$contents/embedded.provisionprofile"
-  swift_flags+=(-D LINGUA_APPLE_SIGN_IN)
-fi
 for architecture in arm64 x86_64; do
   binary="$stage/Lingua-$architecture"
-  xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
-    -module-cache-path "$stage/cache" -parse-as-library "$source_dir"/../apple/{LinguaApp,LocalBridge,LocalCatalog,MovieCache,DeviceSpeech,ReaderView,LibraryStorage}.swift -o "$binary"
+  xcrun swiftc -O -D DESKTOP_SHELL -D LOCAL_RELEASE -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
+    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/LoginCredentials.swift" "$source_dir/Offline.swift" "$source_dir"/../apple/{LocalBridge,LocalCatalog,MovieCache,DeviceSpeech,ReaderView,LibraryStorage}.swift -o "$binary"
   binaries+=("$binary")
 done
 xcrun lipo -create "${binaries[@]}" -output "$contents/MacOS/Lingua"
