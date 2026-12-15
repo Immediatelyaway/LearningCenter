@@ -84,7 +84,8 @@ class WhisperAsrAdapter {
                                                          String modelId, OpenAiClient.UsageContext usage,
                                                          Long excerptOffset) throws InterruptedException {
         return transcribeWindow(media, from, to, languageTag, checkCancelled, excerptOffset, 0,
-                (audio, language) -> remote.transcribe(config, modelId, language, audio, usage, checkCancelled));
+                (audio, language) -> ModelCalls.recognition(config, false, checkCancelled,
+                        attempt -> remote.transcribe(config, modelId, language, audio, usage, checkCancelled)));
     }
 
     // Change the decoder alignment without processing audio outside the requested interval.

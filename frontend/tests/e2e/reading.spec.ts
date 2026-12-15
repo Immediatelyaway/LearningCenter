@@ -50,7 +50,7 @@ test.beforeEach(async({page},info)=>{
 test.afterEach(async({page},info)=>{
   if(info.status!=='passed')await page.screenshot({path:info.outputPath('failed.png')}).catch(()=>{})
 })
-test('reading converts Word and PDF with styles, handles a scan, edits math and persists notes',async({page},info)=>{
+test('reading converts Word with styles, requires vision for PDF, edits math and persists notes',async({page},info)=>{
   const posts:string[]=[]
   page.on('request',r=>{if(r.method()==='POST' && r.url().includes('/api/v1/documents'))posts.push(r.postData() || '')})
   await pick(page,'leaf.docx')
@@ -81,14 +81,9 @@ test('reading converts Word and PDF with styles, handles a scan, edits math and 
   await article.locator('[data-annotation]').click()
   await expect(page.locator('.reader-tools')).toContainText('daylight')
   await page.getByRole('link',{name:'返回资料库'}).click()
-  await pick(page,'reading.pdf')
-  await expect(article.locator('h1')).toContainText('The first light')
-  await expect(article.locator('u')).toContainText('the noon reading')
-  await expect(article.locator('mark')).toContainText('first reading')
-  await page.screenshot({path:info.outputPath('pdf.png')})
-  await page.getByRole('link',{name:'返回资料库'}).click()
-  await pick(page,'scanned.pdf')
-  await expect(page.getByRole('dialog').locator('.error-text')).toContainText(/识别|扫描/)
+  await prepareImport(page,'reading.pdf')
+  await expect(button(page,'开始识别')).toBeDisabled()
+  await expect(page.getByRole('dialog')).toContainText('请先在设置中添加支持视觉识别的模型')
 })
 test('reading switches between continuous, paged, spread and phone layouts without losing the text',async({page},info)=>{
   const content=readFileSync(fixture+'reading.md','utf8')
@@ -367,9 +362,9 @@ async function configureImportModel(page:Page) {
 async function prepareImport(page:Page,file:string|{name:string;mimeType:string;buffer:Buffer}){
   await page.locator('input[aria-label=上传资源]').setInputFiles(typeof file==='string'?fixture+file:file)
 }
-test('precision: same bilingual content survives Word, PDF and Markdown conversion and save',async({page},info)=>{
+test('precision: same bilingual content survives Word and Markdown conversion and save',async({page},info)=>{
   const expected=['Coastal field notes','The tide reveals small shells at low water. Note the time.','退潮之后，贝壳露出水面。天气晴朗，海面平静。','A quiet afternoon','The first measurement was 1.25 m. The next one was 1.05 m.','Reading the tide','At 15:30, we measured again. Keep all digits, units and punctuation.']
-  for(const ext of ['docx','pdf','md']){
+  for(const ext of ['docx','md']){
     await prepareImport(page,'parallel.'+ext)
     await button(page,'校验与预览').click()
     await expect(page.locator('.import-check')).toContainText('转换校验通过')
@@ -386,7 +381,7 @@ test('precision: same bilingual content survives Word, PDF and Markdown conversi
     await page.getByRole('link',{name:'返回资料库'}).click()
   }
 })
-test('precision: complex cells, columns and pages missing a text layer',async({page},info)=>{
+test('precision: complex Word cells and nested lists',async({page},info)=>{
   await prepareImport(page,'accuracy-word.docx')
   await button(page,'校验与预览').click()
   const paper=page.locator('.check-paper')
@@ -400,38 +395,6 @@ test('precision: complex cells, columns and pages missing a text layer',async({p
   await button(page,'确认导入').click()
   await expect(page.locator('article.reading-prose .katex')).toHaveCount(1)
   await page.getByRole('link',{name:'返回资料库'}).click()
-  await prepareImport(page,'accuracy-columns.pdf')
-  await button(page,'校验与预览').click()
-  await expect(paper.locator('table tr')).toHaveCount(4)
-  await expect(paper.locator('td,th')).toHaveCount(12)
-  await button(page,'对照 PDF 原页').click()
-  await expect(page.getByRole('img',{name:'原稿第 1 页'})).toBeVisible()
-  await page.screenshot({path:info.outputPath('compare-pdf.png')})
-  await button(page,'退出对照').click()
-  const text=await paper.textContent()
-  expect(text!.indexOf('We watched it fly away.')).toBeLessThan(text!.indexOf('午后观察'))
-  await button(page,'确认导入').click()
-  await expect(page.locator('article.reading-prose table td').last()).toHaveText('0.71 m')
-  await page.getByRole('link',{name:'返回资料库'}).click()
-  await prepareImport(page,'accuracy-mixed.pdf')
-  await button(page,'导入 1 份').click()
-  await expect(page.locator('.import-check')).toContainText('第 2 页')
-  await expect(page.locator('.review-title').first()).toContainText('有内容需核对')
-  await button(page,'对照 PDF 原页').click()
-  await expect(page.getByRole('img',{name:'原稿第 1 页'})).toBeVisible()
-  await expect(paper.locator('h1')).toHaveText('First day')
-  await button(page,'下一原稿页').click()
-  await expect(page.getByRole('img',{name:'原稿第 2 页'})).toBeVisible()
-  await expect(paper).toContainText('没有可单独显示的文字')
-  await page.screenshot({path:info.outputPath('missing-page.png')})
-  await page.getByLabel('原稿页码').fill('3')
-  await page.getByLabel('原稿页码').press('Enter')
-  await expect(paper.locator('h1')).toHaveText('Third day')
-  await button(page,'退出对照').click()
-  await expect(paper.locator('h1')).toHaveCount(2)
-  await button(page,'返回文件列表').click()
-  await button(page,'取消').click()
-  await expect(page.locator('[data-resource-kind=document]')).toHaveCount(2)
 })
 test('precision: agent chat reviews formatting, can deselect and rejects invalid targets',async({page},info)=>{
   await configureImportModel(page)
@@ -441,7 +404,7 @@ test('precision: agent chat reviews formatting, can deselect and rejects invalid
   await page.locator('.agent-composer input[type=file]').setInputFiles({name:'field.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 1: Observation\nThis is\na new sentence.')})
   await page.getByLabel('聊天消息').fill('请帮我整理并导入这份文档')
   await page.getByLabel('聊天消息').press('Enter')
-  await expect(button(page,'智能体整理')).toHaveAttribute('aria-pressed','true')
+  await expect(page.getByLabel('智能体整理')).toBeChecked()
   await button(page,'整理并预览').click()
   const changes=page.locator('.suggestions input')
   await expect(changes).toHaveCount(2)
@@ -455,75 +418,91 @@ test('precision: agent chat reviews formatting, can deselect and rejects invalid
   await expect(page.locator('article.reading-prose p')).toHaveText(['Chapter 1: Observation','This is a new sentence.'])
   await page.getByRole('link',{name:'返回资料库'}).click()
   await prepareImport(page,{name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('INVALID_IMPORT_INDEX')})
-  await button(page,'智能体整理').click()
+  await page.getByLabel('智能体整理').check()
   await button(page,'整理并预览').click()
   await expect(page.locator('.import-check .error-text')).toContainText('保留本机解析结果')
   await expect(page.locator('.check-paper p')).toHaveText('INVALID_IMPORT_INDEX')
   expect(actions.filter(p=>p.endsWith('/documents'))).toHaveLength(1)
 })
-test('precision: explicit visual import requires verifying a scan and saves manual corrections',async({page},info)=>{
+test('PDF vision recovers after repeated limits, reports real task progress and saves once',async({page})=>{
   await configureImportModel(page)
-  const calls:string[]=[]
-  page.on('request',r=>{if(r.method()==='POST' && r.url().includes('/documents'))calls.push(new URL(r.url()).pathname)})
-  await prepareImport(page,'scanned.pdf')
-  await button(page,'视觉识别').click()
-  await choose(page,'文档处理模型','文档模型 · 文稿排版验证')
-  expect(calls).toEqual([])
-  await button(page,'识别并核对').click()
-  await expect(page.getByLabel('本页识别文字')).toHaveValue(/An image with text/)
-  await expect(button(page,'预览文稿')).toBeDisabled()
-  await page.getByLabel('本页识别文字').fill('# 手动校对\n\nCheck the original page.')
-  await button(page,'确认本页').click()
-  await page.screenshot({path:info.outputPath('vision.png')})
-  await button(page,'预览文稿').click()
-  await expect(page.locator('.check-paper h1')).toHaveText('手动校对')
-  expect(calls).toEqual(['/api/v1/documents/recognize-page'])
-  await button(page,'返回逐页校对').click()
-  await expect(page.getByLabel('本页识别文字')).toHaveValue(/手动校对/)
-  await button(page,'预览文稿').click()
-  await button(page,'确认导入').click()
-  await expect(page).toHaveURL(/\/documents\/\d+$/)
-  await expect(page.locator('article.reading-prose p')).toHaveText('Check the original page.')
-  expect(calls).toEqual(['/api/v1/documents/recognize-page','/api/v1/documents'])
-  await page.getByRole('link',{name:'返回资料库'}).click()
-  const sentPages:number[]=[]
-  page.on('request',r=>{if(r.url().endsWith('/documents/recognize-page'))sentPages.push(r.postDataJSON().page)})
+  const requests:number[]=[]
+  let saves=0
+  await page.route('**/documents/recognition/*/save?*',async route=>{
+    if(++saves===1){
+      expect((await route.fetch()).ok()).toBeTruthy()
+      return route.abort('connectionreset')
+    }
+    return route.continue()
+  })
+  await page.route('**/documents/recognition/*/page?*',async route=>{
+    const n=route.request().postDataJSON().page
+    requests.push(n)
+    if(n===2 && requests.length<=5)return route.fulfill({status:502,headers:{'Retry-After':'1'},json:{code:'AI_RATE_LIMITED',message:'限流'}})
+    await route.continue()
+  })
   await prepareImport(page,'accuracy-mixed.pdf')
-  await button(page,'视觉识别').click()
-  await choose(page,'文档处理模型','文档模型 · 文稿排版验证')
-  await expect(page.getByRole('checkbox',{name:/仅识别疑似缺字/})).toBeChecked()
-  await button(page,'识别并核对').click()
+  await expect(page.getByText('标准导入',{exact:true})).toHaveCount(0)
+  await expect(page.getByLabel('智能体整理')).toHaveCount(0)
+  await button(page,'开始识别').click()
+  await expect(page.getByRole('dialog')).toContainText('等待恢复')
+  await button(page,'在后台继续').click()
+  await page.getByRole('link',{name:'任务中心',exact:true}).click()
+  await page.getByRole('link',{name:'文档识别',exact:true}).click()
+  const row=page.getByRole('row').filter({hasText:'accuracy-mixed.pdf'})
+  await expect(row).toContainText('33%')
+  await expect(row).toContainText('100%',{timeout:30000})
+  expect(requests).toEqual([1,2,2,2,2,2,3])
+  await page.getByRole('region',{name:'后台文档导入'}).getByRole('button',{name:'查看详情'}).click()
+  await expect(page.locator('.check-paper h1')).toHaveCount(3)
+  await expect(page.locator('.check-stats')).toHaveCount(0)
+  await button(page,'逐页校对').click()
+  await button(page,'下一原稿页').click()
   await expect(page.getByRole('img',{name:'原稿第 2 页'})).toBeVisible()
   await page.getByLabel('本页识别文字').fill('# Second day\n\nAn observation.')
-  await button(page,'确认本页').click()
   await button(page,'预览文稿').click()
-  expect(sentPages).toEqual([2])
-  await button(page,'对照 PDF 原页').click()
-  await button(page,'下一原稿页').click()
-  await expect(page.locator('.check-paper h1')).toHaveText('Second day')
-  await button(page,'退出对照').click()
-  await expect(page.locator('.check-paper h1')).toHaveText(['First day','Second day','Third day'])
-  await page.screenshot({path:info.outputPath('merge.png')})
+  await expect(page.locator('.check-paper h1')).toHaveText(['A scanned page','Second day','A scanned page'])
+  expect(saves).toBe(0)
   await button(page,'确认导入').click()
   await expect(page).toHaveURL(/\/documents\/\d+$/)
-  await page.reload()
-  await expect(page.locator('article.reading-prose h1')).toHaveText(['First day','Second day','Third day'])
+  expect(saves).toBe(2)
+  expect((await (await page.request.get('/api/v1/documents')).json()).data).toHaveLength(1)
+  await expect(page.locator('article.reading-prose h1')).toHaveText(['A scanned page','Second day','A scanned page'])
 })
 
+test('PDF vision resumes after cancellation and reload without reprocessing prior pages',async({page})=>{
+  await configureImportModel(page)
+  const pages:number[]=[]
+  await page.route('**/documents/recognition/*/page?*',route=>{
+    pages.push(route.request().postDataJSON().page)
+    if(pages.length===2)return route.abort('internetdisconnected')
+    return route.continue()
+  })
+  await prepareImport(page,'accuracy-mixed.pdf')
+  await button(page,'开始识别').click()
+  await expect(page.getByRole('dialog')).toContainText('等待恢复')
+  const paused=page.waitForResponse(r=>r.url().includes('/pause?'))
+  await button(page,'停止处理').click()
+  expect((await paused).ok()).toBeTruthy()
+  await page.reload()
+  await prepareImport(page,'accuracy-mixed.pdf')
+  await button(page,'开始识别').click()
+  await expect(page.locator('.check-paper h1')).toHaveCount(3)
+  expect(pages).toEqual([1,2,2,3])
+})
 
-test('precision: omitted Word text, page-number-only scans and invalid equations require review',async({page})=>{
+test('precision: omitted Word text and invalid equations require review',async({page})=>{
   const writes:string[]=[]
   page.on('request',r=>{if(r.method()==='POST' && r.url().includes('/documents'))writes.push(r.url())})
-  for(const [file,warning] of [
-    ['accuracy-unknown.docx',/发现文字差异.*Lost/],
-    ['accuracy-numbered-scan.pdf',/第 2 页仅提取到少量文字/],
-    [{name:'formula.md',mimeType:'text/markdown',buffer:Buffer.from('Check $\\badmathcommand{z}$ here.')},/第 1 个公式无法排版/]
+  for(const file of [
+    'accuracy-unknown.docx',
+    {name:'formula.md',mimeType:'text/markdown',buffer:Buffer.from('Check $\\badmathcommand{z}$ here.')}
   ] as const){
     await prepareImport(page,file)
     await button(page,'导入 1 份').click()
     const review=page.locator('.import-check')
     await expect(review).toContainText('有内容需核对')
-    await expect(review).toContainText(warning)
+    await expect(review.locator('.check-stats')).toHaveCount(0)
     await button(page,'返回文件列表').click()
     await button(page,'取消').click()
   }
@@ -589,7 +568,7 @@ test('background document import survives navigation and immediately reveals sav
     ]}}})
   })
   await prepareImport(page,file)
-  await button(page,'智能体整理').click()
+  await page.getByLabel('智能体整理').check()
   await button(page,'后台导入').click()
   await expect(page.getByRole('dialog',{name:'导入文档'})).toHaveCount(0)
   const job=page.getByRole('region',{name:'后台文档导入'})
@@ -597,7 +576,7 @@ test('background document import survives navigation and immediately reveals sav
   await page.getByRole('link',{name:'最近学习',exact:true}).click()
   await expect(page).not.toHaveURL(destination)
   unblock()
-  await expect(job).toContainText(/重试/)
+  await expect(job).toContainText('等待恢复')
   await expect(job).toContainText('已导入 1 份文档')
   expect(calls).toBe(3)
   await job.getByRole('button',{name:'在资料库查看'}).click()
@@ -611,17 +590,17 @@ test('background import keeps parsed result available when the provider fails',a
   let calls=0
   await page.route('**/api/v1/documents/organize',route=>{
     calls++
-    return route.fulfill({status:502,json:{code:'AI_CONNECTION_FAILED',message:'连接供应商失败或响应超时'}})
+    return route.fulfill({status:502,json:{code:'AI_AUTH_FAILED',message:'认证失败'}})
   })
   await prepareImport(page,{name:'回退结果.txt',mimeType:'text/plain',buffer:Buffer.from('Complete source text.')})
-  await button(page,'智能体整理').click()
+  await page.getByLabel('智能体整理').check()
   await button(page,'后台导入').click()
   const job=page.getByRole('region',{name:'后台文档导入'})
   await expect(job).toContainText('文档整理完成，等待核对')
-  expect(calls).toBe(4)
+  expect(calls).toBe(1)
   await expect(page.locator('[data-resource-kind=document]')).toHaveCount(0)
   await job.getByRole('button',{name:'查看详情'}).click()
-  await expect(page.getByRole('dialog',{name:'导入文档'})).toContainText(/超时|未整理/)
+  await expect(page.getByRole('dialog',{name:'导入文档'})).toContainText(/认证失败/)
   await expect(page.locator('.check-paper')).toContainText('Complete source text.')
   await button(page,'确认导入').click()
   await button(page,'完成').click()

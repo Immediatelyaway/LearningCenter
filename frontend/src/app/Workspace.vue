@@ -2,7 +2,7 @@
 import { lite, embedded } from './edition'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
-import { Activity, Bot, BookOpen, BookOpenCheck, CalendarDays, Captions, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Film, FolderOpen, House, LogOut, PanelLeft, Settings2, Star, Trash2, Upload, UserRound, Monitor, Palette, Sparkles } from 'lucide-vue-next'
+import { Activity, Bot, BookOpen, BookOpenCheck, CalendarDays, Captions, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Film, FileText, FolderOpen, House, LogOut, PanelLeft, Settings2, Star, Trash2, Upload, UserRound, Monitor, Palette, Sparkles } from 'lucide-vue-next'
 import { desktopGuestAvailable } from './desktopGuest'
 import { useSession } from '../stores/session'
 import { useLibrary } from '../stores/library'
@@ -87,7 +87,7 @@ const taskCategories = [
   { label:'全部任务',icon:Activity,value:'' },{ label:'文件上传',icon:Upload,value:'UPLOAD' },
   { label:'媒体处理',icon:Film,value:'MEDIA_PROCESS' },{ label:'字幕识别',icon:Captions,value:'AI_RECOGNITION' },
   { label:'字幕导入',icon:Captions,value:'SUBTITLE_IMPORT' },{ label:'词库导入',icon:BookOpen,value:'VOCABULARY_IMPORT' },
-  ...lite ? [] : [{ label:'智能体对话',icon:Bot,value:'WORKSPACE_AGENT' }],
+  ...lite ? [] : [{ label:'文档识别',icon:FileText,value:'DOCUMENT_RECOGNITION' },{ label:'智能体对话',icon:Bot,value:'WORKSPACE_AGENT' }],
 ]
 const taskLinks = computed(() => taskCategories.map(({label,icon,value})=>({
   label,icon,active:value===(route.query.category || ''),

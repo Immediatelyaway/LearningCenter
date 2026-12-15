@@ -43,7 +43,8 @@ class SubtitleTranslation {
         }
         var config = providers.subtitleConnection(user, model, "TRANSLATION");
         if (LibreTranslateClient.PROTOCOL.equals(protocol)) {
-            return parseArray(libre.translate(config, from, to, lines), lines.size());
+            return ModelCalls.recognition(config, false, checkCancelled,
+                    attempt -> parseArray(libre.translate(config, from, to, lines), lines.size()));
         }
         var input = json.valueToTree(Map.of("from", from, "to", to, "lines", lines));
         String prompt = """
@@ -53,8 +54,8 @@ class SubtitleTranslation {
                 %s
                 JSON input:
                 """.formatted(SpeechText.INSTRUCTION) + input;
-        return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
-                OpenAiClient.UsageContext.snapshot(user, task, model, "TRANSLATION"), checkCancelled), source.size());
+        return ModelCalls.recognition(config, false, checkCancelled, attempt -> parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
+                OpenAiClient.UsageContext.snapshot(user, task, model, "TRANSLATION"), checkCancelled), source.size()));
     }
 
     List<String> proofread(long user, JsonNode model, RecognitionEngine.Request request,
@@ -76,8 +77,8 @@ class SubtitleTranslation {
                 JSON input:
                 """.formatted(SpeechText.INSTRUCTION) + input;
         try {
-            return parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
-                    OpenAiClient.UsageContext.snapshot(user, task, model, "ASSISTANT"), checkCancelled), source.size());
+            return ModelCalls.recognition(config, false, checkCancelled, attempt -> parse(remote.text(config, model.path("modelIdentifier").asText(), prompt,
+                    OpenAiClient.UsageContext.snapshot(user, task, model, "ASSISTANT"), checkCancelled), source.size()));
         } catch (ApiException error) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "PROOFREAD_FAILED",
                     "模型未能完成字幕校对，已保留识别原文，可从任务中心重试");

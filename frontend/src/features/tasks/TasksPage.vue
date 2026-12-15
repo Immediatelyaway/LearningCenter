@@ -8,7 +8,7 @@ import { api, query } from '../../api/http'
 import { useTasks } from '../../stores/tasks'
 import { useUploads } from '../../stores/uploads'
 import { useNotices } from '../../stores/notices'
-import { dateTime, taskStageLabel, taskStatus, timestamp } from '../../app/format'
+import { dateTime, taskStageLabel, taskStatus } from '../../app/format'
 import type { Page, Task } from '../../types/model'
 import TableHead from '../../components/TableHead.vue'
 import { tableWidth } from '../../components/tableSorting'
@@ -18,7 +18,6 @@ import EmptyState from '../../components/EmptyState.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import Pager from '../../components/Pager.vue'
 import UploadPanel from '../library/UploadPanel.vue'
-import RecognitionThread from '../agent/RecognitionThread.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -54,6 +53,11 @@ const canStop = (task: Task) => task.status === 'QUEUED' || task.status === 'RUN
 const percent = (task: Task) => task.progress === null ? null : Math.max(0, Math.min(100, task.progress))
 const types: Record<string, string> = { MEDIA_PROCESS: '媒体处理', AI_RECOGNITION: '字幕识别', WORKSPACE_AGENT: '智能体对话', SUBTITLE_IMPORT: '字幕导入', VOCABULARY_IMPORT: '词库导入' }
 if (lite) delete types.WORKSPACE_AGENT
+else types.DOCUMENT_RECOGNITION='文档识别'
+function progressText(task:Task){
+  const stage=activeStates.includes(task.status)?taskStageLabel(task.stage,task.input?.mediaKind):''
+  return [stage,percent(task)===null?'':percent(task)+'%'].filter(Boolean).join(' ') || '—'
+}
 const category = computed({
   get:() => typeof route.query.category==='string' && (route.query.category==='UPLOAD' || Object.hasOwn(types,route.query.category)) ? route.query.category : '',
   set:(value:string) => { void router.replace({ path:'/tasks',query:{ ...route.query,category:value || undefined } }) },
@@ -127,7 +131,7 @@ async function act(task: Task, action: 'cancel' | 'retry') {
 <template>
   <div class="page tasks-page fill-table-page">
     <div class="page-heading">
-      <div><h1>任务中心</h1><p>管理文件上传、媒体处理和字幕识别。</p></div>
+      <div><h1>任务中心</h1><p>查看导入、媒体处理和识别进度。</p></div>
       <div class="heading-actions">
         <UiButton @click="tasks.sync().catch(notices.failed)"><RotateCw :size="16" /> 刷新</UiButton>
         <RouterLink class="ui-button primary" :to="uploadLink"><Upload :size="16" /> {{ desktopLocalMedia ? '添加资源' : '上传资源' }}</RouterLink>
@@ -152,7 +156,7 @@ async function act(task: Task, action: 'cancel' | 'retry') {
         <tbody><tr v-for="task in result.items" :key="task.id">
           <td><button class="table-title" @click="show(task.id)"><Activity :size="17" /><span><strong>{{ task.name || typeName(task.type) }}</strong><small>{{ typeName(task.type) }}</small></span></button></td>
           <td><span :class="['status-pill', task.status.toLowerCase()]">{{ taskStatus[task.status] || task.status }}</span></td>
-          <td><div class="task-meter"><progress v-if="activeStates.includes(task.status)" :value="percent(task) ?? undefined" max="100" :aria-label="task.name + '处理进度'" /><small>{{ taskStageLabel(task.stage,task.input?.mediaKind) || task.stage }} {{ percent(task) === null ? '' : percent(task) + '%' }}</small></div></td>
+          <td><div class="task-meter"><progress v-if="activeStates.includes(task.status)" :value="percent(task) ?? undefined" max="100" :aria-label="task.name + '处理进度'" /><small>{{ progressText(task) }}</small></div></td>
           <td class="muted">{{ dateTime(task.createdAt) }}</td>
           <td><UiButton variant="icon" aria-label="任务详情" title="任务详情" @click="show(task.id)"><ChevronRight :size="16" /></UiButton></td>
         </tr></tbody>
@@ -170,16 +174,17 @@ async function act(task: Task, action: 'cancel' | 'retry') {
       <div v-else-if="detail" ref="detailAction" class="form-stack">
         <div class="task-detail-title"><strong>{{ detail.name || typeName(detail.type) }}</strong><span :class="['status-pill', detail.status.toLowerCase()]">{{ taskStatus[detail.status] || detail.status }}</span></div>
         <progress v-if="activeStates.includes(detail.status)" :value="percent(detail) ?? undefined" max="100" />
-        <dl class="detail-grid"><dt>当前阶段</dt><dd>{{ taskStageLabel(detail.stage,detail.input?.mediaKind) || detail.stage || '—' }}</dd><dt>运行次数</dt><dd>{{ detail.attempt }}</dd><dt>字幕条数</dt><dd>{{ detail.segmentCount }}</dd><dt>已处理时长</dt><dd>{{ timestamp(detail.processedDurationMs) }}</dd><dt>更新时间</dt><dd>{{ dateTime(detail.updatedAt) }}</dd></dl>
+        <dl class="detail-grid"><dt>进度</dt><dd>{{ progressText(detail) }}</dd><dt>更新时间</dt><dd>{{ dateTime(detail.updatedAt) }}</dd></dl>
+        <p v-if="detail.type==='DOCUMENT_RECOGNITION' && !detail.result?.documentId && detail.status!=='FAILED'" class="muted">{{canStop(detail)?'请保持导入窗口所在的应用运行。':'如未保存，请在 24 小时内重新选择同一 PDF 和模型继续。'}}</p>
         <p v-if="taskError" class="error-text task-error"><CircleHelp :size="16" /> <span>{{ taskError }}</span></p>
         <p v-if="detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" class="muted">临时音轨已清理，请在桌面版重新提交识别。</p>
-        <RecognitionThread v-if="detailOpen && detail.type==='AI_RECOGNITION'" :key="detail.attempt" :task-id="detail.id" :hide-failure="!!taskError" />
         <div class="dialog-footer">
+          <RouterLink v-if="!lite && detail.type==='DOCUMENT_RECOGNITION' && detail.result?.documentId" class="ui-button default" :to="'/documents/' + detail.result.documentId">打开文稿 <ArrowUpRight :size="15" /></RouterLink>
           <RouterLink v-if="(detail.videoId || detail.resourceId) && ['AI_RECOGNITION','MEDIA_PROCESS','UPLOAD_FINALIZE'].includes(detail.type)" class="ui-button default" :to="{path:'/study/' + (detail.videoId || detail.resourceId),query:failedLinkedAudio && desktopLocalMedia ? {recognize:'audio'} : {}}">{{failedLinkedAudio && desktopLocalMedia ? '重新设置识别' : detail.input?.mediaKind==='AUDIO' ? '打开音频' : '打开视频'}} <ArrowUpRight :size="15" /></RouterLink>
           <RouterLink v-if="!lite && detail.type==='WORKSPACE_AGENT' && detail.resourceId" class="ui-button default" :to="'/agent/' + detail.resourceId">打开对话 <ArrowUpRight :size="15" /></RouterLink>
           <UiButton v-if="canStop(detail) && detail.type === 'AI_RECOGNITION'" :disabled="acting" variant="danger" data-action-focus @click="confirmStop(true)"><Square :size="14" /> 停止识别</UiButton>
           <UiButton v-else-if="canStop(detail)" :disabled="acting" variant="danger" @click="act(detail, 'cancel')"><Square :size="14" /> 取消任务</UiButton>
-          <UiButton v-if="detail.type!=='WORKSPACE_AGENT' && !detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" variant="primary" @click="act(detail, 'retry')"><RotateCw :size="15" /> 重试</UiButton>
+          <UiButton v-if="!['WORKSPACE_AGENT','DOCUMENT_RECOGNITION'].includes(detail.type) && !detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" variant="primary" @click="act(detail, 'retry')"><RotateCw :size="15" /> 重试</UiButton>
         </div>
       </div>
     </UiDialog>

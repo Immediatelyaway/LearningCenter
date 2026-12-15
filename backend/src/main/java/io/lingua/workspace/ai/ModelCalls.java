@@ -13,9 +13,10 @@ import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 
 final class ModelCalls {
-    private static final int MAX_ATTEMPTS = 3;
+    private static final int MAX_REPAIRS = 2;
+    private static final long MAX_WAIT_MS = 15 * 60_000L;
     private static final Pattern REASONING_PREFIX = Pattern.compile("(?is)\\A\\s*<(think|analysis)>.*?</\\1\\s*>");
-    private static final Set<String> TEMPORARY = Set.of("AI_CONNECTION_FAILED", "AI_RATE_LIMITED", "AI_RESPONSE_INVALID");
+    private static final Set<String> TEMPORARY = Set.of("AI_DNS_ERROR", "AI_CONNECTION_FAILED", "AI_RATE_LIMITED", "AI_RESPONSE_INVALID");
     private static final Set<String> STRUCTURED_ERRORS = Set.of("AI_MODEL_FORMAT_INVALID","AI_RESPONSE_INVALID","AGENT_RESPONSE_INVALID");
 
     record Attempt(boolean jsonMode, boolean repair) {
@@ -30,24 +31,45 @@ final class ModelCalls {
 
     static <T> T run(ProviderService.Connection connection, boolean structured, Runnable checkCancelled,
                      Consumer<Retry> onRetry, Function<Attempt,T> request) {
+        return run(connection, structured, checkCancelled, onRetry, request, false);
+    }
+
+    // Background recognition can wait through several provider windows. Keep the
+    // shorter provider-configured retry budget for interactive and streaming calls.
+    static <T> T recognition(ProviderService.Connection connection, boolean structured,
+                             Runnable cancel, Function<Attempt,T> request) {
+        return run(connection, structured, cancel == null ? () -> {} : cancel, ignored -> {}, request, true);
+    }
+
+    private static <T> T run(ProviderService.Connection connection, boolean structured, Runnable checkCancelled,
+                             Consumer<Retry> onRetry, Function<Attempt,T> request, boolean background) {
         boolean jsonMode = structured;
         boolean repair = false;
-        int transportRetries = 0;
+        int transportRetries = 0, repairs = 0;
+        long waited = 0;
+        int limit = background && connection.maxRetries() > 0 ? 10 : connection.maxRetries();
         for (int attempt = 1; ; attempt++) {
             checkCancelled.run();
             try {
                 return request.apply(new Attempt(jsonMode,repair));
             } catch (ApiException failure) {
                 checkCancelled.run();
-                if (attempt >= MAX_ATTEMPTS) throw failure;
                 long delay = 0;
                 if (jsonMode && "AI_JSON_MODE_UNSUPPORTED".equals(failure.code())) {
+                    if (++repairs > MAX_REPAIRS) throw failure;
                     jsonMode = false;
                 } else if (structured && STRUCTURED_ERRORS.contains(failure.code())) {
+                    if (++repairs > MAX_REPAIRS) throw failure;
                     repair = true;
-                } else if (temporary(failure) && transportRetries < connection.maxRetries()) {
+                } else if (temporary(failure) && transportRetries < limit) {
+                    long base = "AI_RATE_LIMITED".equals(failure.code()) ? 5000L : 1000L;
+                    long budget = background ? MAX_WAIT_MS : 12_000L;
+                    if (failure.retryAfterSeconds() > budget / 1000) throw failure;
+                    delay = failure.retryAfterSeconds() > 0 ? failure.retryAfterSeconds() * 1000
+                            : Math.min(120_000L, base << transportRetries);
+                    delay += java.util.concurrent.ThreadLocalRandom.current().nextLong(250);
+                    if ((waited += delay) > budget) throw failure;
                     transportRetries++;
-                    delay = "AI_RATE_LIMITED".equals(failure.code()) ? 1000L * transportRetries : 300L * transportRetries;
                 } else {
                     throw failure;
                 }
@@ -63,10 +85,10 @@ final class ModelCalls {
     }
 
     private static void pause(long milliseconds, Runnable checkCancelled) {
-        for (long left = milliseconds; left > 0; left -= 150) {
+        for (long left = milliseconds; left > 0; left -= 500) {
             checkCancelled.run();
             try {
-                Thread.sleep(Math.min(left,150));
+                Thread.sleep(Math.min(left,500));
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 checkCancelled.run();

@@ -216,7 +216,7 @@ class AgentRecognitionEngine {
                                      List<OpenAiClient.VisionImage> images, OpenAiClient.UsageContext usage,
                                      Runnable cancellation, Map<String,Evidence> evidence, long from, long to,
                                      boolean translate, boolean audioOnly) {
-        return ModelCalls.run(connection,true,cancellation,retry -> {},attempt -> {
+        return ModelCalls.recognition(connection,true,cancellation,attempt -> {
             String request = attempt.prompt(prompt);
             String response = audioOnly
                     ? provider.structured(connection,model,request,List.of(),usage,cancellation,attempt.jsonMode())
@@ -242,7 +242,7 @@ class AgentRecognitionEngine {
                     %s
                     Dialogue: %s
                     """.formatted(request.learningLanguage(), request.nativeLanguage(), SpeechText.INSTRUCTION, json.valueToTree(lines));
-            var translations = ModelCalls.run(connection,true,cancellation,retry -> {},attempt ->
+            var translations = ModelCalls.recognition(connection,true,cancellation,attempt ->
                     readTranslations(provider.structured(connection,model,attempt.prompt(prompt),List.of(),usage,cancellation,attempt.jsonMode()),batch.size()));
             for (int i = 0; i < batch.size(); i++) {
                 int index = batch.get(i);

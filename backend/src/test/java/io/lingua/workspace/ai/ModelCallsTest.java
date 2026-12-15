@@ -90,6 +90,34 @@ class ModelCallsTest {
         assertThat(retries).extracting(ModelCalls.Retry::nextAttempt).containsExactly(2,3);
     }
 
+    @Test
+    void recognitionSurvivesSeveralProviderWindowsAndKeepsFormatRepairBudget() {
+        var connection = new ProviderService.Connection("https://example.test",null,1000,2);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        String value = ModelCalls.recognition(connection,true,()->{},attempt -> {
+            int n = calls.incrementAndGet();
+            if (n<5) throw new ProviderHttpClient.RateLimited(1);
+            if (n==5) throw ModelCalls.formatError("invalid");
+            assertThat(attempt.repair()).isTrue();
+            return "ok";
+        });
+        assertThat(value).isEqualTo("ok");
+        assertThat(calls.get()).isEqualTo(6);
+    }
+
+    @Test
+    void respectsRetryAfterAndCancelsBackoffWithoutResending() {
+        var now = java.time.Instant.parse("2026-12-15T12:00:00Z");
+        assertThat(ProviderHttpClient.retryAfter("Tue, 15 Dec 2026 12:01:30 GMT", now)).isEqualTo(90);
+        assertThat(ProviderHttpClient.retryAfter(" 35 ", now)).isEqualTo(35);
+        assertThat(ProviderHttpClient.retryAfter("invalid", now)).isZero();
+        var connection = new ProviderService.Connection("https://example.test",null,1000,2);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        assertThatThrownBy(()->ModelCalls.recognition(connection,false,()->{
+            if(checks.incrementAndGet()==3)throw new java.util.concurrent.CancellationException();
+        },attempt->{throw new ProviderHttpClient.RateLimited(60);})).isInstanceOf(java.util.concurrent.CancellationException.class);
+    }
+
     private JsonNode plan(String text) {
         return ModelCalls.object(json,text,value -> "STUDY_NOTES".equals(value.path("tool").asText()),"invalid plan");
     }

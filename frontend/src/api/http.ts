@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly requestId?: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly requestId?: string, readonly retryAfterMs = 0) {
     super(message)
   }
 }
@@ -57,7 +57,9 @@ export async function api<T = void>(path: string, options: Options = {}, recover
       return api<T>(path, options, false)
     }
     if (announceUnauthorized && response.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('session-expired'))
-    throw new ApiError(response.status, result?.code ?? 'NETWORK_ERROR', result?.message ?? '操作未完成，请重试。', result?.requestId)
+    const hint = response.headers.get('Retry-After')?.trim()
+    const delay = hint ? (/^\d+$/.test(hint) ? Number(hint)*1000 : Date.parse(hint)-Date.now()) : 0
+    throw new ApiError(response.status, result?.code ?? 'NETWORK_ERROR', result?.message ?? '操作未完成，请重试。', result?.requestId, delay > 0 ? delay : 0)
   }
   return (isJson ? (result?.data ?? (result && 'data' in result ? null : result)) : await response.text()) as T
 }

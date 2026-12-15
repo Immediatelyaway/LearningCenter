@@ -54,7 +54,7 @@ public class TaskService {
                 db.sql("""
                     INSERT INTO async_task(user_id,resource_id,agent_chat_id,type,status,input_json,idempotency_key)
                     VALUES (:user,:video,:chat,:type,'QUEUED',:input,:key)
-                    """).param("user", userId).param("video", chatTask ? null : resourceId)
+                    """).param("user", userId).param("video", chatTask || DocumentRecognition.TYPE.equals(type) ? null : resourceId)
                     .param("chat", chatTask ? resourceId : null).param("type", type)
                     .param("input", input.toString()).param("key", key).update(generated);
             } catch (DuplicateKeyException ex) {
@@ -132,6 +132,7 @@ public class TaskService {
         result.put("resourceId", Long.toString(task.resourceId()));
         boolean chatTask = "WORKSPACE_AGENT".equals(task.type());
         if (chatTask) result.put("chatId", Long.toString(task.resourceId()));
+        else if (DocumentRecognition.TYPE.equals(task.type())) result.remove("resourceId");
         else result.put("videoId", Long.toString(task.resourceId()));
         result.put("name", task.input().path("title").asText(switch (task.type()) {
             case "AI_RECOGNITION" -> "AI 字幕识别";
@@ -147,7 +148,8 @@ public class TaskService {
         result.put("totalDurationMs", task.totalDurationMs());
         result.put("segmentCount", task.segmentCount());
         result.put("input", chatTask ? json.createObjectNode() : task.input());
-        result.put("result", task.result());
+        result.put("result", DocumentRecognition.TYPE.equals(task.type()) && task.result().has("documentId")
+                ? Map.of("documentId", task.result().path("documentId").asText()) : task.result());
         result.put("errorCode", task.errorCode());
         result.put("errorMessage", task.errorMessage());
         result.put("attempt", task.attempt());
@@ -160,6 +162,10 @@ public class TaskService {
         return tx.execute(status -> {
             Task task = ownLocked(user, id);
             if (TERMINAL.contains(task.status()) || task.status().equals("CANCEL_REQUESTED")) return task;
+            if (DocumentRecognition.TYPE.equals(task.type())) {
+                closeDocument(task, "CANCELLED", null);
+                return require(user, id);
+            }
             updateState(id, "CANCEL_REQUESTED");
             Task changed = find(id, false).orElseThrow();
             event(changed, "TASK_STATE", json.createObjectNode().put("status", changed.status()));
@@ -173,6 +179,9 @@ public class TaskService {
             Task task = ownLocked(user, id);
             if (!Set.of("FAILED", "CANCELLED").contains(task.status())) {
                 throw ApiException.conflict("TASK_NOT_RETRYABLE", "当前任务状态不支持重试");
+            }
+            if (DocumentRecognition.TYPE.equals(task.type())) {
+                throw ApiException.conflict("TASK_NOT_RETRYABLE", "请重新选择原 PDF 继续识别");
             }
             if (task.type().equals("WORKSPACE_AGENT")) {
                 throw ApiException.conflict("TASK_NOT_RETRYABLE", "请在智能体对话中重新发送请求");
@@ -205,7 +214,20 @@ public class TaskService {
         });
     }
 
-    private Task ownLocked(long user, long id) {
+    void noteDocumentSaved(Task task) {
+        event(task,"DOCUMENT_SAVED",json.createObjectNode());
+    }
+
+    void closeDocument(Task task, String status, String message) {
+        db.sql("""
+            UPDATE async_task SET status=:state,error_message=:message,lease_owner=NULL,
+                stage=NULL,heartbeat_at=CURRENT_TIMESTAMP(3) WHERE id=:id
+            """).param("state",status).param("message",message).param("id",task.id()).update();
+        finishAttempt(task,status,message);
+        event(require(task.userId(),task.id()), "TASK_" + status, json.createObjectNode().put("status",status));
+    }
+
+    Task ownLocked(long user, long id) {
         Task task = find(id, true).orElseThrow(ApiException::notFound);
         if (task.userId() != user) throw ApiException.notFound();
         return task;
@@ -336,7 +358,7 @@ public class TaskService {
         db.sql("UPDATE async_task SET status=:state WHERE id=:id").param("state", state).param("id", id).update();
     }
 
-    private Optional<Task> find(long id, boolean lock) {
+    Optional<Task> find(long id, boolean lock) {
         return db.sql("SELECT * FROM async_task WHERE id=:id" + (lock ? " FOR UPDATE" : ""))
             .param("id", id).query(this::map).optional();
     }

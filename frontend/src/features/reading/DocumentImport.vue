@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, markRaw, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { FileUp, Check, AlertCircle, LoaderCircle, X, Bot, FileText, ScanText } from 'lucide-vue-next'
+import { FileUp, Check, AlertCircle, LoaderCircle, X, FileText } from 'lucide-vue-next'
 import { api, errorText } from '../../api/http'
+import { useTasks } from '../../stores/tasks'
 import { useLibrary } from '../../stores/library'
 import { useNotices } from '../../stores/notices'
 import type { ImportOptions } from './documentIntake'
@@ -26,7 +27,8 @@ const savedCount=computed(()=>rows.value.filter(row=>row.result).length)
 const activeRow=computed(()=>rows.value.find(row=>row.status))
 const jobText=computed(()=>{
   if(running.value)return activeRow.value?.status || '正在准备导入…'
-  if(rows.value.some(row=>row.review||row.pages))return '文档整理完成，等待核对'
+  if(rows.value.some(row=>row.pages))return '识别完成，等待确认导入'
+  if(rows.value.some(row=>row.review))return '文档整理完成，等待核对'
   if(rows.value.some(row=>row.error))return savedCount.value ? '部分文档已导入' : '文档导入未完成'
   return '已导入 '+savedCount.value+' 份文档'
 })
@@ -39,44 +41,40 @@ const input=ref<HTMLInputElement>()
 const session=useSession()
 const router=useRouter()
 const chats=useAgentChats()
-const mode=ref<'local'|'agent'|'scan'>('local')
+const tasks=useTasks()
+const agent=ref(false)
 const model=ref('')
 const modelsError=ref('')
-const pageCount=ref(0)
-const repair=ref<import('./import/pdf').PdfRepair>()
-const gapsOnly=ref(true)
-const figureTables=ref(false)
-watch([opened,model,mode],()=>{figureTables.value=false})
-const scanMessage=computed(()=>{
-  if(!pageCount.value)return '正在本机检查原稿页码和文字层…'
-  const gaps=repair.value?.gaps
-  const selected=gapsOnly.value && gaps?'第 '+gaps.slice(0,12).join('、')+(gaps.length>12?' 等 '+gaps.length:'')+' 页':'全部 '+pageCount.value+' 页'
-  return '点击识别后，将'+selected+'的图片发送给所选视觉模型，可能产生费用。识别后请逐页核对。'
-})
+const loadingModels=ref(false)
 const pending=computed(()=>rows.value.filter(r=>!r.result))
-const scanAvailable=computed(()=>pending.value.length===1 && /\.pdf$/i.test(pending.value[0].file.name))
-const canScan=computed(()=>pageCount.value>0 && chats.models.some(m=>m.vision && m.id===model.value))
-const ready=computed(()=>!running.value && pending.value.length && (mode.value!=='scan' || canScan.value))
+const queue=computed(()=>pending.value.filter(r=>!r.pages&&!r.review))
+const pdf=(row:ImportItem)=>/\.pdf$/i.test(row.file.name)
+const scan=computed(()=>queue.value.some(pdf))
+const models=computed(()=>chats.models.filter(m=>!scan.value||m.vision))
+const ready=computed(()=>!running.value && queue.value.length>0 && !loadingModels.value &&
+  (!scan.value || models.value.some(m=>m.id===model.value)))
 let controller:AbortController|undefined
 let owner:string|undefined
-watch([mode,opened,()=>pending.value[0]?.file],async([choice,active,file],_,cleanup)=>{
-  if(!active || choice==='local')return
+watch([opened,scan,agent],async([active,visual,organize],_,cleanup)=>{
+  loadingModels.value=false
+  if(!active || running.value || (!visual&&!organize))return
   let canceled=false
   cleanup(()=>{canceled=true})
   modelsError.value=''
-  pageCount.value=0
-  repair.value=undefined
-  gapsOnly.value=true
+  loadingModels.value=true
   try{
-    const plan=choice==='scan'&&file?(await import('./import/vision')).scanPlan(file):undefined
-    const [pages]=await Promise.all([plan,chats.loadModels()])
+    await chats.loadModels()
     if(canceled)return
-    pageCount.value=pages?.count||0
-    if(pages?.repair)repair.value=markRaw(pages.repair)
-    if(!chats.models.some(item=>item.id===model.value && (choice!=='scan'||item.vision)))model.value=''
+    if(!models.value.some(m=>m.id===model.value)){
+      model.value=visual?(models.value.find(m=>m.id===session.preferences.preferences.agentModelId)??models.value[0])?.id||'':''
+    }
   }catch(e){if(!canceled)modelsError.value=errorText(e)}
+  finally{if(!canceled)loadingModels.value=false}
 })
-watch(scanAvailable,available=>{if(!available && mode.value==='scan')mode.value='local'})
+watch(()=>tasks.version,()=>{
+  const current=activeRow.value?.task
+  if(current && tasks.tasks.some(t=>t.id===current.id && t.status==='CANCELLED' && t.attempt===current.attempt))controller?.abort()
+})
 function reset(){
   rows.value=[]
   reviewing.value=undefined
@@ -102,7 +100,7 @@ function open(files:File[]=[],options:ImportOptions={}){
   destination=options.folderId
   onCreated=options.onCreated
   owner=session.user?.id
-  mode.value=options.agent?'agent':'local'
+  agent.value=!!options.agent
   model.value=options.modelId||''
   add(files)
   opened.value=true
@@ -135,60 +133,64 @@ async function persist(row:ImportItem,source:CheckedImport){
   if(new Blob([JSON.stringify(content)]).size>16*1024*1024)throw new Error('转换后超过 16 MiB，请拆分文档或压缩内嵌图片。')
   valid()
   row.status='正在保存'
-  row.result=await api<DocumentInfo>('/documents?summary=true',{method:'POST',body:{folderId:destination,title:source.title.slice(0,180),format:source.format,content}})
-  row.warnings=source.warnings
+  const body={folderId:destination,title:source.title.slice(0,180),format:source.format,content}
+  if(row.task){
+    const {saveScan}=await import('./import/vision')
+    valid()
+    const request=controller=new AbortController()
+    try{row.result=await saveScan(row.task,body,request.signal)}
+    finally{controller=undefined}
+  }else row.result=await api<DocumentInfo>('/documents?summary=true',{method:'POST',body})
   row.review=undefined
   row.pages=undefined
-  row.repair=undefined
+  row.task=undefined
   if(owner===session.user?.id){
     library.version++
     onCreated?.(row.file)
   }
 }
+function previewScan(row:ImportItem,convert:typeof import('./import/vision').scannedDocument){
+  if(!row.pages?.some(p=>p.text.trim()))throw new Error('没有识别到正文，请对照原页补充文字。')
+  if(row.pages.reduce((n,p)=>n+p.text.length,0)>2_000_000)throw new Error('文稿超过 200 万字，请拆分后导入。')
+  row.review={original:markRaw(convert(row.file,row.pages)),suggestions:[],accepted:[]}
+}
 function modeName(){
-  if(mode.value==='agent')return '整理并预览'
-  if(mode.value==='scan')return '识别并核对'
-  return pending.value.some(r=>r.error)?'重试未导入的文档':'导入'+(pending.value.length?' '+pending.value.length+' 份':'')
+  if(scan.value)return queue.value.some(r=>r.error)?'继续识别':'开始识别'
+  if(agent.value)return '整理并预览'
+  return queue.value.some(r=>r.error)?'重试未导入的文档':'导入'+(queue.value.length?' '+queue.value.length+' 份':'')
 }
 async function start(preview=false,hidden=false){
   if(!ready.value)return
   const request=controller=new AbortController()
   running.value=true
-  const choice=mode.value
-  const extractTables=choice==='agent' && figureTables.value && chats.models.some(m=>m.id===model.value && m.vision)
+  const organizeText=agent.value && !scan.value
   if(hidden)minimize()
   const chosen=model.value
   try{
-    for(const row of pending.value){
+    for(const row of queue.value){
       if(request.signal.aborted||(!opened.value&&!background.value))break
       row.error=''
       row.status='正在解析'
-      row.review=undefined
-      row.pages=undefined
-      row.repair=undefined
+      row.task=undefined
       const report=(s:string)=>{valid();row.status=s}
       try{
-        if(choice==='scan'){
-          const {recognize}=await import('./import/vision')
-          row.repair=gapsOnly.value?repair.value:undefined
-          row.pages=await recognize(row.file,chosen,request.signal,report,row.repair)
+        if(pdf(row)){
+          const {recognize,scannedDocument}=await import('./import/vision')
+          row.pages=await recognize(row.file,chosen,request.signal,report,task=>{row.task=task;void tasks.sync().catch(()=>{})})
+          valid()
+          previewScan(row,scannedDocument)
           continue
         }
         const [{importReadingFile},{checkImport},{risky}]=await Promise.all([import('./import'),import('./import/audit'),import('./import/review')])
         const converted=await importReadingFile(row.file)
         valid()
         const original=markRaw(checkImport(converted))
-        if(extractTables && converted.format==='PDF'){
-          const {recognizeFigureTables}=await import('./import/vision')
-          await recognizeFigureTables(original,chosen,request.signal,report)
-          valid()
-        }
-        if(choice==='local'&&!preview&&!risky(original)){
+        if(!organizeText&&!preview&&!risky(original)){
           await persist(row,original)
           continue
         }
-        row.review={original,suggestions:[],accepted:[],agent:choice==='agent'}
-        if(choice==='agent'){
+        row.review={original,suggestions:[],accepted:[],agent:organizeText}
+        if(organizeText){
           try{
             const {organize}=await import('./import/organize')
             const changes=await organize(original.doc,original.format,chosen,request.signal,report,{
@@ -208,11 +210,11 @@ async function start(preview=false,hidden=false){
         }
       }catch(e){
         row.error=request.signal.aborted?'已停止处理，未写入这份文档。':errorText(e)
-      }finally{row.status=''}
+      }finally{row.status='';if(row.task && owner===session.user?.id)void tasks.sync().catch(()=>{})}
     }
     if((!opened.value&&!background.value) || request.signal.aborted)return
     const first=rows.value[0]
-    if(!background.value && rows.value.length===1 && first?.result && !first.warnings?.length)read(first.result.id)
+    if(!background.value && rows.value.length===1 && first?.result)read(first.result.id)
     else reviewing.value=rows.value.find(row=>row.review||row.pages)
   }finally{running.value=false;controller=undefined}
 }
@@ -223,11 +225,8 @@ async function confirm(){
   row.error=''
   try{
     if(row.pages && !row.review){
-      if(!row.pages.every(p=>p.confirmed))return
-      if(!row.repair && !row.pages.some(p=>p.text.trim()))throw new Error('文稿没有正文，请补充识别文字。')
       const {scannedDocument}=await import('./import/vision')
-      const original=markRaw(scannedDocument(row.file,row.pages,row.repair))
-      row.review={original,suggestions:[],accepted:[]}
+      previewScan(row,scannedDocument)
       return
     }
     if(!row.review)return
@@ -237,7 +236,10 @@ async function confirm(){
     readingSchema.nodeFromJSON(doc).check()
     await persist(row,{...row.review.original,doc})
     reviewing.value=rows.value.find(item=>item.review||item.pages)
-    if(!background.value && rows.value.length===1 && row.result && opened.value)read(row.result.id)
+    if(rows.value.length===1 && row.result && opened.value && (!background.value || pdf(row))){
+      background.value=false
+      read(row.result.id)
+    }
   }catch(e){row.error=errorText(e)}
   finally{running.value=false;row.status=''}
 }
@@ -253,7 +255,7 @@ async function confirm(){
       <button v-if="!running && savedCount===rows.length" class="icon-button" aria-label="关闭导入通知" @click="reset"><X :size="15"/></button>
     </section>
   </Teleport>
-  <UiDialog v-model="opened" title="导入文档" :description="reviewing?'确认后才会将文稿保存到资料库。':'在本机转换为可编辑的映语文稿，原文件不会上传。'" :busy="running" wide>
+  <UiDialog v-model="opened" title="导入文档" :description="reviewing?'确认后才会将文稿保存到资料库。':'将文档转换为可编辑的映语文稿。'" :busy="running" wide>
     <template v-if="reviewing">
       <ImportReview :key="rows.indexOf(reviewing)" :item="reviewing"/>
       <p v-if="reviewing.error" class="error-text" role="alert">{{reviewing.error}}</p>
@@ -275,46 +277,39 @@ async function confirm(){
             </template>
           </div>
           <p v-if="row.error" class="error-text">{{row.error}}</p>
-          <p v-for="warning in row.warnings" :key="warning">{{warning}}</p>
+
         </li>
       </ul>
-      <template v-if="pending.length || !rows.length">
-        <div class="mode-bar" role="group" aria-label="选择导入方式">
-          <button :disabled="running" :aria-pressed="mode==='local'" @click="mode='local'"><FileText :size="16"/>标准导入</button>
-          <button :disabled="running" :aria-pressed="mode==='agent'" @click="mode='agent'"><Bot :size="17"/>智能体整理</button>
-          <button v-if="scanAvailable" :disabled="running" :aria-pressed="mode==='scan'" @click="mode='scan'"><ScanText :size="16"/>视觉识别</button>
-        </div>
-        <p class="format-help" v-if="mode==='local'">自动校验正文与格式。PDF 按文字层重排，扫描件可单独选择「视觉识别」。</p>
-        <template v-else>
-          <label class="pick-model">处理模型
-            <UiSelect v-model="model" :disabled="running" aria-label="文档处理模型">
-              <option value="">{{mode==='scan'?'请选择视觉模型':'使用默认智能体模型'}}</option>
-              <option v-for="m in chats.models.filter(m=>mode!=='scan'||m.vision)" :key="m.id" :value="m.id">{{m.label}}</option>
+      <template v-if="queue.length && !running">
+        <label v-if="!scan" class="gap-option"><input type="checkbox" v-model="agent"/>智能体整理</label>
+        <template v-if="scan || agent">
+          <label class="pick-model">{{scan?'视觉模型':'处理模型'}}
+            <UiSelect v-model="model" :disabled="loadingModels || !models.length" aria-label="文档处理模型">
+              <option v-if="!scan || !model" value="">{{scan?'请选择视觉模型':'使用默认智能体模型'}}</option>
+              <option v-for="m in models" :key="m.id" :value="m.id">{{m.label}}</option>
             </UiSelect>
           </label>
-            <label v-if="mode==='agent' && chats.models.some(m=>m.id===model && m.vision)" class="gap-option"><input type="checkbox" v-model="figureTables" :disabled="running"/>将 PDF 插图发送给所选视觉模型，提取可编辑表格</label>
-          <p v-if="mode==='agent'" class="format-help">点击整理后，将可整理的段落文字发送给所选模型。模型只整理版式，保留原文和已有格式。后台导入可关闭此窗口，保留应用运行，有疑点时会等待核对。</p>
-          <template v-else>
-            <label v-if="repair" class="gap-option"><input type="checkbox" v-model="gapsOnly" :disabled="running"/>仅识别疑似缺字的 {{repair.gaps.length}} 页，其余保留原排版</label>
-            <p v-if="!modelsError" class="format-help">{{scanMessage}}{{chats.models.some(m=>m.vision)?'':'请先在设置中添加支持视觉的模型。'}}</p>
-          </template>
           <p v-if="modelsError" class="error-text">{{modelsError}}</p>
+          <p v-else-if="scan && !loadingModels && !models.length" class="error-text">请先在设置中添加支持视觉识别的模型。</p>
+          <p v-else-if="scan" class="format-help">PDF 将逐页发送图片给所选模型，可能产生费用。识别草稿暂存 24 小时，重新选择原文件和同一模型可继续。其他格式在本机导入。</p>
+          <p v-else class="format-help">将段落文字发送给所选模型整理版式。</p>
         </template>
       </template>
+      <p v-if="running && scan" class="format-help">可在任务中心查看进度。请保持应用运行。</p>
     </template>
     <template #footer>
       <template v-if="reviewing">
         <UiButton :disabled="running" @click="reviewing=undefined">返回文件列表</UiButton>
-        <UiButton v-if="reviewing.pages && reviewing.review" :disabled="running" @click="reviewing.review=undefined">返回逐页校对</UiButton>
-        <UiButton variant="primary" :disabled="running || reviewing.pages?.some(p=>!p.confirmed)" @click="confirm">{{running?'处理中…':reviewing.review?'确认导入':'预览文稿'}}</UiButton>
+        <UiButton v-if="reviewing.pages && reviewing.review" :disabled="running" @click="reviewing.review=undefined">逐页校对</UiButton>
+        <UiButton variant="primary" :disabled="running" @click="confirm">{{running?'处理中…':reviewing.review?'确认导入':'预览文稿'}}</UiButton>
       </template>
       <template v-else>
         <UiButton v-if="running" :disabled="rows.some(r=>r.status==='正在保存')" @click="controller?.abort()">停止处理</UiButton>
-        <UiButton v-if="running && mode==='agent'" @click="minimize">在后台继续</UiButton>
+        <UiButton v-if="running" @click="minimize">在后台继续</UiButton>
         <UiButton v-else-if="!running" @click="closeJob">{{background && pending.length?'放弃未保存文档':rows.some(r=>r.result)?'完成':'取消'}}</UiButton>
-        <UiButton v-if="!running && mode==='agent' && pending.length" :disabled="!ready" @click="start(false,true)">后台导入</UiButton>
-        <UiButton v-if="mode==='local' && pending.length" :disabled="!ready" @click="start(true)">校验与预览</UiButton>
-        <UiButton v-if="!rows.length || pending.length" variant="primary" :disabled="!ready" @click="start(false)">{{running?'正在处理…':modeName()}}</UiButton>
+        <UiButton v-if="!running && agent && !scan && queue.length" :disabled="!ready" @click="start(false,true)">后台导入</UiButton>
+        <UiButton v-if="!running && !scan && !agent && queue.length" :disabled="!ready" @click="start(true)">校验与预览</UiButton>
+        <UiButton v-if="!running && queue.length" variant="primary" :disabled="!ready" @click="start(false)">{{modeName()}}</UiButton>
       </template>
     </template>
   </UiDialog>
@@ -327,9 +322,6 @@ async function confirm(){
 .doc-drop{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:9px;width:100%;border-radius:10px;border:1px dashed var(--strong-border);padding:20px 8px;background:var(--soft)}
 .doc-drop:hover{border-color:var(--accent-ink)}
 .doc-drop small{width:100%;color:var(--muted)}
-.mode-bar{display:flex;align-items:center;gap:3px;border-radius:10px;background:var(--soft);margin-top:14px;padding:4px}
-.mode-bar button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;min-height:35px;border-radius:7px;color:var(--muted);font-size:.93rem}
-.mode-bar button[aria-pressed=true]{background:var(--surface);border-color:var(--border);color:var(--text);font-weight:600;box-shadow:0 1px 2px #00000008}
 .pick-model{display:flex;align-items:center;gap:16px;margin-top:13px;font-size:.93rem}
 .gap-option{display:flex;gap:8px;align-items:center;margin-top:12px;font-size:.92rem}
 .pick-model :deep(.select-trigger){min-width:0;flex:1}
@@ -341,5 +333,4 @@ async function confirm(){
 .doc-queue p{margin-top:3px}
 .doc-queue .error-text{color:var(--danger)}
 .spin{animation:reading-spin 1s linear infinite}@keyframes reading-spin{to{transform:rotate(1turn)}}
-@media(max-width:460px){.mode-bar button{font-size:.83rem;gap:3px}.mode-bar svg{display:none}}
 </style>

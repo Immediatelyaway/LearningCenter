@@ -350,7 +350,38 @@ class ReadingDocumentIntegrationTest {
             assertThat(submitted.at("/2/image_url/url").asText()).isEqualTo(jpeg);
             http.perform(body(post(recognize),scan.put("page",2))).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.markdown").value(""));
+            var begin = ROOT + "/recognition";
+            var meta = json.createObjectNode().put("title","test.pdf").put("pages",2)
+                    .put("digest","a".repeat(64)).put("modelId","9003");
+            String id = json.readTree(http.perform(body(post(begin),meta)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString()).at("/data/id").asText();
+            String path = begin + "/" + id + "/page?attempt=";
+            http.perform(body(post(path+1),scan)).andExpect(status().isConflict());
+            scan.put("page",1);
+            http.perform(body(post(path+1),scan).with(user("922"))).andExpect(status().isNotFound());
+            int count = prompts.size();
+            for (int i=0;i<2;i++) http.perform(body(post(path+1),scan)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.markdown").value("# A scanned page\n\nAn image with text."));
+            assertThat(prompts).hasSize(count+1);
+            String task = "/api/v1/tasks/" + id;
+            var detail = http.perform(get(task).with(user("921"))).andExpect(jsonPath("$.data.progress").value(50))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(detail).doesNotContain("An image","base64");
+            http.perform(post(task+"/cancel").with(user("921")).with(csrf())).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+            http.perform(body(post(begin),meta)).andExpect(jsonPath("$.data.attempt").value(2))
+                    .andExpect(jsonPath("$.data.pages.length()").value(1));
+            scan.put("page",2);
+            http.perform(body(post(path+1),scan)).andExpect(status().isConflict());
+            http.perform(body(post(path+2),scan)).andExpect(jsonPath("$.data.markdown").value(""));
+            http.perform(get(task).with(user("921"))).andExpect(jsonPath("$.data.status").value("SUCCEEDED"))
+                    .andExpect(jsonPath("$.data.progress").value(100));
             http.perform(get(ROOT).with(user("921"))).andExpect(jsonPath("$.data").isEmpty());
+            var commit = begin+"/"+id+"/save?attempt=2";
+            var document = sample().put("format","PDF");
+            for (int i=0;i<2;i++) http.perform(body(post(commit),document)).andExpect(status().isOk());
+            http.perform(body(post(commit),document.put("title","changed"))).andExpect(status().isConflict());
+            http.perform(get(ROOT).with(user("921"))).andExpect(jsonPath("$.data.length()").value(1));
+            http.perform(body(post(begin),meta)).andExpect(jsonPath("$.data.pages").isEmpty());
         } finally {
             server.stop(0);
         }

@@ -45,7 +45,9 @@ public class ApiAdvice implements ResponseBodyAdvice<Object> {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiResponse.Error> applicationError(ApiException error, HttpServletRequest request) {
-        return ResponseEntity.status(error.status()).contentType(MediaType.APPLICATION_JSON).body(ApiResponse.Error.of(request, error.code(), error.getMessage()));
+        var response = ResponseEntity.status(error.status());
+        if (error.retryAfterSeconds() > 0) response.header("Retry-After", Long.toString(error.retryAfterSeconds()));
+        return response.contentType(MediaType.APPLICATION_JSON).body(ApiResponse.Error.of(request, error.code(), error.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

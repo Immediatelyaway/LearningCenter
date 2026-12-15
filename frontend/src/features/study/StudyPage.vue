@@ -43,7 +43,6 @@ import AudioWaveform from './AudioWaveform.vue'
 import { useStudyMedia, type Playback } from './useStudyMedia'
 import ClipRangePreview from './ClipRangePreview.vue'
 import AgentRecognitionControls, { type AgentStrength } from './AgentRecognitionControls.vue'
-import RecognitionThread from '../agent/RecognitionThread.vue'
 import type { TimeRange } from './ranges'
 import { subtitleLanguage, subtitleLanguages } from './languages'
 import { ocrRates, ocrRegions, recognitionPreferences, type RecognitionCapabilities } from './recognitionSettings'
@@ -140,10 +139,10 @@ const progressStop = ref<HTMLElement>()
 const recognitionStates = ['QUEUED','RUNNING','CANCEL_REQUESTED']
 const recognitionTerminal: Record<string,string> = { TASK_SUCCEEDED:'SUCCEEDED',TASK_FAILED:'FAILED',TASK_CANCELLED:'CANCELLED' }
 const agentStages = [
-  ['AGENT_EVIDENCE', '正在提取语音与画面证据'],
-  ['AGENT_VERIFY', '正在用 Whisper 复核时间和对白'],
+  ['AGENT_EVIDENCE', '正在识别音视频'],
+  ['AGENT_VERIFY', '正在复核字幕'],
   ['AGENT_RECOGNITION', '正在整理字幕与人物对白'],
-  ['AGENT_REVIEW', '正在复核疑点'],
+  ['AGENT_REVIEW', '正在复核字幕'],
   ['TRANSLATION', '正在生成译文'],
 ] as const
 const recognitionRunning = computed(() => recognitionStates.includes(recognitionStatus.value))
@@ -1733,7 +1732,7 @@ function highlight(text: string) {
         </template>
         <template v-else>
           <p v-if="recognitionRunning" class="recognition-progress dialog-recognition-status" role="status"><span>{{ recognitionProgressText }}</span></p>
-          <RecognitionThread v-if="progressOpen && streamTaskId" :task-id="streamTaskId" />
+          <progress v-if="recognitionRunning" aria-label="字幕识别总进度" :value="percent ?? undefined" max="100" />
           <div class="dialog-footer">
             <span ref="progressStop"><UiButton v-if="recognitionRunning && recognitionStatus!=='CANCEL_REQUESTED'" variant="danger" @click="confirmingStop=true">停止识别</UiButton></span>
             <UiButton variant="primary" @click="progressOpen=false">关闭窗口</UiButton>

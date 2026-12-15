@@ -10,7 +10,7 @@ export type Review = {
   message?:string
 }
 export type ImportItem = {
-  file:File; error?:string; status?:string; review?:Review; pages?:PageTranscript[]; repair?:import('./pdf').PdfRepair
+  file:File; error?:string; status?:string; review?:Review; pages?:PageTranscript[]; task?:import('./vision').ScanTask
   warnings?:string[]; result?:import('../model').DocumentInfo
 }
 export function reviewedDoc(review:Review){

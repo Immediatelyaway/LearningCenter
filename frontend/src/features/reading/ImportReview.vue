@@ -4,7 +4,7 @@ import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { readingSchema } from './editing'
 import { blockText, type Suggestion } from './import/organize'
-import { reviewedDoc, risky, riskyWarning, type ImportItem } from './import/review'
+import { reviewedDoc, risky, type ImportItem } from './import/review'
 import { errorText } from '../../api/http'
 import './reading.css'
 
@@ -81,40 +81,29 @@ function excerpt(change:Suggestion){
   const text=blockText(row[change.index])
   return change.action==='join'?blockText(row[change.index-1]).slice(-28)+' ↵ '+text.slice(0,52):text.slice(0,90)
 }
-function confirmScan(){
-  if(!scan.value || !props.item.pages || !image.value)return
-  scan.value.confirmed=true
-  const next=props.item.pages.findIndex(p=>!p.confirmed)
-  if(next>=0)current.value=next
-}
 </script>
 <template>
   <section class="import-check">
     <div class="review-title">
       <strong :title="item.file.name">{{item.file.name}}</strong>
-      <small v-if="scan && item.pages">已核对 {{item.pages.filter(p=>p.confirmed).length}} / {{item.pages.length}} 页</small>
+      <small v-if="scan && item.pages">第 {{current+1}} / {{item.pages.length}} 页</small>
       <span v-else-if="source && risky(source)" class="error-text"><AlertCircle :size="15"/>有内容需核对</span>
-      <span v-else-if="item.pages"><CheckCircle2 :size="15"/>已完成逐页校对</span>
+      <span v-else-if="item.pages"><CheckCircle2 :size="15"/>已识别 {{item.pages.length}} 页</span>
       <span v-else><CheckCircle2 :size="15"/>转换校验通过</span>
     </div>
     <template v-if="scan && item.pages">
-      <p>对照原稿第 {{scan.page}} 页，可直接修正文稿。{{item.repair?'置空会保留这一页原有的文字。':'空白页确认后将略过。'}}</p>
+      <p>对照原稿第 {{scan.page}} 页，可直接修正文稿。</p>
       <div class="scan-check">
         <div><button v-if="image" class="original-image" :class="{zoom}" @click="zoom=!zoom" :aria-pressed="zoom" aria-label="缩放原页"><img :src="image" :alt="'原稿第 '+scan.page+' 页'"/></button><span v-else>{{failure || '正在载入原页…'}}</span></div>
-        <textarea v-model="scan.text" aria-label="本页识别文字" @input="scan.confirmed=false" placeholder="本页没有识别到文字，可手动填写。"/>
+        <textarea v-model="scan.text" aria-label="本页识别文字" placeholder="本页没有识别到文字，可手动填写。"/>
       </div>
       <div class="switcher">
         <button class="icon-button" aria-label="上一原稿页" :disabled="!current" @click="current--"><ChevronLeft :size="16"/></button>
         {{current+1}} / {{item.pages.length}}
         <button class="icon-button" aria-label="下一原稿页" :disabled="current+1===item.pages.length" @click="current++"><ChevronRight :size="16"/></button>
-        <button class="bare-link" :disabled="!image || scan.confirmed" @click="confirmScan">{{scan.confirmed?'本页已核对':scan.text.trim()?'确认本页':'确认空白页'}}</button>
       </div>
     </template>
     <template v-else-if="review && source">
-      <div class="check-stats"><div v-for="c in source.checks" :key="c.label"><small>{{c.label}}</small><strong>{{c.value}}</strong></div></div>
-      <p>对比提取文字与转换结果，忽略排版空白。请对照原稿核对版面、图片和公式。</p>
-      <p v-for="check in source.checks.filter(c=>c.issue)" :key="check.label" class="error-text">{{check.issue}}</p>
-      <p v-for="w in source.warnings" :key="w" :class="{'error-text':riskyWarning(w)}">{{w}}</p>
       <p v-if="review.message" class="error-text">{{review.message}}</p>
       <template v-if="changes.length">
         <div class="review-title"><strong>整理建议 · 已选 {{review.accepted.length}} / {{changes.length}}</strong>
@@ -160,9 +149,7 @@ function confirmScan(){
 .review-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .import-check p,.import-check small,.review-title span,.switcher{font-size:.85rem;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
 .import-check .error-text{color:var(--danger)}
-.check-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:6px;padding:10px 12px;background:var(--soft);border-radius:9px}
-.check-stats strong,.suggestions small{display:block}
-.check-stats strong{font-size:.91rem;margin-top:3px}
+.suggestions small{display:block}
 .suggestions{max-height:19dvh;overflow:auto}
 .suggestions label{display:flex;gap:10px;align-items:baseline;padding:7px 2px;cursor:pointer;font-size:.91rem;overflow-wrap:anywhere}
 .suggestions label+label{border-top:1px solid var(--border)}

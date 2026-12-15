@@ -12,6 +12,8 @@ public class ApiException extends RuntimeException {
         this.code = code;
     }
 
+    public long retryAfterSeconds() { return 0; }
+
     public HttpStatus status() { return status; }
     public String code() { return code; }
 

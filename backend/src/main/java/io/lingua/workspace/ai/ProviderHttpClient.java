@@ -9,6 +9,9 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -36,14 +39,39 @@ class ProviderHttpClient {
     private final ObjectMapper json;
     private final ProviderAddress addresses;
 
+    static long retryAfter(String header, Instant now) {
+        if (header == null) return 0;
+        try {
+            String text = header.strip();
+            long seconds = text.matches("[0-9]+") ? Long.parseLong(text)
+                    : ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond() - now.getEpochSecond();
+            return Math.max(0, seconds);
+        } catch (java.time.DateTimeException | NumberFormatException invalid) {
+            return 0;
+        }
+    }
+
+    static final class RateLimited extends ApiException {
+        private final long wait;
+        RateLimited(long wait) {
+            super(HttpStatus.BAD_GATEWAY,"AI_RATE_LIMITED","供应商暂时限制了请求频率");
+            this.wait = wait;
+        }
+        @Override public long retryAfterSeconds() { return wait; }
+    }
+
     static final class RemoteStatus extends ApiException {
         private final int remote;
+        private final long wait;
 
-        RemoteStatus(int code) {
+        RemoteStatus(int code) { this(code, 0); }
+        RemoteStatus(int code, long wait) {
             super(HttpStatus.BAD_GATEWAY,"AI_REMOTE_ERROR","供应商返回 HTTP " + code);
             this.remote = code;
+            this.wait = wait;
         }
 
+        @Override public long retryAfterSeconds() { return wait; }
         boolean payloadTooLarge() { return remote == 413; }
         boolean retryable() { return Set.of(408, 425, 500, 502, 503, 504).contains(remote); }
     }
@@ -152,13 +180,15 @@ class ProviderHttpClient {
                 try {
                     return client.execute(call, response -> {
                         int status = response.getCode();
+                        var header = response.getFirstHeader("Retry-After");
+                        long wait = retryAfter(header == null ? null : header.getValue(), Instant.now());
                         if (status == 401 || status == 403) throw remoteError("AI_AUTH_FAILED", "供应商拒绝认证，请检查密钥");
                         if (status == 429) {
                             String error = errorBody(response.getEntity());
                             if (error.contains("insufficient_quota") || error.contains("billing_hard_limit_reached")) {
                                 throw remoteError("AI_QUOTA_EXHAUSTED","供应商额度已耗尽，请检查账户额度或账单设置");
                             }
-                            throw remoteError("AI_RATE_LIMITED", "供应商暂时限制了请求频率");
+                            throw new RateLimited(wait);
                         }
                         if ("/audio/transcriptions".equals(path) && (status == 404 || status == 405 || status == 501)) {
                             throw remoteError("ASR_ENDPOINT_UNAVAILABLE", "供应商的语音转写接口不可用（HTTP " + status
@@ -171,7 +201,7 @@ class ProviderHttpClient {
                             }
                         }
                         if (status < 200 || status >= 300 || response.getEntity() == null) {
-                            throw new RemoteStatus(status);
+                            throw new RemoteStatus(status, wait);
                         }
                         return read.handleResponse(response);
                     });

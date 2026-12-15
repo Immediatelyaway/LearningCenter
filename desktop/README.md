@@ -1,6 +1,6 @@
-# 映语桌面版 0.9.1
+# 映语桌面版 0.9.2
 
-[下载压缩包](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.9.1)。首次打开会创建个人资料和词库，随后直接进入资料库。无需注册、配置服务器、另装 Java 或启动 Docker。退出应用时内置服务随之停止。
+[下载压缩包](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.9.2)。首次打开会创建个人资料和词库，随后直接进入资料库。无需注册、配置服务器、另装 Java 或启动 Docker。退出应用时内置服务随之停止。
 
 | 版本 | 功能 |
 | --- | --- |
