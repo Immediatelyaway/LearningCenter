@@ -58,8 +58,9 @@ class WhisperSubtitleTest {
         var connection = new ProviderService.Connection("https://example.test", "fixture", 1000, 0);
         when(providers.subtitleConnection(14, model, "ASSISTANT")).thenReturn(connection);
         var measure = new OpenAiClient.UsageContext(14, null, null, null, "ASSISTANT");
-        when(remote.text(eq(connection), eq("proofread-fixture"), contains("english language lesson"), eq(measure), isNull()))
-                .thenReturn("[\"English language lesson.\"]").thenReturn("[]");
+        when(remote.structured(eq(connection), eq("proofread-fixture"), contains("english language lesson"),
+                eq(List.of()), eq(measure), isNull(), eq(true)))
+                .thenReturn("[]", "truncated", "{\"lines\":[\"English language lesson.\"]}", "[]");
         var request = new RecognitionEngine.Request("en", "en", RecognitionEngine.Mode.ASR,
                 null, null, null, 0, null, "NEW_TRACK", Map.of("engine", "WHISPER"));
         var lines = List.of(SubtitleDocument.Segment.recognized("1", 0, 1000, "english language lesson",

@@ -17,7 +17,7 @@ final class ModelCalls {
     private static final long MAX_WAIT_MS = 15 * 60_000L;
     private static final Pattern REASONING_PREFIX = Pattern.compile("(?is)\\A\\s*<(think|analysis)>.*?</\\1\\s*>");
     private static final Set<String> TEMPORARY = Set.of("AI_DNS_ERROR", "AI_RESPONSE_TIMEOUT", "AI_CONNECTION_FAILED", "AI_RATE_LIMITED", "AI_RESPONSE_INVALID");
-    private static final Set<String> STRUCTURED_ERRORS = Set.of("AI_MODEL_FORMAT_INVALID","AI_RESPONSE_INVALID","AGENT_RESPONSE_INVALID");
+    private static final Set<String> STRUCTURED_ERRORS = Set.of("AI_MODEL_FORMAT_INVALID","AI_RESPONSE_INVALID","AGENT_RESPONSE_INVALID","TRANSLATION_FORMAT_INVALID");
 
     record Attempt(boolean jsonMode, boolean repair) {
         String prompt(String original) {
@@ -56,7 +56,7 @@ final class ModelCalls {
                 checkCancelled.run();
                 long delay = 0;
                 if (jsonMode && "AI_JSON_MODE_UNSUPPORTED".equals(failure.code())) {
-                    if (++repairs > MAX_REPAIRS) throw failure;
+                    // Capability negotiation does not consume a content repair attempt.
                     jsonMode = false;
                 } else if (structured && STRUCTURED_ERRORS.contains(failure.code())) {
                     if (++repairs > MAX_REPAIRS) throw failure;
@@ -98,19 +98,25 @@ final class ModelCalls {
     }
 
     static JsonNode object(ObjectMapper json, String raw, Predicate<JsonNode> valid, String message) {
+        return payload(json,raw,node -> node.isObject() && valid.test(node),message);
+    }
+
+    // Only explicitly array-aware data readers may opt into arrays. Tool plans stay object-only.
+    static JsonNode payload(ObjectMapper json, String raw, Predicate<JsonNode> valid, String message) {
+        if (raw == null || raw.isBlank()) throw formatError(message);
         String text = raw.strip().replaceFirst("^\\uFEFF", "");
         var exact = parse(json,text);
         if (exact != null) {
-            if (exact.isObject() && valid.test(exact)) return exact;
+            if (valid.test(exact)) return exact;
             if (exact.isTextual()) {
                 var decoded = parse(json,exact.asText());
-                if (decoded != null && decoded.isObject() && valid.test(decoded)) return decoded;
+                if (decoded != null && valid.test(decoded)) return decoded;
             }
             throw formatError(message);
         }
 
         // Some compatible endpoints surround the final JSON with a reasoning block, prose or a fence.
-        // Only accept a single complete top-level object and preserve the contents of its JSON strings.
+        // Only accept a single complete top-level value and preserve the contents of its JSON strings.
         text = REASONING_PREFIX.matcher(text).replaceFirst("").stripLeading();
         if (text.startsWith("<think>") || text.startsWith("<analysis>")) throw formatError(message);
         JsonNode candidate = null;
@@ -132,7 +138,7 @@ final class ModelCalls {
                 depth++;
             } else if ((ch == '}' || ch == ']') && --depth == 0) {
                 var parsed = parse(json,text.substring(start,i + 1));
-                if (parsed == null || !parsed.isObject() || !valid.test(parsed) || candidate != null) throw formatError(message);
+                if (parsed == null || !valid.test(parsed) || candidate != null) throw formatError(message);
                 candidate = parsed;
             }
         }

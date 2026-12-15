@@ -56,7 +56,9 @@ if (lite) delete types.WORKSPACE_AGENT
 else types.DOCUMENT_RECOGNITION='文档识别'
 function progressText(task:Task){
   const stage=activeStates.includes(task.status)?taskStageLabel(task.stage,task.input?.mediaKind):''
-  return [stage,percent(task)===null?'':percent(task)+'%'].filter(Boolean).join(' ') || '—'
+  const value=percent(task)
+  const partial=value===0 && task.type==='AI_RECOGNITION' && (task.processedDurationMs ?? 0)>0
+  return [stage,partial?'<1%':value===null?'':value+'%'].filter(Boolean).join(' ') || '—'
 }
 const category = computed({
   get:() => typeof route.query.category==='string' && (route.query.category==='UPLOAD' || Object.hasOwn(types,route.query.category)) ? route.query.category : '',
