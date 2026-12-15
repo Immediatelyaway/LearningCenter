@@ -199,7 +199,7 @@ function formatRun(item:TextItem,style:RunStyle,marks:Decoration[],measure:Canva
   return output
 }
 
-async function extractPage(page:PDFPageProxy,measure:CanvasRenderingContext2D|null,warnings:Set<string>) {
+export async function extractPage(page:PDFPageProxy,measure:CanvasRenderingContext2D|null,warnings:Set<string>) {
   const [content,ops,annotations,tree]=await Promise.all([
     page.getTextContent({includeMarkedContent:true}),
     page.getOperatorList().catch(()=>null),
@@ -259,6 +259,13 @@ async function extractPage(page:PDFPageProxy,measure:CanvasRenderingContext2D|nu
       line.text+=' '
     }
     const script=size<.82*line.size && Math.abs(y-line.y)>1 ? (y>line.y ? 'superscript':'subscript') : undefined
+    if(script==='superscript') (line.raised??=[]).push({before:line.text.length,text})
+    // An affiliation often begins with a superscript before the first
+    // full-size glyph has established the baseline.
+    if(line.size<size*.82 && line.y-y>1 && /^[0-9*,†‡∗]{1,8}$/.test(line.text.trim())){
+      line.raised=[{before:0,text:line.text.trim()}]
+      line.y=y
+    }
     const family=content.styles[item.fontName]?.fontFamily || 'serif'
     line.html+=formatRun(item,{bold,italic,script},marks,measure,family,runs?.get(item))
     line.text+=text
@@ -280,7 +287,23 @@ async function extractPage(page:PDFPageProxy,measure:CanvasRenderingContext2D|nu
   return {lines:orderPdfLines(ordered,rules,left,right,warnings),possibleScan,pictures,paths,rules}
 }
 
-type AssetBudget={remaining:number;count:number;equations:number;omitted:boolean}
+export type AssetBudget={remaining:number;count:number;equations:number;omitted:boolean}
+export function cropImage(full:HTMLCanvasElement,crop:HTMLCanvasElement,x:number,y:number,width:number,height:number,budget:AssetBudget){
+  if(budget.count>=300 || budget.remaining<1024)return ''
+  const scale=Math.min(1,1600/Math.max(width,height))
+  crop.width=Math.ceil(width*scale)
+  crop.height=Math.ceil(height*scale)
+  const context=crop.getContext('2d')!
+  context.drawImage(full,x,y,width,height,0,0,crop.width,crop.height)
+  const limit=Math.min(budget.remaining,620*1024)
+  let src=crop.toDataURL('image/png')
+  if(src.length>limit)src=[.91,.8,.68,.55].map(quality=>crop.toDataURL('image/jpeg',quality)).find(url=>url.length<=limit) || ''
+  if(!/^data:image\/(?:png|jpeg);base64,/.test(src))return ''
+  budget.remaining-=src.length
+  budget.count++
+  return src
+}
+
 async function embedCrops(page:PDFPageProxy,lines:Line[],pictures:PdfBox[],paths:PdfBox[],rules:PdfRules,budget:AssetBudget){
   const crops=pdfCrops(lines,pictures,paths,page.view as PdfBox,rules)
   if(!crops.length)return lines
@@ -301,17 +324,8 @@ async function embedCrops(page:PDFPageProxy,lines:Line[],pictures:PdfBox[],paths
       const width=Math.min(full.width,Math.ceil(Math.max(x1,x2))+3)-x
       const height=Math.min(full.height,Math.ceil(Math.max(y1,y2))+3)-y
       if(width<4 || height<3){budget.omitted=true;continue}
-      const scale=Math.min(1,1600/Math.max(width,height))
-      crop.width=Math.ceil(width*scale)
-      crop.height=Math.ceil(height*scale)
-      const context=crop.getContext('2d')!
-      context.drawImage(full,x,y,width,height,0,0,crop.width,crop.height)
-      const limit=Math.min(budget.remaining,620*1024)
-      let src=crop.toDataURL('image/png')
-      if(src.length>limit)src=[.91,.8,.68,.55].map(quality=>crop.toDataURL('image/jpeg',quality)).find(url=>url.length<=limit) || ''
-      if(!/^data:image\/(?:png|jpeg);base64,/.test(src)){budget.omitted=true;continue}
-      budget.remaining-=src.length
-      budget.count++
+      const src=cropImage(full,crop,x,y,width,height,budget)
+      if(!src){budget.omitted=true;continue}
       if(kind==='equation')budget.equations++
       for(const line of replace||[])replaced.add(line)
       const alt=label||'原稿第 '+page.pageNumber+' 页插图'

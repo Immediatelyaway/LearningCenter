@@ -657,3 +657,40 @@ test('reader typography, resizable left and right pane and translation dialog wo
   await fold.click()
   await expect(body).toBeVisible()
 })
+
+test('PDF vision keeps local raster and vector figures, editable captions, alignment and superscripts after reload',async({page})=>{
+  await configureImportModel(page)
+  await page.route('**/documents/recognition/*/page?*',async route=>{
+    const response=await route.fetch()
+    const json=await response.json()
+    // Omitted first placeholder, duplicated second placeholder. The two
+    // original crops must still appear once each in reading order.
+    json.data.markdown=[
+      '# Geometry-Aware Academic Import for Long Bilingual Publications',
+      'Author<sup>1</sup>', '[[CENTER]]<sup>1</sup>Research Lab',
+      '## Abstract','Measurements remain editable.','### 1Introduction',
+      'Figure 1. Embedded raster image.', '[[FIG2]]','[[FIG2]]',
+      'Figure 2. Original vector drawing.', '# 2 Methods','## 2.1 Assessment',
+    ].join('\n\n')
+    await route.fulfill({response,json})
+  })
+  await prepareImport(page,'academic-layout.pdf')
+  await button(page,'开始识别').click()
+  await expect(page.locator('.check-paper img')).toHaveCount(2)
+  await button(page,'逐页校对').click()
+  await button(page,'预览文稿').click()
+  await button(page,'确认导入').click()
+  await expect(page).toHaveURL(/\/documents\/\d+$/)
+  await page.reload()
+  const article=page.locator('article.reading-prose')
+  await expect(article.locator('h1')).toHaveCSS('text-align','center')
+  await expect(article.locator('h2')).toHaveText(['Abstract','1 Introduction','2 Methods'])
+  await expect(article.locator('h3')).toHaveText('2.1 Assessment')
+  await expect(article.locator('p').filter({hasText:'Research Lab'})).toHaveCSS('text-align','center')
+  await expect(article.locator('sup')).toHaveCount(2)
+  await expect(article.locator('img')).toHaveCount(2)
+  await expect(article.locator('img').first()).toHaveAttribute('alt',/^Figure 1/)
+  await expect(article.locator('img').last()).toHaveAttribute('alt',/^Figure 2/)
+  await expect(article.locator('p').filter({hasText:/^Figure/})).toHaveCount(2)
+  await expect(article).not.toContainText('[[')
+})

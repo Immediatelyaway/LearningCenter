@@ -150,7 +150,7 @@ async function persist(row:ImportItem,source:CheckedImport){
   }
 }
 function previewScan(row:ImportItem,convert:typeof import('./import/vision').scannedDocument){
-  if(!row.pages?.some(p=>p.text.trim()))throw new Error('没有识别到正文，请对照原页补充文字。')
+  if(!row.pages?.some(p=>p.text.trim()||p.figures?.length))throw new Error('没有识别到正文，请对照原页补充文字。')
   if(row.pages.reduce((n,p)=>n+p.text.length,0)>2_000_000)throw new Error('文稿超过 200 万字，请拆分后导入。')
   row.review={original:markRaw(convert(row.file,row.pages)),suggestions:[],accepted:[]}
 }

@@ -274,7 +274,11 @@ defineExpose({jump,editingAnchor})
           @pointerdown="mouseX=$event.clientX;mouseY=$event.clientY" @pointerup="up"
           @load.capture="paged && measure()" @keyup="inspect()">
           <section v-for="row in rows" :key="row.pos" :ref="el=>bind(el,row.pos)" :data-pos="row.pos"
-            :class="{'read-heading':row.level,reading:true,'is-speaking':spoken===row.pos,paired:!!translated(row) || selectionIndex.has(row.pos)}">
+            :class="{'read-heading':row.level,reading:true,
+              'read-center':!row.level && row.node.attrs.textAlign==='center',
+              'read-figure':row.node.firstChild?.type.name==='image',
+              'read-caption':!row.level && /^(?:fig(?:ure)?\.?\s*|图\s*)\d+/i.test(row.text),
+              'is-speaking':spoken===row.pos,paired:!!translated(row) || selectionIndex.has(row.pos)}">
             <div class="source-block" />
             <div v-if="translated(row) || selectionIndex.has(row.pos)" class="translation-block">
               <TranslatedBlock v-if="translated(row)" :node="row.node" :text="translated(row)"/>
@@ -318,6 +322,9 @@ defineExpose({jump,editingAnchor})
 .read-heading{break-after:avoid;padding-top:.6em;padding-bottom:.45em}
 .read-heading:first-child{padding-top:0}
 .source-block{min-width:0}
+.read-center:has(+ .read-center){padding-bottom:.22em}
+.read-figure{padding-bottom:.32em;break-after:avoid}
+.read-figure + .read-caption .source-block{font-size:.93em;line-height:1.55}
 .heading-fold{display:grid;place-items:center;position:absolute;inset-inline-start:-25px;top:.8em;width:25px;height:24px;border-radius:5px;color:var(--ink-secondary);opacity:0;pointer-events:none}
 .read-heading:first-child .heading-fold{top:.2em}
 .read-heading:hover .heading-fold,.heading-fold:focus-visible,.heading-fold[aria-expanded=false]{opacity:1;pointer-events:auto}

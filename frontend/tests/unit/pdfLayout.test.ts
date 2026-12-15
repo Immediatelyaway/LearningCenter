@@ -138,3 +138,13 @@ describe('PDF reading order and reflow',()=>{
   })
 
 })
+
+it('separates a right-hand vector plot crossing the midpoint from a neighbouring table',()=>{
+  const table=line('Table 1: Measurements',108,582,166,10)
+  const caption=line('Figure 2: Paired curves',281,564,226,10)
+  const plots=pdfCrops([table,caption],[],[
+    [108,598,274,598],[108,612,274,612],[108,710,274,710],
+    [282,581,393,692],[395,581,506,692]
+  ],[0,0,612,792])
+  expect(plots.find(p=>p.before===caption)?.box).toEqual([282,581,506,692])
+})

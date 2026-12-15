@@ -8,7 +8,7 @@
 
 ## 桌面客户端与管理端
 
-[下载映语 0.9.4 桌面版](https://github.com/Immediatelyaway/LearningCenter/releases/tag/v0.9.4) · [使用与构建](desktop/README.md) · [管理端说明](docs/administration.md)
+[下载映语桌面版](https://github.com/Immediatelyaway/LearningCenter/releases/latest) · [使用与构建](desktop/README.md) · [管理端说明](docs/administration.md)
 
 macOS 与 Windows 均提供精简版和完整版。两版内置本机服务、资料库、媒体工具和 Whisper，打开即可使用，无需 Docker。公共词库在主页「搜索字幕」下方。精简版保留音视频学习、计划、任务和设置，以下文档、智能体和自测说明适用于完整版和网页。两版独立保存，旧数据不会自动迁入。
 

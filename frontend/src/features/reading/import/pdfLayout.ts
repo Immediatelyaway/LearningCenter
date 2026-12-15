@@ -3,7 +3,7 @@ import { paragraphSeparator } from './format'
  * corresponding escaped markup together so layout recovery can't desync a mark. */
 export type PdfLine={
   html:string;text:string;size:number;x:number;y:number;right:number;heading?:number;bold:boolean
-  paragraph?:number; table?:boolean; endY?:number; visual?:boolean
+  raised?:{before:number;text:string}[]; paragraph?:number; table?:boolean; endY?:number; visual?:boolean
 }
 export type PdfRule={start:number;end:number;at:number}
 export type PdfRules={horizontal:PdfRule[];vertical:PdfRule[]}
@@ -309,6 +309,13 @@ export function pdfCrops(lines:PdfLine[],pictures:PdfBox[],paths:PdfBox[],page:P
     // Extend to the column boundary for centered or multiline captions, but
     // never sweep up drawings in the adjacent column.
     const column=caption.right<mid ? [page[0],mid] : caption.x>mid ? [mid,page[2]] : [page[0],page[2]]
+    // Unequal columns can straddle the page midpoint. A neighbouring
+    // caption identifies the gutter more reliably than the page centre.
+    for(const other of captions){
+      if(Math.abs(other.y-caption.y)>3*caption.size)continue
+      if(other.right<caption.x)column[0]=Math.max(column[0],(other.right+caption.x)/2)
+      if(other.x>caption.right)column[1]=Math.min(column[1],(caption.right+other.x)/2)
+    }
     const y=caption.y
     const above = !isTable
     if(isTable){

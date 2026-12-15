@@ -14,8 +14,8 @@
 .reading-sheet[data-paper=night] .reading-prose span[style*="color:"]{color:inherit!important}
 .reading-prose ::selection{background:#d2a22950}
 .reading-prose :is(h1,h2,h3,h4,h5,h6){font-family:var(--ui-font);letter-spacing:-.023em;font-weight:690;line-height:1.4;text-wrap:pretty;break-inside:avoid}
-.reading-prose h1{font-size:1.88em;line-height:1.28}
-.reading-prose h2{font-size:1.52em}
+.reading-prose h1{font-size:1.75em;line-height:1.28;text-wrap:balance}
+.reading-prose h2{font-size:1.4em}
 .reading-prose h3{font-size:1.28em}
 .reading-prose h4{font-size:1.14em}
 .reading-prose h5{font-size:1.06em}
@@ -71,4 +71,9 @@
 .reading-prose .source-block p:empty::after{content:"\00a0"}
 
 
-.reading-prose > p,.reading-prose .source-block > p,.reading-prose .translation-block > p{text-align:justify}
+.reading-prose > p,.reading-prose .source-block > p,.reading-prose .translation-block > p{text-align:start;text-wrap:pretty;overflow-wrap:anywhere}
+.reading-prose :is(sup,sub){font-size:.72em;line-height:0}
+.reading-prose :is(p,h1,h2,h3)[style*="text-align: center"]{text-wrap:balance;overflow-wrap:anywhere}
+.reading-prose.ProseMirror>p[style*="text-align: center"]+p[style*="text-align: center"]{margin-top:-.65em}
+.reading-prose :is(h1,h2,h3,h4,h5,h6)[style*="text-align: center"]{letter-spacing:.01em}
+.reading-prose.ProseMirror>p:has(img)+p:not(:has(img)){margin-top:-.35em}
