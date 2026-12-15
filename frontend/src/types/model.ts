@@ -47,7 +47,7 @@ export interface Segment {
   evidenceRefs?: { kind: 'ASR' | 'OCR' | 'FRAME'; atMs: number; endMs?: number }[]
 }
 export interface AgentSubtitleDetails {
-  profile?: 'FAST' | 'BALANCED' | 'PRECISE'
+  profile?: 'FAST' | 'BALANCED' | 'PRECISE' | 'ULTRA'
   needsReview?: boolean
   explanation?: string
   terms?: { term: string; explanation: string }[]
@@ -56,7 +56,7 @@ export interface Note { id: Id; videoId: Id; segmentId?: Id | null; positionMs: 
 export interface Task {
   id: Id; taskId: Id; resourceId?: Id; videoId?: Id; name: string; type: string; status: string
   stage: string; progress: number | null; segmentCount: number; attempt: number
-  errorMessage?: string; createdAt: string; updatedAt: string; processedDurationMs?: number
+  errorCode?: string; errorMessage?: string; createdAt: string; updatedAt: string; processedDurationMs?: number
   totalDurationMs?: number; input?: Record<string, unknown>; result?: Record<string, unknown>
 }
 export interface TaskEvent {

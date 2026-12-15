@@ -9,7 +9,7 @@ import java.util.TreeSet;
 final class AgentSampling {
     private AgentSampling() {}
 
-    static List<Long> plan(long from, long to, Profile profile, List<Evidence> speech, List<Evidence> picture) {
+    static List<Long> plan(long from, long to, Profile profile, List<Evidence> speech) {
         var times = new TreeSet<Long>();
         if (to <= from) return List.of();
         for (var line : speech) {
@@ -18,6 +18,12 @@ final class AgentSampling {
             if (end <= start) continue;
             long duration = end - start;
             times.add(start + duration / 2);
+            // One long ASR segment can span several distinct caption cards.
+            long stride = profile == Profile.BALANCED ? 1800 : 1200;
+            if (duration >= 1800) {
+                long count = Math.max(2, (duration + stride - 1) / stride);
+                for (int i=0; i<count; i++) times.add(start + duration * (2*i+1)/(2*count));
+            }
             if (profile == Profile.PRECISE || profile == Profile.ULTRA) {
                 // Sample just inside both edges, avoiding adjacent shots and zero-length spans.
                 long inset = Math.min(120, duration / 6);
@@ -33,10 +39,6 @@ final class AgentSampling {
             // No usable sound. Still look for burned-in lines across this window.
             int count = (int)Math.min(profile == Profile.PRECISE ? 8 : 6, Math.max(1,(to-from)/240));
             for (int i=0; i<count; i++) times.add(from + (to-from)*(2*i+1)/(2*count));
-        }
-        for (var line : picture) {
-            long center = line.startMs() + (line.endMs()-line.startMs())/2;
-            if (center>=from && center<to && times.subSet(center-180,true,center+180,true).isEmpty()) times.add(center);
         }
         return List.copyOf(times);
     }

@@ -259,6 +259,34 @@ class LearningDataIntegrationTest {
                 .extracting(SubtitleDocument.Segment::learningText).containsExactly("Imported.");
     }
 
+    @Test
+    void scopedRecognitionPreservesTheSurroundingPublishedCuesAndTheirIds() {
+        long owner = 482;
+        user(owner);
+        folder(owner, null, 4820, "局部识别");
+        video(owner, 4820, 4821);
+        long track = Long.parseLong(track(owner, 4821, "原轨道").id());
+        var before = subtitles.createSegment(owner, track, SubtitleDocument.Segment.recognized("before",
+                0L, 1000L, "Before", "", List.of("MANUAL"), "final", 1));
+        subtitles.createSegment(owner, track, cue("inside", "Replace", ""));
+        var after = subtitles.createSegment(owner, track, SubtitleDocument.Segment.recognized("after",
+                3000L, 5000L, "After", "", List.of("MANUAL"), "final", 1));
+        var current = subtitles.list(owner, 4821).getFirst();
+        jdbc.sql("""
+                INSERT INTO async_task(id,user_id,resource_id,type,status,input_json)
+                VALUES(4822,482,4821,'AI_RECOGNITION','RUNNING',JSON_OBJECT())
+                """).update();
+        subtitles.prepareRecognition(owner, 4821, 4822, "识别", "zh-CN", "en",
+                current.id(), Long.toString(current.revision()));
+        subtitles.recordRecognitionSegment(owner, track, 4822, SubtitleDocument.Segment.recognized("new",
+                1100L, 2900L, "Corrected", "", List.of("ASR"), "final", 1));
+        subtitles.finishRecognition(owner, track, 4822, 1000, 3000L);
+        var rows = subtitles.segments(owner, track, null, null, 1, 10).items();
+        assertThat(rows).extracting(SubtitleDocument.Segment::learningText).containsExactly("Before", "Corrected", "After");
+        assertThat(rows.getFirst()).isEqualTo(before);
+        assertThat(rows.getLast()).isEqualTo(after);
+    }
+
     private SubtitleService.TrackView importTrack(long user, long video, String title, SubtitleDocument.Segment cue) {
         var track = new SubtitleDocument.Track(title, "zh-CN", "en", "IMPORT", 5000L);
         return subtitles.importDocument(user, video, new SubtitleFormats.Parsed(track, List.of(cue), 1, List.of()));

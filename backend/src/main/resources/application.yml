@@ -53,8 +53,6 @@ workspace:
     allowed-private-hosts: ${AI_ALLOWED_PRIVATE_HOSTS:}
     local-ollama-url: ${AI_LOCAL_OLLAMA_URL:}
     free-translation-enabled: ${AI_FREE_TRANSLATION_ENABLED:true}
-    ocr-enabled: ${ASR_OCR_ENABLED:false}
-    tesseract: ${ASR_TESSERACT_BIN:tesseract}
     test-engine: ${AI_TEST_ENGINE:false}
     whisper-url: ${ASR_WHISPER_URL:}
     whisper-model: ${ASR_WHISPER_MODEL:Whisper tiny}

@@ -7,9 +7,9 @@ const strength = defineModel<AgentStrength>('strength', {required:true})
 defineProps<{ audioOnly:boolean; disabled:boolean; whisper:boolean }>()
 const levels = [
   {id:'FAST', label:'低', video:'仅用语音转写合并断句、纠正明显错误。', audio:'按较长片段转写，合并断句、修正文字。'},
-  {id:'BALANCED', label:'中', video:'逐段校对语音，每段对白取中间画面核对。', audio:'缩短转写分段，按时间戳校对，复核遗漏。'},
-  {id:'PRECISE', label:'高', video:'在中档基础上，补采每段语音的开头和结尾，复核有疑问的对白。', audio:'按更短片段校对，复核遗漏、重复与含糊的语句。'},
-  {id:'ULTRA', label:'极高', video:'在高档基础上每秒再取一帧，用 Whisper 二次听写交叉核对。耗时和模型用量最高。', audio:'使用 Whisper 二次听写，比对两次转写并复核分歧。耗时较长。'},
+  {id:'BALANCED', label:'中', video:'先听写，再抽帧核对换行和断句。未发现画面字幕时，以语音为准。', audio:'缩短转写分段，按时间戳校对，复核遗漏。'},
+  {id:'PRECISE', label:'高', video:'补采对白首尾，细化字幕切换时间。无画面字幕时复听语音。', audio:'按更短片段校对，复核遗漏、重复与含糊的语句。'},
+  {id:'ULTRA', label:'极高', video:'有画面字幕时每秒加采，用 Whisper 二次听写交叉核对。耗时和模型用量最高。', audio:'使用 Whisper 二次听写，比对两次转写并复核分歧。耗时较长。'},
 ] as const
 </script>
 

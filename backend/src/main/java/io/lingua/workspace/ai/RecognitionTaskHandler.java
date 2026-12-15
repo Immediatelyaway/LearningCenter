@@ -24,7 +24,6 @@ class RecognitionTaskHandler implements TaskHandler {
     private final RecognitionAudio recognitionAudio;
     private final TestRecognitionEngine test;
     private final WhisperAsrAdapter whisper;
-    private final TesseractSubtitleAdapter ocr;
     private final SubtitleTranslation translation;
     private final ProviderService providers;
     private final boolean testEnabled;
@@ -32,7 +31,7 @@ class RecognitionTaskHandler implements TaskHandler {
 
     RecognitionTaskHandler(ObjectMapper json, MediaAccessService media, SubtitleService subtitles,
                            RecognitionService recognition, RecognitionAudio recognitionAudio, TestRecognitionEngine test, WhisperAsrAdapter whisper,
-                           TesseractSubtitleAdapter ocr, SubtitleTranslation translation, ProviderService providers, AgentRecognitionEngine agent,
+                           SubtitleTranslation translation, ProviderService providers, AgentRecognitionEngine agent,
                            @Value("${workspace.ai.test-engine:false}") boolean testEnabled) {
         this.json = json;
         this.media = media;
@@ -41,7 +40,6 @@ class RecognitionTaskHandler implements TaskHandler {
         this.recognitionAudio = recognitionAudio;
         this.test = test;
         this.whisper = whisper;
-        this.ocr = ocr;
         this.translation = translation;
         this.providers = providers;
         this.testEnabled = testEnabled;
@@ -56,10 +54,9 @@ class RecognitionTaskHandler implements TaskHandler {
         var task = execution.task();
         String engine = task.input().path("engine").asText();
         boolean speech = engine.equals(WhisperAsrAdapter.ENGINE);
-        boolean picture = engine.equals(TesseractSubtitleAdapter.ENGINE);
         boolean remote = engine.equals(WhisperAsrAdapter.PROVIDER_ENGINE);
         boolean intelligent = engine.equals(AgentRecognitionEngine.ENGINE);
-        if (!(intelligent || remote || speech && whisper.configured() || picture && ocr.configured() || engine.equals("TEST") && testEnabled)) {
+        if (!(intelligent || remote || speech && whisper.configured() || engine.equals("TEST") && testEnabled)) {
             throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "所选识别引擎未配置");
         }
         long track = task.input().path("trackId").asLong();
@@ -73,7 +70,7 @@ class RecognitionTaskHandler implements TaskHandler {
         var context = new RecognitionEngine.Context(Long.toString(task.id()), source,
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
         if (intelligent) runAgent(execution, request, context, track, total);
-        else if (speech || picture || remote) runRecognition(execution, request, context, track, total, picture, remote, excerpt ? request.startMs() : null);
+        else if (speech || remote) runRecognition(execution, request, context, track, total, remote, excerpt ? request.startMs() : null);
         else runTest(execution, request, context, track, total);
         execution.emit("STAGE_CHANGED", "FINALIZING", 99, total, total, null, json.createObjectNode());
         return json.createObjectNode().put("trackId", Long.toString(track)).put("engine", engine);
@@ -87,6 +84,7 @@ class RecognitionTaskHandler implements TaskHandler {
         var profile = AgentRecognitionEngine.profile(config.path("strength").asText("BALANCED"));
         boolean audioOnly = config.path("audioOnly").asBoolean();
         var checkpoint = execution.checkpoint();
+        var route = new CaptionTimeline.Route(checkpoint);
         String fallback = config.path("fallbackWhisperModel").asText("");
         RecognitionEngine.Context speechContext = checkpoint.path("localSpeech").asBoolean()
                 ? localSpeech(context, fallback) : context;
@@ -108,7 +106,7 @@ class RecognitionTaskHandler implements TaskHandler {
                         if (!"AGENT_EVIDENCE".equals(stage)) trace.put("model", model.path("modelIdentifier").asText());
                         if ("TRANSLATION".equals(stage)) trace.put("targetLanguage", request.nativeLanguage());
                         execution.emit("STAGE_CHANGED", stage, progress, complete, total, prior, trace);
-                    });
+                    }, route);
             } catch (ApiException failure) {
                 // Only a missing transcription route permits local recovery. Never change the chat model.
                 if (!"ASR_ENDPOINT_UNAVAILABLE".equals(failure.code()) || !audioOnly || speechContext != context
@@ -132,8 +130,8 @@ class RecognitionTaskHandler implements TaskHandler {
                             row.status(), row.revision(), row.wordTimings(), row.evidenceRefs(), row.metadata(), null);
                     publish(execution, task.userId(), track, "AGENT_RECOGNITION", progress, processed, total, ++written, withTaskKey);
                 }
-                execution.checkpoint(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed)
-                        .put("localSpeech", localFallback));
+                execution.checkpoint(route.save(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed)
+                        .put("localSpeech", localFallback)));
                 execution.emit("PROGRESS", "AGENT_RECOGNITION", progress, processed, total, confirmed, json.createObjectNode());
             });
             position = next;
@@ -182,8 +180,8 @@ class RecognitionTaskHandler implements TaskHandler {
     }
 
     private void runRecognition(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
-                                long track, long total, boolean picture, boolean remote, Long excerptOffset) throws InterruptedException {
-        if (!picture && !remote && !whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
+                                long track, long total, boolean remote, Long excerptOffset) throws InterruptedException {
+        if (!remote && !whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
             throw ApiException.conflict("ASR_MODEL_CHANGED", "部署的 Whisper 模型已变更，请重新发起识别");
         }
         long user = execution.task().userId();
@@ -193,24 +191,15 @@ class RecognitionTaskHandler implements TaskHandler {
         JsonNode translator = context.modelSnapshot().path("TRANSLATION");
         JsonNode proofreader = context.modelSnapshot().path("ASSISTANT");
         JsonNode audioModel = context.modelSnapshot().path("ASR");
-        JsonNode ocrModel = context.modelSnapshot().path("tesseract");
-        var scan = picture ? TesseractSubtitleAdapter.Scan.parse(ocrModel.path("region").asText("BOTTOM"),
-                ocrModel.path("fps").asText("2")) : null;
-        if (picture && ocrModel.has("language") && !ocrModel.path("language").asText().equals(ocr.language(request.learningLanguage()))) {
-            throw ApiException.conflict("OCR_MODEL_CHANGED", "已部署的 OCR 语言包发生变化，请重新发起识别");
-        }
         int textStages = (translator.isMissingNode() ? 0 : 1) + (proofreader.isMissingNode() ? 0 : 1);
         int scanShare = 98 - textStages * 13;
-        String stage = picture ? "OCR" : "ASR";
+        String stage = "ASR";
         execution.emit("STAGE_CHANGED", stage, (int) ((position - context.startMs()) * scanShare / total),
                 position - context.startMs(), total, count, json.createObjectNode());
         while (position < context.endMs()) {
-            long next = Math.min(position + (picture ? 30_000 : 90_000), context.endMs());
+            long next = Math.min(position + 90_000, context.endMs());
             List<RecognitionEngine.RawSegment> result;
-            if (picture) {
-                result = ocr.recognize(context.authorizedMedia(), position, next, request.learningLanguage(),
-                        scan, context.checkCancelled());
-            } else if (remote) {
+            if (remote) {
                 var connection = providers.subtitleConnection(user, audioModel, "ASR");
                 result = whisper.transcribeProvider(context.authorizedMedia(), position, next, request.learningLanguage(),
                         context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText(),
@@ -238,8 +227,7 @@ class RecognitionTaskHandler implements TaskHandler {
             position = next;
         }
         if (count == 0) {
-            throw picture ? ApiException.badRequest("OCR_NO_TEXT", "所选画面区域未识别到可用字幕，请尝试其他区域或时段")
-                    : ApiException.badRequest("ASR_NO_SPEECH", "未识别到可用语音，请检查音轨或选择其他时段");
+            throw ApiException.badRequest("ASR_NO_SPEECH", "未识别到可用语音，请检查音轨或选择其他时段");
         }
         if (!proofreader.isMissingNode()) processText(execution, user, track, total, count,
                 request, proofreader, scanShare, true);
@@ -286,7 +274,10 @@ class RecognitionTaskHandler implements TaskHandler {
 
     @Override
     public void onSuccess(TaskService.Task task, JsonNode result) {
-        subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), task.id());
+        var request = task.input().path("request");
+        boolean partial = request.path("startMs").asLong() > 0 || request.path("endMs").isNumber();
+        subtitles.finishRecognition(task.userId(), task.input().path("trackId").asLong(), task.id(),
+                request.path("startMs").asLong(), partial ? task.input().path("endMs").asLong() : null);
         if (task.input().path("audioExcerpt").asBoolean()) recognitionAudio.discard(task.id());
     }
 

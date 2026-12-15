@@ -149,6 +149,51 @@ class WorkspaceBatchRecognitionIntegrationTest {
                 .isInstanceOfSatisfying(ApiException.class,error -> assertThat(error.code()).isEqualTo("INVALID_BINDING"));
     }
 
+    @Autowired ProviderService providers;
+    @Autowired io.lingua.workspace.subtitle.SubtitleService subtitles;
+
+    @Test
+    void resumesStaleRevisionAtLastGoodWindowAndChecksActualDestination() {
+        long owner = 946;
+        user(owner);
+        model(owner, owner);
+        long film = video(owner, library.rootId(owner), "Adaptive", true);
+        db.sql("UPDATE video SET duration_ms=6000000 WHERE id=?").param(film).update();
+        var options = java.util.Map.of("engine","AGENT","agentModelId","946");
+        var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR_OCR,
+                null,null,null,0,null,null,options);
+        var started = recognition.start(owner,film,null,request);
+        long task = Long.parseLong(started.taskId());
+        long track = Long.parseLong(started.trackId());
+        var config = recognition.config(owner,task).path("AGENT");
+        db.sql("UPDATE ai_provider SET revision=revision+2,timeout_ms=7200,name='renamed' WHERE id=946").update();
+        assertThat(providers.subtitleConnection(owner,config,"AGENT").timeoutMs()).isEqualTo(7200);
+        db.sql("UPDATE async_task SET status='FAILED',attempt=3,progress=NULL WHERE id=?").param(task).update();
+        db.sql("""
+                INSERT INTO task_attempt(task_id,attempt_no,status,checkpoint_json) VALUES
+                (:id,1,'FAILED',JSON_OBJECT('nextAgentMs',288000,'segmentCount',42)),
+                (:id,2,'FAILED',NULL),(:id,3,'FAILED',NULL)
+                """).param("id",task).update();
+        for (int i=0;i<42;i++) {
+            var cue = io.lingua.workspace.subtitle.SubtitleDocument.Segment.recognized("line-"+i,
+                    i*1000L,i*1000L+750,"Speech "+i,"",java.util.List.of("ASR","FRAME"),"final",1);
+            subtitles.recordRecognitionSegment(owner,track,task,cue);
+        }
+        assertThatThrownBy(() -> recognition.start(owner,film,null,request)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.code()).isEqualTo("RECOGNITION_DRAFT_EXISTS"));
+        var resumed = tasks.retry(owner,task);
+        assertThat(resumed.progress()).isEqualTo(4);
+        assertThat(resumed.processedDurationMs()).isEqualTo(288000L);
+        assertThat(resumed.segmentCount()).isEqualTo(42);
+        assertThat(subtitles.generatedSegments(owner,track,task,1,80)).hasSize(42);
+        db.sql("UPDATE ai_provider SET key_version=key_version+1 WHERE id=946").update();
+        assertThatThrownBy(() -> providers.subtitleConnection(owner,config,"AGENT"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("密钥版本");
+        db.sql("UPDATE ai_provider SET key_version=key_version-1,base_url='https://elsewhere.invalid' WHERE id=946").update();
+        assertThatThrownBy(() -> providers.subtitleConnection(owner,config,"AGENT"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("地址");
+    }
+
     private void user(long id) {
         db.sql("""
                 INSERT INTO sys_user(id,username,email,password_hash,nickname)

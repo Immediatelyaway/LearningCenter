@@ -1099,59 +1099,46 @@ test('cover cards stay readable and drag selections across sidebar and breadcrum
   await expect.poll(() => page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
 })
 
-test('traditional OCR reads actual onscreen subtitles for the chosen time range', async ({ page }, testInfo) => {
+test('linked video retry renews desktop access before requeueing a draft', async ({ page }) => {
   await register(page)
-  const config = (await (await page.request.get('/api/v1/ai/recognition-capabilities')).json()).data
-  test.skip(!config.ocrEnabled, 'Requires a backend with Tesseract and ASR_OCR_ENABLED=true.')
-  await page.goto('/settings/ai')
-  await choose(page, '默认 OCR 模型', 'Tesseract · English')
-  await choose(page, '字幕区域', '画面中部')
-  await choose(page, '抽帧频率', '每秒 4 帧')
-  await page.getByRole('button', { name: '保存识别偏好' }).click()
-  await expect(page.getByText('识别偏好已保存', { exact: true })).toBeVisible()
-  await page.reload()
-  await expect(selectedValue(page, '字幕区域')).toHaveAttribute('data-value','MIDDLE')
-  await page.goto('/library')
-  const file = testInfo.outputPath('burned-in-sample.mp4')
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x293b4b:size=640x360:rate=20',
-    '-vf', "drawtext=text=Practice makes progress:fontsize=34:fontcolor=white:x=(w-tw)/2:y=h/2-th/2:enable='gte(t,1)*lt(t,3.5)',drawtext=text=GUNSHOTS:fontsize=34:fontcolor=white:x=(w-tw)/2:y=h/2-th/2:enable='between(t,3.5,5)'",
-    '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file])
-  await uploadMedia(page, readFileSync(file))
-  await page.getByRole('button', { name: '字幕识别', exact: true }).click()
-  await choose(page, '识别方式', '画面文字识别（传统 OCR）')
-  await expect(selectedValue(page, '字幕区域')).toHaveAttribute('data-value','MIDDLE')
-  await expect(selectedValue(page, '抽帧频率')).toHaveAttribute('data-value','4')
-  await choose(page, '源语言', 'English')
-  await selectedValue(page, '源语言').click()
-  await expect(page.getByRole('option')).toHaveCount(2)
-  await page.keyboard.press('Escape')
-  const translation = page.getByRole('checkbox',{name:'翻译字幕'})
-  await translation.check()
-  await choose(page, '目标语言', '简体中文')
-  await expect(selectedValue(page, '翻译源')).toBeVisible()
+  await page.addInitScript(() => {
+    let attempts = 0
+    Object.defineProperty(window, 'webkit', {value:{messageHandlers:{
+      linguaLocalMedia: {postMessage:async () => []},
+      linguaLocalAudio: {postMessage:async (r:{action:string;account:string;key:string;sizeBytes:number}) =>
+        !!r.account && r.action === 'authorizeRecognition' && r.key === 'existing-link' && r.sizeBytes === 25000 && ++attempts > 1},
+    }}})
+  })
+  const failed = {id:'9000012',videoId:'992',name:'待恢复的链接',type:'AI_RECOGNITION',status:'FAILED',
+    progress:null,input:{linkedVideo:true},errorCode:'TASK_FAILED',errorMessage:'字幕模型或凭据已变更，请重新发起识别'}
+  let retries = 0
+  const data = () => retries ? {...failed,status:'QUEUED',progress:4,errorMessage:undefined} : failed
+  await page.route('**/api/v1/tasks/'+failed.id, route => route.fulfill({json:{data:data()}}))
+  await page.route('**/api/v1/tasks/'+failed.id+'/retry', route => {
+    retries++
+    return route.fulfill({json:{data:data()}})
+  })
+  await page.route('**/api/v1/videos/'+failed.videoId, route => route.fulfill({json:{data:{localFileKey:'existing-link',sizeBytes:25000}}}))
+  await page.goto('/tasks?task='+failed.id)
+  const dialog = page.getByRole('dialog',{name:'任务详情'})
+  await expect(dialog.getByText(/重新核对配置/)).toBeVisible()
+  const retry = dialog.getByRole('button',{name:'重试'})
+  await retry.click()
+  await expect(page.getByText('请重新关联本地视频后再识别。')).toBeVisible()
+  expect(retries).toBe(0)
+  await retry.click()
+  await expect(dialog.getByText(/4%/)).toBeVisible()
+  expect(retries).toBe(1)
+})
+
+test('subtitle recognition no longer advertises a standalone picture reader', async ({ page }) => {
+  await register(page)
   const caps = (await (await page.request.get('/api/v1/ai/recognition-capabilities')).json()).data
-  if (caps.freeTranslationEnabled) {
-    await choose(page,'翻译源','免费翻译（MyMemory）')
-    await expect(page.getByText(/免费额度有限/)).toBeVisible()
-  }
-  await translation.uncheck()
-  await expect(selectedValue(page, '翻译源')).toHaveCount(0)
-  await choose(page, '识别范围', '指定时间范围')
-  await page.getByLabel('开始时间').fill('00:01')
-  await page.getByLabel('结束时间').fill('00:04.5')
-  const accepted = page.waitForResponse(response => response.url().endsWith('/recognitions') && response.status() === 202)
-  await page.getByRole('button', { name: '开始识别' }).click()
-  const task = (await (await accepted).json()).data
-  await expect(page.locator('.caption-row').filter({ hasText: 'Practice makes progress' })).toBeVisible({ timeout: 35000 })
-  await expect.poll(async () => {
-    const snapshot = await page.request.get('/api/v1/tasks/' + task.taskId)
-    return (await snapshot.json()).data.status
-  }).toBe('SUCCEEDED')
-  const data = (await (await page.request.get('/api/v1/subtitle-tracks/' + task.trackId + '/segments')).json()).data
-  expect(data.items).toHaveLength(1)
-  expect(data.items[0]).toMatchObject({ learningText: 'Practice makes progress', sources: ['OCR'], startMs: 1000 })
-  expect(data.items[0].endMs).toBeGreaterThanOrEqual(3250)
-  expect(data.items[0].endMs).toBeLessThanOrEqual(3750)
+  expect(caps.modes).not.toContain('OCR')
+  expect(caps.ocrEnabled).toBeFalsy()
+  await page.goto('/settings/ai?view=local')
+  await expect(page.getByRole('button', { name:'保存识别偏好' })).toBeVisible()
+  await expect(page.getByText(/Tesseract|默认 OCR 模型/)).toHaveCount(0)
 })
 
 test('agent model options and responsive recognition preview', async ({ page }, testInfo) => {

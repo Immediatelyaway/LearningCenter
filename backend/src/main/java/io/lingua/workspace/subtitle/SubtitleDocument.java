@@ -11,7 +11,7 @@ import java.util.UUID;
 
 public record SubtitleDocument(String schemaVersion, Track track, List<Segment> segments) {
     private static final Set<String> TRACK_SOURCES = Set.of("AI", "IMPORT", "MANUAL");
-    private static final Set<String> SEGMENT_SOURCES = Set.of("ASR", "OCR", "IMPORT", "MANUAL");
+    private static final Set<String> SEGMENT_SOURCES = Set.of("ASR", "FRAME", "OCR", "IMPORT", "MANUAL");
     private static final Set<String> SEGMENT_STATUSES = Set.of("partial", "final");
 
     public record Track(String title, String nativeLanguage, String learningLanguage, String source, Long durationMs) {}

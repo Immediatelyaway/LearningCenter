@@ -203,11 +203,20 @@ public class TaskService {
                     throw ApiException.conflict("RECOGNITION_SUPERSEDED", "字幕已更新，请重新发起识别");
                 }
             }
+            // A failed retry may itself have no checkpoint. Restore the last committed window.
+            var cp = "AI_RECOGNITION".equals(task.type()) ? checkpoint(task) : NullNode.instance;
+            var next = cp.path("nextAgentMs");
+            long start = task.input().path("request").path("startMs").asLong();
+            long total = task.input().path("endMs").asLong() - start;
+            boolean resume = next.isNumber() && total > 0 && next.asLong() >= start && next.asLong() <= start + total;
+            long elapsed = next.asLong() - start;
             db.sql("""
-                UPDATE async_task SET status='QUEUED',stage=NULL,progress=NULL,processed_duration_ms=NULL,
-                  total_duration_ms=NULL,segment_count=NULL,result_json=NULL,error_code=NULL,error_message=NULL,
+                UPDATE async_task SET status='QUEUED',stage=NULL,progress=:progress,processed_duration_ms=:elapsed,
+                  total_duration_ms=:total,segment_count=:count,result_json=NULL,error_code=NULL,error_message=NULL,
                   lease_owner=NULL,lease_until=NULL,heartbeat_at=NULL WHERE id=:id
-                """).param("id", id).update();
+                """).param("id", id).param("progress", resume ? (int)(elapsed * 98 / total) : null)
+                    .param("elapsed", resume ? elapsed : null).param("total", resume ? total : null)
+                    .param("count", resume ? cp.path("segmentCount").asInt() : null).update();
             Task changed = find(id, false).orElseThrow();
             event(changed, "TASK_STATE", json.createObjectNode().put("status", "QUEUED"));
             return changed;
@@ -332,7 +341,8 @@ public class TaskService {
                 UPDATE async_task SET status=:state,progress=IF(:state='SUCCEEDED',100,progress),result_json=:result,
                     error_code=:code,error_message=:message,lease_owner=NULL,lease_until=NULL WHERE id=:id
                 """).param("state", state).param("result", result == null ? null : result.toString())
-                .param("code", state.equals("FAILED") ? "TASK_FAILED" : null).param("message", message)
+                .param("code", !state.equals("FAILED") ? null :
+                        error instanceof ApiException api && "AI_CONFIG_CHANGED".equals(api.code()) ? api.code() : "TASK_FAILED").param("message", message)
                 .param("id", task.id()).update();
             finishAttempt(current, state, message);
             ObjectNode payload = json.createObjectNode().put("status", state);

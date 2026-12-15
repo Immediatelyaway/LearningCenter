@@ -94,6 +94,12 @@ public class SubtitleService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public long prepareRecognition(long user, long videoId, long taskId, String title, String nativeLanguage,
                                    String learningLanguage, String confirmedTrack, String confirmedRevision) {
+        return prepareRecognition(user, videoId, taskId, title, nativeLanguage, learningLanguage, confirmedTrack, confirmedRevision, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public long prepareRecognition(long user, long videoId, long taskId, String title, String nativeLanguage,
+                                   String learningLanguage, String confirmedTrack, String confirmedRevision, String confirmedDraft) {
         Video video = video(user, videoId, true);
         var input = validateTrack(new SubtitleDocument.Track(title, nativeLanguage, learningLanguage, "AI", video.durationMs()),
                 video.durationMs(), "AI");
@@ -106,7 +112,14 @@ public class SubtitleService {
             long trackId = id(current.id());
             boolean populated = jdbc.sql("SELECT EXISTS(SELECT 1 FROM subtitle_segment WHERE track_id=:track)")
                     .param("track", trackId).query(Boolean.class).single();
-            if (populated && (!current.id().equals(confirmedTrack) || !Long.toString(current.revision()).equals(confirmedRevision))) {
+            boolean staged = jdbc.sql("""
+                    SELECT EXISTS(SELECT 1 FROM subtitle_recognition_draft d
+                      JOIN subtitle_recognition_segment s ON d.task_id=s.task_id WHERE d.track_id=:track)
+                    """).param("track", trackId).query(Boolean.class).single();
+            if (staged && !java.util.Objects.equals(current.taskId(), confirmedDraft)) {
+                throw ApiException.conflict("RECOGNITION_DRAFT_EXISTS", "新建任务会清除已有识别草稿。要保留进度，请取消并在任务中心重试原任务。");
+            }
+            if ((populated || staged) && (!current.id().equals(confirmedTrack) || !Long.toString(current.revision()).equals(confirmedRevision))) {
                 throw ApiException.conflict("RECOGNITION_REPLACE_REQUIRED", "已有字幕，请确认覆盖当前版本");
             }
             discardDraft(trackId);
@@ -160,6 +173,11 @@ public class SubtitleService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void finishRecognition(long userId, long trackId, long taskId) {
+        finishRecognition(userId, trackId, taskId, 0, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void finishRecognition(long userId, long trackId, long taskId, long start, Long end) {
         TrackView current = lockTrack(userId, trackId);
         RecognitionDraft draft = requireDraft(trackId, taskId);
         verifyRevision(draft.baseRevision(), current.revision());
@@ -169,9 +187,20 @@ public class SubtitleService {
                 """).param("task", taskId).query(Boolean.class).single();
         if (!ready) throw invalid("识别轨道必须包含已确认的字幕");
 
-        clearSegments(trackId);
-        replaceTrack(trackId, new SubtitleDocument.Track(draft.title(), draft.nativeLanguage(), draft.learningLanguage(),
-                "AI", current.durationMs()), taskId);
+        boolean retain = false;
+        if (end == null) clearSegments(trackId);
+        else {
+            if (end <= start) throw invalid("无效的字幕识别时段");
+            jdbc.sql("DELETE FROM subtitle_segment WHERE track_id=:track AND start_ms < :untilMs AND end_ms > :fromMs")
+                    .param("track",trackId).param("untilMs",end).param("fromMs",start).update();
+            retain = jdbc.sql("SELECT EXISTS(SELECT 1 FROM subtitle_segment WHERE track_id=:track)")
+                    .param("track",trackId).query(Boolean.class).single();
+        }
+        replaceTrack(trackId, retain
+                ? new SubtitleDocument.Track(current.title(), current.nativeLanguage(), current.learningLanguage(),
+                        current.source(), current.durationMs())
+                : new SubtitleDocument.Track(draft.title(), draft.nativeLanguage(), draft.learningLanguage(),
+                        "AI", current.durationMs()), taskId);
         jdbc.sql("""
                 INSERT INTO subtitle_segment(track_id,external_segment_key,start_ms,end_ms,learning_text,native_text,
                                              status,revision,sources_json,metadata_json)

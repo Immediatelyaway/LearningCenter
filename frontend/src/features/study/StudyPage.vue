@@ -45,7 +45,7 @@ import ClipRangePreview from './ClipRangePreview.vue'
 import AgentRecognitionControls, { type AgentStrength } from './AgentRecognitionControls.vue'
 import type { TimeRange } from './ranges'
 import { subtitleLanguage, subtitleLanguages } from './languages'
-import { ocrRates, ocrRegions, recognitionPreferences, type RecognitionCapabilities } from './recognitionSettings'
+import { recognitionPreferences, type RecognitionCapabilities } from './recognitionSettings'
 import { useVideoPlaybackActivity } from './useVideoPlaybackActivity'
 import { useStudyDictation } from './useStudyDictation'
 
@@ -318,7 +318,7 @@ const selectionTrack = computed(() => {
 const aiOpen = ref(false)
 const caps = ref<RecognitionCapabilities>()
 const capsError = ref(false)
-const recognitionMethod = ref<'WHISPER' | 'OPENAI_ASR' | 'TESSERACT' | 'AGENT' | 'TEST'>('WHISPER')
+const recognitionMethod = ref<'WHISPER' | 'OPENAI_ASR' | 'AGENT' | 'TEST'>('WHISPER')
 const recognitionDefaults = ref(recognitionPreferences(undefined))
 const modelBindings = ref<Record<string,string>>({})
 const asrModelId = ref('')
@@ -352,8 +352,7 @@ watch(agentStrength, () => {
 })
 const sourceLanguage = ref('en')
 const targetLanguage = ref('')
-const sourceOptions = computed(() => recognitionMethod.value === 'TESSERACT'
-  ? subtitleLanguages.filter(([tag]) => caps.value?.ocrLanguages.includes(tag)) : subtitleLanguages)
+const draftToReplace = ref<string>()
 const recognitionPending = ref(false)
 watch(replaceTrack, (track, previous) => {
   if (!aiOpen.value) return
@@ -374,12 +373,7 @@ watch([aiOpen, rangeMode], ([open, mode]) => {
   }
 })
 
-watch(recognitionMethod, (method, previous) => {
-  if (method === 'TESSERACT') {
-    recognizedSpokenLanguage.value = sourceLanguage.value
-    sourceLanguage.value = sourceOptions.value.find(([tag]) => tag === recognitionDefaults.value.ocrLanguage)?.[0]
-      ?? sourceOptions.value[0]?.[0] ?? 'en'
-  } else if (previous === 'TESSERACT') sourceLanguage.value = recognizedSpokenLanguage.value
+watch(recognitionMethod, method => {
   if (method!=='AGENT' && translateEnabled.value && !translationModelId.value) translationModelId.value=defaultTranslationSource()
   recognitionFeedback.value = ''
 })
@@ -1156,6 +1150,7 @@ async function openAi() {
   if (linked && !desktopAudioExcerpt) { notices.show('请用新版映语桌面版截取音轨并识别。'); return }
   if (linked && !nativeVideo.value && !media.value?.url) { notices.show('请先重新定位可访问的本地源文件。'); return }
   const request = ++capabilityRequest
+  draftToReplace.value = undefined
   aiOpen.value = true
   capsError.value = false
   caps.value = undefined
@@ -1196,11 +1191,11 @@ async function openAi() {
     if (request !== capabilityRequest || !aiOpen.value) return
     if (linked) {
       supported={ ...supported, available:!!supported.audioExcerptEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
-        testEngineEnabled:false, ocrEnabled:false, agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
+        testEngineEnabled:false, agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
         modes:supported.modes.filter(mode=>mode==='ASR') }
     } else if (isAudio.value) {
       supported={ ...supported, available:supported.whisperEnabled || supported.providerAsrEnabled || supported.testEngineEnabled,
-        ocrEnabled:false, agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled), modes:supported.modes.filter(mode=>mode==='ASR') }
+        agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled), modes:supported.modes.filter(mode=>mode==='ASR') }
     }
     if (!supported.available) { caps.value = supported; return }
   } catch {
@@ -1239,7 +1234,7 @@ async function openAi() {
   const providerPreferred = recognitionDefaults.value.speechEngine === 'OPENAI_ASR' && supported.providerAsrEnabled
   recognitionMethod.value = supported.agentEnabled ? 'AGENT'
     : providerPreferred ? 'OPENAI_ASR' : supported.whisperEnabled ? 'WHISPER'
-    : supported.providerAsrEnabled ? 'OPENAI_ASR' : supported.ocrEnabled ? 'TESSERACT' : 'TEST'
+    : supported.providerAsrEnabled ? 'OPENAI_ASR' : 'TEST'
 }
 let idempotency = ''
 let submittedRecognition = ''
@@ -1293,26 +1288,25 @@ async function recognize(confirmed?: Track) {
     return
   }
   const remembered = {
-    ...(method!=='TESSERACT' && method!=='TEST' ? {recognitionSourceLanguage:sourceLanguage.value} : {}),
+    ...(method!=='TEST' ? {recognitionSourceLanguage:sourceLanguage.value} : {}),
     ...(translate ? {translationTargetLanguage:targetLanguage.value} : {}),
     ...(audioAgent.value ? {audioRecognitionModelId:agentModelId.value} : agent && selectedAgent.value?.capabilities.includes('VISION') ? {recognitionModelId:agentModelId.value} : {}),
   }
   const body = {
     learningLanguage: sourceLanguage.value,
     nativeLanguage: translate ? targetLanguage.value : method === 'TEST' ? subtitleLanguage(nativeLanguage.value, 'zh-CN') : sourceLanguage.value,
-    mode: method === 'TEST' ? engineMode.value : agent && !speechOnly.value ? 'ASR_OCR' : method === 'TESSERACT' ? 'OCR' : 'ASR',
+    mode: method === 'TEST' ? engineMode.value : agent && !speechOnly.value ? 'ASR_OCR' : 'ASR',
     startMs: start, endMs: end,
     asrModelId: method === 'OPENAI_ASR' ? asrModelId.value
       : audioAgent.value && agentSpeechId.value!=='whisper' ? agentSpeechId.value : undefined,
     translationModelId: translate && !agent && translationModelId.value!==freeTranslation ? translationModelId.value : null,
     options: agent ? { engine: method, agentModelId: agentModelId.value, agentStrength: agentStrength.value,
       ...(translate ? { agentTranslate: 'true' } : {}) }
-      : method === 'TESSERACT' ? {
-        engine: method, ocrRegion: recognitionDefaults.value.ocrRegion, ocrFps: String(recognitionDefaults.value.ocrFps),
-      } : { engine: method },
+      : { engine: method },
   }
   if (translate && !agent && translationModelId.value===freeTranslation) Object.assign(body.options,{ translationSource:'MYMEMORY' })
   if (confirmed) Object.assign(body.options, {replaceTrackId:confirmed.id, replaceRevision:String(confirmed.revision)})
+  if (confirmed && draftToReplace.value) Object.assign(body.options, {replaceDraftTaskId:draftToReplace.value})
   const signature = id + JSON.stringify(body)
   if (!idempotency || signature !== submittedRecognition) idempotency = uniqueId()
   submittedRecognition = signature
@@ -1352,10 +1346,11 @@ async function recognize(confirmed?: Track) {
   } catch (error) {
     if (error instanceof Error && 'status' in error && Number(error.status) < 500) idempotency = ''
     if (request !== generation) return
-    if (error instanceof Error && 'code' in error && error.code==='RECOGNITION_REPLACE_REQUIRED') {
+    if (error instanceof Error && 'code' in error && (error.code==='RECOGNITION_REPLACE_REQUIRED' || error.code==='RECOGNITION_DRAFT_EXISTS')) {
       const refreshed = await refreshTrack(request).catch(failure => { notices.failed(failure); return false })
       if (refreshed && aiOpen.value) {
         replaceTrack.value = track.value
+        draftToReplace.value = error.code==='RECOGNITION_DRAFT_EXISTS' ? track.value?.taskId : undefined
         if (!replaceTrack.value) recognitionFeedback.value = error.message
       }
     } else if (replaceTrack.value || resource?.localFileKey) recognitionFeedback.value = error instanceof Error ? error.message : '提交失败，请重试。'
@@ -1741,12 +1736,13 @@ function highlight(text: string) {
       </div>
     </UiDialog>
     <UiDialog v-model="aiOpen" :title="replaceTrack ? '覆盖现有字幕？' : '字幕识别'" :busy="recognitionPending"
-      :description="replaceTrack ? (rangeMode!=='whole' ? '识别成功后，现有字幕将被替换，只保留所选时段的字幕。' : '识别成功后将替换当前字幕。识别失败会保留原字幕。') : undefined">
+      :description="replaceTrack ? (rangeMode!=='whole' ? '仅替换与所选时段重叠的字幕条目，其他条目保留。跨越区间边界的条目也会被整条替换。' : '识别成功后将替换当前字幕。识别失败会保留原字幕。') : undefined">
       <div v-if="replaceTrack" class="form-stack">
         <p v-if="recognitionFeedback" class="error-text" role="alert">{{ recognitionFeedback }}</p>
+        <p v-if="draftToReplace" role="alert">新建任务会立即清除未发布的识别草稿。要继续上次识别，请取消并在任务中心重试原任务。</p>
         <div ref="replaceActions" class="dialog-footer">
-          <UiButton :disabled="recognitionPending" @click="replaceTrack=undefined; recognitionFeedback=''">取消</UiButton>
-          <UiButton variant="danger" :disabled="recognitionPending" @click="recognize(replaceTrack)">覆盖并识别</UiButton>
+          <UiButton :disabled="recognitionPending" @click="replaceTrack=undefined; draftToReplace=undefined; recognitionFeedback=''">取消</UiButton>
+          <UiButton variant="danger" :disabled="recognitionPending" @click="recognize(replaceTrack)">{{ draftToReplace ? '清除草稿并识别' : '覆盖并识别' }}</UiButton>
         </div>
       </div>
       <div v-else-if="capsError" class="form-stack"><p class="error-text">无法读取识别配置。</p><UiButton @click="openAi">重试</UiButton></div>
@@ -1759,7 +1755,7 @@ function highlight(text: string) {
               <option value="AGENT" :disabled="!caps.agentEnabled">智能体识别（推荐）{{ !caps.agentEnabled ? ' · 未启用' : '' }}</option>
               <option value="WHISPER" :disabled="!caps.whisperEnabled">{{ video?.localFileKey ? '语音识别（Whisper）' : '本地语音识别（Whisper）' }}{{ !caps.whisperEnabled ? ' · 未启用' : '' }}</option>
               <option value="OPENAI_ASR" :disabled="!caps.providerAsrEnabled">供应商语音识别{{ !caps.providerAsrEnabled ? ' · 未配置模型' : '' }}</option>
-              <option v-if="!isAudio && !video?.localFileKey" value="TESSERACT" :disabled="!caps.ocrEnabled">画面文字识别（传统 OCR）{{ !caps.ocrEnabled ? ' · 未启用' : '' }}</option>
+
               <option v-if="caps.testEngineEnabled" value="TEST">测试引擎</option>
             </UiSelect></label>
             <template v-if="recognitionMethod==='AGENT'">
@@ -1770,7 +1766,7 @@ function highlight(text: string) {
             </template>
             <p v-else-if="video?.localFileKey" class="muted">桌面版仅提交所选时段的音轨。{{ recognitionMethod==='OPENAI_ASR' ? '映语服务会将音频发往所选供应商。' : '映语服务使用 Whisper 处理临时音频。' }}</p>
             <p v-else-if="recognitionMethod==='TEST'" class="test-engine-label">测试引擎会生成固定样例字幕。</p>
-            <p v-else-if="recognitionMethod==='TESSERACT'" class="muted">使用本地 Tesseract 读取指定区域内的烧录字幕。</p>
+
             <p v-else-if="recognitionMethod==='OPENAI_ASR'" class="muted">提交后，选中范围的音轨会发送至所选供应商。</p>
             <p v-else class="muted">使用 {{ caps.whisperModel }} 在本地从音轨生成字幕。</p>
             <div v-show="recognitionMethod!=='AGENT' || advancedRecognition" class="form-stack">
@@ -1787,7 +1783,7 @@ function highlight(text: string) {
                 <p class="muted">{{ video?.localFileKey ? '桌面版仅提交所选时段的临时音轨，单次最多 60 分钟。' : '' }}<template v-if="agentSpeechId && agentSpeechId!=='whisper'">所选语音供应商将收到音频片段。{{caps.whisperEnabled?'若转写接口不存在，将自动改用本地 Whisper。':''}}</template>基座模型根据转写文字和时间戳校对、断句。</p>
               </template>
               <div class="form-columns">
-                <label>源语言<UiSelect v-model="sourceLanguage"><option v-for="[tag, label] in sourceOptions" :key="tag" :value="tag">{{ label }}</option></UiSelect></label>
+                <label>源语言<UiSelect v-model="sourceLanguage"><option v-for="[tag, label] in subtitleLanguages" :key="tag" :value="tag">{{ label }}</option></UiSelect></label>
                 <label v-if="recognitionMethod!=='TEST'" class="inline-field translation-toggle"><input v-model="translateEnabled" type="checkbox" /> 翻译字幕</label>
               </div>
               <template v-if="recognitionMethod==='OPENAI_ASR'">
@@ -1797,11 +1793,7 @@ function highlight(text: string) {
                 </UiSelect></label>
                 <RouterLink v-if="!asrModels.length" to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置语音模型</RouterLink>
               </template>
-              <div v-if="recognitionMethod==='TESSERACT'" class="form-columns">
-                <label>字幕区域<UiSelect v-model="recognitionDefaults.ocrRegion"><option v-for="[value,label] in ocrRegions" :key="value" :value="value">{{ label }}</option></UiSelect></label>
-                <label>抽帧频率<UiSelect v-model="recognitionDefaults.ocrFps"><option v-for="rate in ocrRates" :key="rate" :value="rate">每秒 {{ rate }} 帧</option></UiSelect></label>
-              </div>
-              <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',OCR:'画面文字（OCR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
+              <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
               <template v-if="recognitionMethod!=='TEST' && translateEnabled">
                 <div :class="{ 'form-columns':recognitionMethod!=='AGENT' }">
                   <label>目标语言<UiSelect v-model="targetLanguage" required>

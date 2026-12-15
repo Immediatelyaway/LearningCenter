@@ -15,13 +15,13 @@ class AgentSamplingTest {
     @Test void cumulativeSpeechAnchorsAndEverySecondIncludeTheLastFraction() {
         var rows = List.of(new Evidence("a1","ASR",5010,6010,"First"),
                 new Evidence("a2","ASR",7260,7300,"Short"));
-        var mid = AgentSampling.plan(5000,7300,BALANCED,rows,List.of());
+        var mid = AgentSampling.plan(5000,7300,BALANCED,rows);
         assertThat(mid).containsExactly(5510L,7280L);
-        var high = AgentSampling.plan(5000,7300,PRECISE,rows,List.of());
+        var high = AgentSampling.plan(5000,7300,PRECISE,rows);
         assertThat(high).containsAll(mid).containsExactly(5130L,5510L,5889L,7266L,7280L,7293L);
-        assertThat(AgentSampling.plan(5000,7300,ULTRA,rows,List.of()))
+        assertThat(AgentSampling.plan(5000,7300,ULTRA,rows))
                 .containsAll(high).contains(5500L,6500L,7150L).doesNotHaveDuplicates().isSorted();
-        assertThat(AgentSampling.plan(5000,5001,ULTRA,List.of(),List.of())).containsExactly(5000L);
+        assertThat(AgentSampling.plan(5000,5001,ULTRA,List.of())).containsExactly(5000L);
     }
 
     @Test void samplingNeverLeavesTheSelectionOrLosesDenseAnchors() {
@@ -33,7 +33,7 @@ class AgentSamplingTest {
                 long start = random.nextLong(from,to);
                 lines.add(new Evidence("a"+j,"ASR",start,Math.min(to,start+random.nextInt(1,600)),"word"));
             }
-            var all = AgentSampling.plan(from,to,ULTRA,lines,List.of());
+            var all = AgentSampling.plan(from,to,ULTRA,lines);
             assertThat(all).isSorted().doesNotHaveDuplicates().allMatch(t -> t>=from && t<to);
             for (var line : lines) assertThat(all).contains((line.startMs()+line.endMs())/2);
             for (long at=from;at<to;at+=1000) {
@@ -44,7 +44,7 @@ class AgentSamplingTest {
     }
 
     @Test void rejectsUnrelatedSpeechEvenWithAnExtraFrameIdAndPreservesMissingLines() {
-        var engine = new AgentRecognitionEngine(json,null,null,null,null,null);
+        var engine = new AgentRecognitionEngine(json,null,null,null,null);
         var a = new Evidence("a1","ASR",100,810,"Hold on");
         var f = new Evidence("f1","FRAME",455,456,"");
         assertThat(engine.parse("""
@@ -91,8 +91,7 @@ class AgentSamplingTest {
                     """;
             }
         };
-        var engine = new AgentRecognitionEngine(json,whisper,
-                new TesseractSubtitleAdapter(false,"ffmpeg","tesseract"),frames,provider,null);
+        var engine = new AgentRecognitionEngine(json,whisper,frames,provider,null);
         var snapshot = json.createObjectNode().put("whisperModel","base").put("verificationWhisper","base");
         var ctx = new RecognitionEngine.Context("1",Path.of("test.mkv"),5000,8000,()->{},snapshot);
         var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR_OCR,
@@ -109,7 +108,7 @@ class AgentSamplingTest {
     }
 
     @Test void aShortFragmentDoesNotReplaceAnEntireSentenceEvenWithFullTiming() {
-        var engine = new AgentRecognitionEngine(json,null,null,null,null,null);
+        var engine = new AgentRecognitionEngine(json,null,null,null,null);
         var a = new Evidence("a1","ASR",100,3100,"Look at the mountains beyond the river.");
         var partial = engine.parse("""
                 {"cues":[{"startMs":100,"endMs":3100,"text":"Look at the mountains","evidence":["a1"],"uncertain":false}]}
@@ -140,8 +139,7 @@ class AgentSamplingTest {
                 return "{\"cues\":[]}";
             }
         };
-        var engine = new AgentRecognitionEngine(json,null,
-                new TesseractSubtitleAdapter(false,"ffmpeg","tesseract"),frames,provider,null);
+        var engine = new AgentRecognitionEngine(json,null,frames,provider,null);
         var ctx = new RecognitionEngine.Context("1",Path.of("video.mkv"),0,6000,()->{},json.createObjectNode());
         var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR_OCR,
                 null,null,null,0,6000L,null,Map.of());

@@ -13,11 +13,10 @@ import org.junit.jupiter.api.Test;
 
 class AgentRecognitionEngineTest {
     private final ObjectMapper json = new ObjectMapper();
-    private final TesseractSubtitleAdapter noOcr = new TesseractSubtitleAdapter(false, "ffmpeg", "tesseract");
 
     @Test
     void rejectsOutsideAndUnsupportedCuesAndKeepsAnUntouchedSpeechCandidateForReview() {
-        var engine = new AgentRecognitionEngine(json, null, noOcr, null, null, null);
+        var engine = new AgentRecognitionEngine(json, null, null, null, null);
         var speech = new AgentRecognitionEngine.Evidence("a1", "ASR", 1500, 3000, "Stay here.");
         var other = new AgentRecognitionEngine.Evidence("a2", "ASR", 3500, 4400, "Wait for me.");
         var read = engine.parse("""
@@ -93,7 +92,7 @@ class AgentRecognitionEngineTest {
                 return "{\"translations\":[\"（枪声）好险。\"]}";
             }
         };
-        var engine = new AgentRecognitionEngine(json, null, noOcr, frames, provider, null);
+        var engine = new AgentRecognitionEngine(json, null, frames, provider, null);
         var connection = new ProviderService.Connection("https://example.com/v1", null, 5000, 0);
         var snapshot = json.createObjectNode();
         snapshot.putObject("AGENT").put("providerId", 42).put("providerName", "Fixture");
@@ -107,7 +106,7 @@ class AgentRecognitionEngineTest {
         assertThat(rows).singleElement().satisfies(row -> {
             assertThat(row.learningText()).isEqualTo("Too close.");
             assertThat(row.nativeText()).isEqualTo("好险。");
-            assertThat(row.sources()).containsExactly("OCR");
+            assertThat(row.sources()).containsExactly("FRAME");
             assertThat(row.evidenceRefs()).extracting(item -> item.path("atMs").asLong()).containsExactly(750L, 975L);
             var notes = json.valueToTree(row.metadata()).path("agent");
             assertThat(notes.path("needsReview").asBoolean()).isFalse();
@@ -132,7 +131,7 @@ class AgentRecognitionEngineTest {
                 return List.of();
             }
         };
-        var engine = new AgentRecognitionEngine(json,whisper,null,null,null,null);
+        var engine = new AgentRecognitionEngine(json,whisper,null,null,null);
         var context = new RecognitionEngine.Context("10",Path.of("excerpt.m4a"),87000,177000,()->{},snapshot);
         var request = new RecognitionEngine.Request("en","en",RecognitionEngine.Mode.ASR,null,null,null,87000,177000L,null,Map.of());
         var profile = AgentRecognitionEngine.Profile.BALANCED;
@@ -170,7 +169,7 @@ class AgentRecognitionEngineTest {
         snapshot.putObject("agent").put("audioOnly", true);
         snapshot.putObject("AGENT").put("providerId", 42).put("providerName", "Fixture");
         // Both visual adapters are absent, so this also detects any accidental visual work.
-        var engine = new AgentRecognitionEngine(json, whisper, null, null, provider, null);
+        var engine = new AgentRecognitionEngine(json, whisper, null, provider, null);
         var connection = new ProviderService.Connection("https://example.com/v1", null, 5000, 0);
         var context = new RecognitionEngine.Context("9", Path.of("fixture.mp3"), 0, 5000, () -> {}, snapshot);
         var request = new RecognitionEngine.Request("zh-CN", "en", RecognitionEngine.Mode.ASR,

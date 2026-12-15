@@ -76,7 +76,7 @@ class AgentRecoveryTest {
                 return answer.apply(prompt);
             }
         };
-        var engine = new AgentRecognitionEngine(json,whisper,null,null,provider,null);
+        var engine = new AgentRecognitionEngine(json,whisper,null,provider,null);
         var snapshot = json.createObjectNode().put("whisperModel","fixture");
         snapshot.putObject("agent").put("audioOnly",true);
         var context = new RecognitionEngine.Context("3",Path.of("fixture"),0,36000,()->{},snapshot);

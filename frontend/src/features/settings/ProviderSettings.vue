@@ -14,8 +14,7 @@ import EmptyState from '../../components/EmptyState.vue'
 import ModelDefaults from './ModelDefaults.vue'
 import ModelUsagePanel from './ModelUsagePanel.vue'
 import { localModelRecommendations, ollamaDownloads, ollamaImportGuide, type LocalModelRecommendation } from './localModels'
-import { ocrRates, ocrRegions, recognitionPreferences, type RecognitionCapabilities } from '../study/recognitionSettings'
-import { subtitleLanguages } from '../study/languages'
+import { recognitionPreferences, type RecognitionCapabilities } from '../study/recognitionSettings'
 
 interface Provider {
   id: string; name: string; providerType: string; apiProtocol: string; baseUrl: string; keyMask: string
@@ -77,7 +76,7 @@ const modelOpen = ref(false)
 const modelSaving = ref(false)
 const modelForm = ref<Model>({id:'',modelIdentifier:'',displayName:'',enabled:true,capabilities:['TEXT']})
 const confirm = ref('')
-const capabilityLabels: Record<string,string>={TEXT:'文本',TRANSLATION:'翻译',ASR:'语音识别',OCR:'画面文字',VISION:'视觉',TTS:'语音合成'}
+const capabilityLabels: Record<string,string>={TEXT:'文本',TRANSLATION:'翻译',ASR:'语音识别',VISION:'视觉',TTS:'语音合成'}
 const uses = [
   { key:'ASR', label:'供应商语音模型', capabilities:['ASR'], description:'需要支持带分段时间戳的转录接口。' },
   { key:'TRANSLATION', label:'字幕翻译', capabilities:['TRANSLATION','TEXT'], description:'开启字幕翻译后，可在识别窗口中使用默认翻译源或改选其他服务。' },
@@ -285,7 +284,7 @@ async function discover() {
 function editModel(model?:Model) {
   modelForm.value=model?{
     id:model.id, modelIdentifier:model.modelIdentifier, displayName:model.displayName,
-    capabilities:[...model.capabilities], enabled:model.enabled,
+    capabilities:model.capabilities.filter(key=>key!=='OCR'), enabled:model.enabled,
   }:newModel()
   modelOpen.value=true
 }
@@ -387,17 +386,6 @@ onMounted(()=>{
           </UiSelect></label>
           <div v-if="useCloudByDefault" class="setting-row"><div><strong>{{ allModels.find(model=>model.id===bindings.ASR)?.displayName || '尚未绑定默认语音模型' }}</strong><small>选择供应商识别时，音频片段会发送给所选服务。</small></div><UiButton size="small" @click="section='bindings'">选择模型</UiButton></div>
         </section>
-        <section class="settings-card">
-          <div class="recognition-heading"><span class="recognition-icon"><Captions :size="19" /></span><div><h2>画面字幕 OCR</h2><p class="muted">由当前映语服务读取视频画面中烧录的字幕。</p></div><span class="status-pill" :class="{succeeded:caps?.ocrEnabled}">{{ caps?.ocrEnabled ? '可用' : '未启用' }}</span></div>
-          <label>默认 OCR 模型<UiSelect v-model="preferences.ocrLanguage">
-            <option v-for="[tag, label] in subtitleLanguages.filter(([tag])=>['en','zh-CN'].includes(tag))" :key="tag" :value="tag">Tesseract · {{ label }}</option>
-          </UiSelect></label>
-          <div class="form-columns">
-            <label>字幕区域<UiSelect v-model="preferences.ocrRegion"><option v-for="[value,label] in ocrRegions" :key="value" :value="value">{{ label }}</option></UiSelect></label>
-            <label>抽帧频率<UiSelect v-model="preferences.ocrFps"><option v-for="rate in ocrRates" :key="rate" :value="rate">每秒 {{ rate }} 帧</option></UiSelect></label>
-          </div>
-          <small>更高的抽帧频率适合短字幕，处理用时也会增加。</small>
-        </section>
         <div class="dialog-footer"><UiButton type="submit" variant="primary">保存识别偏好</UiButton></div>
       </form>
       <section class="settings-card">
@@ -422,7 +410,7 @@ onMounted(()=>{
         </div>
         <p v-else class="muted">{{ providersLoading ? '正在读取本地模型配置…' : '连接运行中的 Ollama，再添加要使用的模型。' }}</p>
         <div v-for="model in selectedLocalModels" :key="model.id" class="setting-row">
-          <div><strong>{{ model.displayName }}</strong><small>{{ model.modelIdentifier }} · {{ model.capabilities.map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled ? '' : ' · 已禁用' }}</small></div>
+          <div><strong>{{ model.displayName }}</strong><small>{{ model.modelIdentifier }} · {{ model.capabilities.filter(key=>key!=='OCR').map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled ? '' : ' · 已禁用' }}</small></div>
           <UiButton size="small" @click="select(selectedLocal, false); editModel(model)">编辑</UiButton>
         </div>
         <div class="heading-actions">
@@ -509,7 +497,7 @@ onMounted(()=>{
         <div class="section-heading"><h2>{{ libreTranslate ? '翻译能力' : '模型' }}</h2><div v-if="!libreTranslate" class="heading-actions"><UiButton size="small" :disabled="busy||modified||!form.enabled||form.apiProtocol!=='OPENAI_COMPATIBLE'" @click="discover">获取模型</UiButton><UiButton size="small" @click="editModel()"><Plus :size="15" /> 手动添加</UiButton></div></div>
         <p v-if="!models.length" class="muted">暂无模型。可从供应商获取列表，或手动填写控制台中的模型 ID。</p>
         <div v-else class="setting-row"><small>在用途绑定中选择各项任务的默认模型。</small><UiButton size="small" @click="section='bindings'">设置默认用途</UiButton></div>
-        <div v-for="model in models" :key="model.id" class="setting-row"><div><strong>{{ model.displayName || model.modelIdentifier }}</strong><small>{{ model.capabilities.map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled?'':' · 已禁用' }}</small></div><UiButton v-if="!libreTranslate" size="small" @click="editModel(model)">编辑</UiButton></div>
+        <div v-for="model in models" :key="model.id" class="setting-row"><div><strong>{{ model.displayName || model.modelIdentifier }}</strong><small>{{ model.capabilities.filter(key=>key!=='OCR').map(key=>capabilityLabels[key]||key).join(' · ') }}{{ model.enabled?'':' · 已禁用' }}</small></div><UiButton v-if="!libreTranslate" size="small" @click="editModel(model)">编辑</UiButton></div>
       </section>
     </div>
   </div>

@@ -29,9 +29,9 @@ public class ProviderService {
                          long configVersion, int keyVersion, String providerName) {}
 
     private static final Set<String> PROTOCOLS = Set.of("OPENAI_COMPATIBLE", "ANTHROPIC_MESSAGES", LibreTranslateClient.PROTOCOL);
-    private static final Set<String> CAPABILITIES = Set.of("TEXT", "TRANSLATION", "ASR", "OCR", "VISION", "TTS");
+    private static final Set<String> CAPABILITIES = Set.of("TEXT", "TRANSLATION", "ASR", "VISION", "TTS");
     private static final Map<String, Set<String>> PURPOSES = Map.of(
-            "TRANSLATION", Set.of("TEXT", "TRANSLATION"), "ASR", Set.of("ASR"), "OCR", Set.of("OCR", "VISION"),
+            "TRANSLATION", Set.of("TEXT", "TRANSLATION"), "ASR", Set.of("ASR"),
             "TTS", Set.of("TTS"), "ASSISTANT", Set.of("TEXT"), "AGENT", Set.of("TEXT", "VISION"));
 
     private final JdbcClient jdbc;
@@ -359,13 +359,18 @@ public class ProviderService {
         boolean linked = jdbc.sql("SELECT COUNT(*) FROM ai_model WHERE id=? AND provider_id=?")
                 .params(modelId, providerId).query(Long.class).single() == 1;
         boolean capable = supportsPurpose(model.capabilities(), purpose);
-        if (!linked || !capable || !model.enabled() || !provider.enabled()
-                || !supportsSubtitleProtocol(provider.apiProtocol(), purpose)
-                || !provider.apiProtocol().equals(snapshot.path("apiProtocol").asText("OPENAI_COMPATIBLE"))
-                || !model.modelIdentifier().equals(snapshot.path("modelIdentifier").asText())
-                || provider.revision() != snapshot.path("providerRevision").asLong()
-                || credentials.keyVersion() != snapshot.path("keyVersion").asInt()) {
-            throw ApiException.conflict("AI_CONFIG_CHANGED", "字幕模型或凭据已变更，请重新发起识别");
+        // A subtitle snapshot pins the actual destination. Legacy callers without an address
+        // must keep the stricter revision check. Never forward evidence to a different endpoint.
+        String changed = null;
+        if (!linked || !model.modelIdentifier().equals(snapshot.path("modelIdentifier").asText())) changed = "模型或归属";
+        else if (!capable || !model.enabled() || !provider.enabled()) changed = "模型能力或启用状态";
+        else if (!supportsSubtitleProtocol(provider.apiProtocol(), purpose)
+                || !provider.apiProtocol().equals(snapshot.path("apiProtocol").asText("OPENAI_COMPATIBLE"))) changed = "服务协议";
+        else if (snapshot.hasNonNull("baseUrl") ? !provider.baseUrl().equals(snapshot.path("baseUrl").asText())
+                : provider.revision() != snapshot.path("providerRevision").asLong()) changed = "服务地址或配置";
+        else if (credentials.keyVersion() != snapshot.path("keyVersion").asInt()) changed = "密钥版本";
+        if (changed != null) {
+            throw ApiException.conflict("AI_CONFIG_CHANGED", "字幕识别的" + changed + "已变更，已停止发送数据。请核对供应商设置并保留原草稿。");
         }
         return new Connection(provider.baseUrl(), keys.decrypt(user, credentials.secret()), provider.timeoutMs(), provider.maxRetries());
     }

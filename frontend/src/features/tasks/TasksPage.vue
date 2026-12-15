@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { lite } from '../../app/edition'
-import { desktopLocalMedia } from '../../app/localMedia'
+import { authorizeLocalRecognition, desktopLocalMedia } from '../../app/localMedia'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Activity, ArrowUpRight, ChevronRight, CircleHelp, RotateCw, Square, Upload } from 'lucide-vue-next'
 import { api, query } from '../../api/http'
+import { useSession } from '../../stores/session'
 import { useTasks } from '../../stores/tasks'
 import { useUploads } from '../../stores/uploads'
 import { useNotices } from '../../stores/notices'
 import { dateTime, taskStageLabel, taskStatus } from '../../app/format'
-import type { Page, Task } from '../../types/model'
+import type { Page, Task, Video } from '../../types/model'
 import TableHead from '../../components/TableHead.vue'
 import { tableWidth } from '../../components/tableSorting'
 import UiSelect from '../../components/UiSelect.vue'
@@ -22,6 +23,7 @@ import UploadPanel from '../library/UploadPanel.vue'
 const route = useRoute()
 const router = useRouter()
 const tasks = useTasks()
+const session = useSession()
 const uploads = useUploads()
 const notices = useNotices()
 const status = ref('')
@@ -38,6 +40,9 @@ const failedLinkedAudio = computed(()=>detail.value?.input?.mediaKind==='AUDIO' 
   detail.value.input.engine==='AGENT' && detail.value.input.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.value.status))
 const taskError = computed(()=>{
   const task=detail.value
+  if (task?.type === 'AI_RECOGNITION' && task.errorMessage === '字幕模型或凭据已变更，请重新发起识别') {
+    return '旧任务的模型配置校验未通过。点击「重试」重新核对配置，通过后将从上次保存的位置继续。'
+  }
   if(task?.input?.mediaKind==='AUDIO' && task.stage==='AGENT_EVIDENCE' && task.errorMessage==='供应商返回 HTTP 404'){
     return '语音转写接口返回了 HTTP 404。请在「语音转写」中选择本地 Whisper，基座模型可保持不变。'
   }
@@ -121,6 +126,17 @@ async function act(task: Task, action: 'cancel' | 'retry') {
   if (acting.value) return
   acting.value = true
   try {
+    if (action === 'retry' && task.type === 'AI_RECOGNITION' && task.input?.linkedVideo) {
+      // The native read grant lasts only for the current desktop session.
+      const account = session.user?.id
+      const id = task.videoId || task.resourceId
+      if (!account || !id || !desktopLocalMedia) throw new Error('请在原桌面工作区重试本地视频识别。')
+      const media = await api<Video>('/videos/' + id)
+      if (session.user?.id !== account) return
+      if (!media.localFileKey) throw new Error('请先重新关联本地视频。')
+      await authorizeLocalRecognition(account, media)
+      if (session.user?.id !== account) return
+    }
     const updated = await api<Task>('/tasks/' + task.id + '/' + action, { method: 'POST' })
     if (selected.value === task.id) detail.value = updated
     confirmingStop.value = false
@@ -176,7 +192,7 @@ async function act(task: Task, action: 'cancel' | 'retry') {
       <div v-else-if="detail" ref="detailAction" class="form-stack">
         <div class="task-detail-title"><strong>{{ detail.name || typeName(detail.type) }}</strong><span :class="['status-pill', detail.status.toLowerCase()]">{{ taskStatus[detail.status] || detail.status }}</span></div>
         <progress v-if="activeStates.includes(detail.status)" :value="percent(detail) ?? undefined" max="100" />
-        <dl class="detail-grid"><dt>进度</dt><dd>{{ progressText(detail) }}</dd><dt>更新时间</dt><dd>{{ dateTime(detail.updatedAt) }}</dd></dl>
+        <dl class="detail-grid"><dt>进度</dt><dd>{{ progressText(detail) }}<template v-if="detail.type==='AI_RECOGNITION' && detail.segmentCount"> · {{ detail.segmentCount }} 条</template></dd><dt>更新时间</dt><dd>{{ dateTime(detail.updatedAt) }}</dd></dl>
         <p v-if="detail.type==='DOCUMENT_RECOGNITION' && !detail.result?.documentId && detail.status!=='FAILED'" class="muted">{{canStop(detail)?'请保持导入窗口所在的应用运行。':'如未保存，请在 24 小时内重新选择同一 PDF 和模型继续。'}}</p>
         <p v-if="taskError" class="error-text task-error"><CircleHelp :size="16" /> <span>{{ taskError }}</span></p>
         <p v-if="detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" class="muted">临时音轨已清理，请在桌面版重新提交识别。</p>
@@ -186,7 +202,7 @@ async function act(task: Task, action: 'cancel' | 'retry') {
           <RouterLink v-if="!lite && detail.type==='WORKSPACE_AGENT' && detail.resourceId" class="ui-button default" :to="'/agent/' + detail.resourceId">打开对话 <ArrowUpRight :size="15" /></RouterLink>
           <UiButton v-if="canStop(detail) && detail.type === 'AI_RECOGNITION'" :disabled="acting" variant="danger" data-action-focus @click="confirmStop(true)"><Square :size="14" /> 停止识别</UiButton>
           <UiButton v-else-if="canStop(detail)" :disabled="acting" variant="danger" @click="act(detail, 'cancel')"><Square :size="14" /> 取消任务</UiButton>
-          <UiButton v-if="!['WORKSPACE_AGENT','DOCUMENT_RECOGNITION'].includes(detail.type) && !detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" variant="primary" @click="act(detail, 'retry')"><RotateCw :size="15" /> 重试</UiButton>
+          <UiButton v-if="!['WORKSPACE_AGENT','DOCUMENT_RECOGNITION'].includes(detail.type) && detail.errorCode!=='AI_CONFIG_CHANGED' && !detail.input?.audioExcerpt && ['FAILED','CANCELLED'].includes(detail.status)" :disabled="acting" variant="primary" @click="act(detail, 'retry')"><RotateCw :size="15" /> 重试</UiButton>
         </div>
       </div>
     </UiDialog>
