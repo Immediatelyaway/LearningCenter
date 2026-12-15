@@ -12,9 +12,9 @@ class Probe(BaseHTTPRequestHandler):
 
 def check(app, home, port, arguments):
     ready.clear()
-    child = subprocess.Popen([app/'Contents/MacOS/Lingua',*arguments],env=dict(os.environ,CFFIXED_USER_HOME=str(home)))
+    child = subprocess.Popen([app/'Contents/MacOS/Lingua',*arguments],env=dict(os.environ,CFFIXED_USER_HOME=str(home),TMPDIR=str(home)))
     try:
-        if not ready.wait(40) or child.poll() is not None:
+        if not ready.wait(70) or child.poll() is not None:
             for log in home.rglob('startup.log'):
                 print(log.read_text()[-1400:])
             raise RuntimeError('The packaged UI did not render')
@@ -26,6 +26,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('application',type=Path)
     parser.add_argument('--linked-video',type=Path,help='Test the native recognition bridge with a 10-second MKV fixture')
+    parser.add_argument('--stream',action='store_true',help='Verify native MKV streaming and seek with the linked H.264/AAC movie')
     parser.add_argument('--full-ui',action='store_true',help='Also open model settings')
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, HTTPServer(('127.0.0.1',0),Probe) as server:
@@ -53,11 +54,36 @@ def main():
               const send = (action, sizeBytes=TESTSIZE) => window.webkit.messageHandlers.linguaLocalAudio
                 .postMessage({action,account:'1',key:'TESTKEY',sizeBytes});
               const duration = await send('recognitionDuration');
-              if (!(duration>=9900 && duration<=10100)) throw Error('Invalid duration');
+              if (STREAM ? !(duration>0) : !(duration>=9900 && duration<=10100)) throw Error('Invalid duration');
               let denied=false;
               try { await send('authorizeRecognition',1); } catch { denied=true; }
               if (!denied || await send('authorizeRecognition')!==true) throw Error('Invalid file grant');
-            """.replace('TESTKEY',key).replace('TESTSIZE',str(video.stat().st_size))
+              if(STREAM){
+                const url=await window.webkit.messageHandlers.linguaLocalMedia.postMessage({
+                  action:'playback',account:'1',key:'TESTKEY',sizeBytes:TESTSIZE,filename:'sample.mkv'});
+                if(!url.endsWith('/index.m3u8'))throw Error('Not streaming');
+                const video=document.createElement('video');
+                video.muted=true;video.crossOrigin='anonymous';video.playsInline=true;
+                document.body.appendChild(video);
+                const wait=event=>new Promise((ok,fail)=>{video.addEventListener(event,ok,{once:true});video.onerror=fail});
+                const ready=wait('loadeddata');
+                video.src=url;video.load();await ready;
+                if(!(video.videoWidth>0 && Math.abs(video.duration-duration/1000)<1))throw Error('Invalid stream');
+                const seek=wait('seeked');
+                video.currentTime=video.duration*0.7;await seek;
+                if(!(video.currentTime>=video.duration*0.69))throw Error('Seek failed');
+                const position=video.currentTime;
+                await video.play();
+                while(video.currentTime<position+0.5)await wait('timeupdate');
+                video.pause();
+                if(duration>60000){
+                  const again=wait('seeked');
+                  video.currentTime=5;await again;
+                  if(Math.abs(video.currentTime-5)>0.5)throw Error('Backward seek failed');
+                }
+                video.removeAttribute('src'); video.load();
+              }
+            """.replace('STREAM',str(args.stream).lower()).replace('TESTKEY',key).replace('TESTSIZE',str(video.stat().st_size))
         probe="""<script>
         const timer=setInterval(()=>{
           if(!window.webkit?.messageHandlers?.linguaLocalMedia) return;

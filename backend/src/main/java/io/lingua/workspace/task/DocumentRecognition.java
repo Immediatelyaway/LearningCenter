@@ -108,14 +108,31 @@ public class DocumentRecognition {
                 var saved = pages(current);
                 if (page <= saved.size()) return json.createObjectNode().put("markdown",saved.get(page-1).asText());
                 if (page != saved.size()+1 || !"RUNNING".equals(current.status())) throw invalid();
+                if (!"DOCUMENT_SCAN".equals(current.stage()))
+                    tasks.emit(current,"PROGRESS","DOCUMENT_SCAN",null,null,null,null,null);
                 db.sql("UPDATE async_task SET heartbeat_at=CURRENT_TIMESTAMP(3) WHERE id=:id").param("id",id).update();
                 return null;
             });
             if (cached != null) return cached;
             // No DB lock/transaction spans a provider call.
-            var answer = assistant.recognizePage(user,request,() -> {
-                if (!tasks.isOwned(task)) throw invalid();
-            });
+            JsonNode answer;
+            try {
+                answer = assistant.recognizePage(user,request,() -> {
+                    if (!tasks.isOwned(task)) throw invalid();
+                });
+            } catch (ApiException failure) {
+                String stage = switch (failure.code()) {
+                    case "AI_RATE_LIMITED" -> "DOCUMENT_LIMIT";
+                    case "AI_RESPONSE_TIMEOUT" -> "DOCUMENT_TIMEOUT";
+                    case "AI_CONNECTION_FAILED","AI_DNS_ERROR" -> "DOCUMENT_NETWORK";
+                    default -> null;
+                };
+                if (stage != null) tx.executeWithoutResult(status -> {
+                    var current = owned(user,id,attempt);
+                    if ("RUNNING".equals(current.status())) tasks.emit(current,"PROGRESS",stage,null,null,null,null,null);
+                });
+                throw failure;
+            }
             tx.executeWithoutResult(status -> {
                 var current = owned(user,id,attempt);
                 if (!"RUNNING".equals(current.status())) throw invalid();
@@ -141,7 +158,12 @@ public class DocumentRecognition {
         tx.executeWithoutResult(status -> {
             var task = owned(Auth.userId(principal),id,attempt);
             if ("RUNNING".equals(task.status())) tasks.closeDocument(task,cancelled ? "CANCELLED" : "FAILED",
-                    cancelled ? null : "请在文档导入中重新选择原文件和同一模型，继续识别。");
+                    cancelled ? null : switch (String.valueOf(task.stage())) {
+                        case "DOCUMENT_TIMEOUT" -> "模型响应超时，已保留进度。请稍后重新选择原文件和同一模型继续。";
+                        case "DOCUMENT_LIMIT" -> "供应商限流，已保留进度。请稍后重新选择原文件和同一模型继续。";
+                        case "DOCUMENT_NETWORK" -> "供应商连接失败，已保留进度。请检查网络后继续识别。";
+                        default -> "请在文档导入中重新选择原文件和同一模型，继续识别。";
+                    });
         });
     }
 

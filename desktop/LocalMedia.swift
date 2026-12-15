@@ -220,6 +220,8 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
                     replyHandler(nil, error.localizedDescription)
                 }
             }
+        } else if action == "compatiblePlayback", let existing {
+            playback(existing, account:account, key:key, stream:false, reply:replyHandler)
         } else if action == "playback" || action == "find" && existing != nil {
             if let existing { playback(existing, account: account, key: key, reply: replyHandler) }
             else { replyHandler(NSNull(), nil) }
@@ -338,9 +340,20 @@ final class LocalMedia: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private static let conversionQueue = DispatchQueue(label: "io.lingua.movie-cache", qos: .utility)
-    private func playback(_ url: URL, account: String, key: String, reply: @escaping (Any?, String?) -> Void) {
+    private func playback(_ url: URL, account: String, key: String, stream: Bool = true, reply: @escaping (Any?, String?) -> Void) {
         guard url.pathExtension.lowercased()=="mkv" else {
             reply(server.url(for: url)?.absoluteString ?? NSNull(), nil)
+            return
+        }
+        if stream {
+            Task {
+                if let movie = await Task.detached(priority: .userInitiated, operation: { MatroskaStream.open(url) }).value,
+                   let address = server.url(for:movie) {
+                    reply(address.absoluteString,nil)
+                } else {
+                    playback(url,account:account,key:key,stream:false,reply:reply)
+                }
+            }
             return
         }
         Self.conversionQueue.async {

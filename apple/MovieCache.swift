@@ -32,7 +32,7 @@ enum MovieCache {
         if (try? inspect.run()) != nil {
             let format=String(decoding:pipe.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
             inspect.waitUntilExit()
-            copyVideo=format.trimmingCharacters(in:.whitespacesAndNewlines)=="h264,yuv420p"
+            copyVideo=["h264,yuv420p","h264,yuvj420p"].contains(format.trimmingCharacters(in:.whitespacesAndNewlines))
         }
         let process=Process()
         process.executableURL=URL(fileURLWithPath:binary)

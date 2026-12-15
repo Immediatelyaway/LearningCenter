@@ -71,12 +71,12 @@ export async function readDesktopFiles(account: string, token?: string) {
   return { media:batch.media, documents, skipped:batch.skipped }
 }
 
-export async function openLocalMedia(account: string, video: LinkedMedia, action: 'playback' | 'find' | 'relink') {
+export async function openLocalMedia(account: string, video: LinkedMedia, action: 'playback' | 'find' | 'relink' | 'compatiblePlayback') {
   if (!video.localFileKey) return undefined
   const url = await bridge()?.postMessage({
     action, account, key:video.localFileKey, sizeBytes:video.sizeBytes, filename:video.originalFilename,
   })
-  return isLocalUrl(url) ? url : undefined
+  return isLocalUrl(url) || (typeof url==='string' && /^http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+\/index\.m3u8$/i.test(url)) ? url : undefined
 }
 
 export const desktopFolderRelink = Boolean(bridge('linguaRelinkFolder'))

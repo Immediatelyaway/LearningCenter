@@ -10,6 +10,16 @@ final class LocalPlayback {
     private var boundPort: NWEndpoint.Port?
     private var files: [String: URL] = [:]
     private var keys: [URL: String] = [:]
+    private var movie: (token: String, stream: MatroskaStream)?
+    func url(for stream: MatroskaStream) -> URL? {
+        queue.sync {
+            guard let port = boundPort, port != .any else { return nil }
+            let token = UUID().uuidString + UUID().uuidString
+            movie = (token, stream)
+            return URL(string: "http://127.0.0.1:\(port.rawValue)/\(token)/index.m3u8")
+        }
+    }
+
     private var order: [String] = []
 
     init(origin: URL) throws {
@@ -90,27 +100,52 @@ final class LocalPlayback {
         let path = start.dropFirst().first ?? ""
         let token = String(path.dropFirst())
         guard start.count == 3, start[0] == "GET" || start[0] == "HEAD", path.hasPrefix("/"),
-              let file = files[token],
+              !token.isEmpty else { connection.cancel(); return }
+        let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        let head = start[0] == "HEAD"
+        if let movie, token.hasPrefix(movie.token + "/") {
+            let name = String(token.dropFirst(movie.token.count+1))
+            if name == "index.m3u8" {
+                let list = movie.stream.playlist
+                let header = "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: \(list.count)\r\nAccess-Control-Allow-Origin: \(allowedOrigin)\r\n\r\n"
+                finish(connection, head ? header : header + String(decoding:list,as:UTF8.self))
+                return
+            }
+            if name.hasSuffix(".ts"), let index = Int(name.dropLast(3)) {
+                MatroskaStream.worker.async { [weak self] in
+                    guard let self, self.queue.sync(execute: { self.movie?.token == movie.token }) else {
+                        connection.cancel(); return
+                    }
+                    let file = movie.stream.segment(index)
+                    self.queue.async { self.serve(connection,file,head,range,"video/mp2t") }
+                }
+                return
+            }
+        }
+        if files[token] != nil { touch(token) }
+        serve(connection,files[token],head,range,nil)
+    }
+
+    private func serve(_ connection: NWConnection, _ file: URL?, _ head: Bool, _ range: String?, _ type: String?) {
+        guard let file,
               let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
               let size = (attributes[.size] as? NSNumber)?.uint64Value, size > 0,
               let handle = try? FileHandle(forReadingFrom: file) else {
             finish(connection, "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             return
         }
-        let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
         guard let interval = Self.interval(range, size: size) else {
             try? handle.close()
             finish(connection, "HTTP/1.1 416 Range Not Satisfiable\r\nConnection: close\r\nContent-Range: bytes */\(size)\r\nContent-Length: 0\r\n\r\n")
             return
         }
-        touch(token)
-        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let mime = type ?? UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         let count = interval.upperBound - interval.lowerBound + 1
         let status = range == nil ? "200 OK" : "206 Partial Content"
         var headers = "HTTP/1.1 \(status)\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: \(mime)\r\nContent-Length: \(count)\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: \(allowedOrigin)\r\n"
         if range != nil { headers += "Content-Range: bytes \(interval.lowerBound)-\(interval.upperBound)/\(size)\r\n" }
         headers += "\r\n"
-        if start[0] == "HEAD" {
+        if head {
             try? handle.close()
             finish(connection, headers)
             return

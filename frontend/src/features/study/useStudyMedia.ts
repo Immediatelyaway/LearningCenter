@@ -15,16 +15,18 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
   const media = ref<Playback>()
   const locatingLocal = ref(false)
   const localHint = ref('')
-  async function resolveLocalSource(action: 'playback' | 'find' | 'relink') {
+  async function resolveLocalSource(action: 'playback' | 'find' | 'relink' | 'compatiblePlayback') {
     const resource = video.value
     const account = session.user?.id
     if (!resource?.localFileKey || !account || locatingLocal.value) return
     const request = generation
     locatingLocal.value = true
-    localHint.value = ''
+    localHint.value = action==='compatiblePlayback' ? '正在准备兼容副本，大型视频可能需要较长时间。'
+      : action==='playback' && /\.mkv$/i.test(resource.originalFilename) ? '正在准备 MKV 播放…' : ''
     try {
       const url = await openLocalMedia(account,resource,action)
       if (request !== generation) return
+      localHint.value = ''
       if (url && media.value) media.value={...media.value,url,waveform:undefined}
       else if (action==='find') localHint.value='未恢复链接。你可以手动选择源文件。'
     } catch (error) {
@@ -53,7 +55,9 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
   function playbackFailed() {
     stopListening()
     if (video.value?.localFileKey && media.value) {
+      const streaming = media.value.url?.endsWith('/index.m3u8')
       media.value={...media.value,url:undefined}
+      if (streaming) { void resolveLocalSource('compatiblePlayback'); return }
       localHint.value='本机无法读取或播放此文件。请确认文件位置和媒体格式。'
     } else notices.show('浏览器无法打开媒体。',true)
   }

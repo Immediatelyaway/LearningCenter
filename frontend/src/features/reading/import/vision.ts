@@ -58,12 +58,12 @@ export async function recognize(file:File,modelId:string,signal:AbortSignal,prog
     try{
       for(let page=pages.length+1;page<=total;page++){
         signal.throwIfAborted()
-        const stage='识别中 '+Math.floor((page-1)*100/total)+'%'
+        const stage='识别中 '+Math.floor((page-1)*100/total)+'% · 第 '+page+' / '+total+' 页'
         progress(stage)
         const image=await raster(await pdf.getPage(page))
-        const result=await importModelRequest(signal,stage,progress,async()=>{
+        const result=await importModelRequest(signal,stage,progress,async extendedTimeout=>{
           try{
-            return await api<{markdown:string}>(action(task,'page'),{method:'POST',body:{modelId,page,image},signal})
+            return await api<{markdown:string}>(action(task,'page'),{method:'POST',body:{modelId,page,image,extendedTimeout},signal})
           }catch(error){
             if(error instanceof ApiError && (error.code==='AI_RATE_LIMITED' || error.status===429))
               spacing=Math.min(15_000,Math.max(spacing*2,2500))

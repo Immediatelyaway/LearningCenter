@@ -16,7 +16,20 @@ describe('document model requests',()=>{
     expect(await result).toBe('ok')
     expect(request).toHaveBeenCalledTimes(4)
     expect(progress).toHaveBeenLastCalledWith('第 3 页')
-    expect(progress).toHaveBeenCalledWith('第 3 页 · 等待恢复')
+    expect(progress).toHaveBeenCalledWith(expect.stringContaining('网络连接异常'))
+    expect(progress).toHaveBeenCalledWith(expect.stringContaining('服务暂时不可用'))
+    expect(progress).toHaveBeenCalledWith(expect.stringContaining('供应商限流'))
+  })
+  it('extends the page deadline only after timeout and stops repeated expensive timeouts',async()=>{
+    vi.useFakeTimers()
+    const timeout=new ApiError(502,'AI_RESPONSE_TIMEOUT','模型响应超时')
+    const request=vi.fn().mockRejectedValue(timeout)
+    const report=vi.fn()
+    const done=expect(importModelRequest(new AbortController().signal,'识别',report,request)).rejects.toBe(timeout)
+    await vi.runAllTimersAsync()
+    await done
+    expect(request.mock.calls).toEqual([[false],[true],[true]])
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/响应超时，\d+ 秒后重试/))
   })
   it('waits through repeated rate windows without ignoring Retry-After',async()=>{
     vi.useFakeTimers()

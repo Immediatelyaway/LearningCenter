@@ -51,7 +51,7 @@ public class ReadingAssistant {
         var configured = providers.checkedConnection(user,model,"ASSISTANT");
         // Avoid multiplying a slow provider timeout by the number of retries and pages.
         var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),
-                Math.min(configured.timeoutMs(),40_000),0);
+                40_000,0);
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(48);
         Runnable active = () -> {
             ACTIVE.run();
@@ -75,11 +75,20 @@ public class ReadingAssistant {
         var configured = providers.checkedConnection(user,model,"DOCUMENT_VISION");
         // Like organize(), the import queue owns transport retries, so cancellation can
         // interrupt backoff. ModelCalls still repairs malformed JSON within one request.
-        var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),configured.timeoutMs(),0);
+        // The provider's interactive timeout (often only 10s) includes generation.
+        // Allow a dense page more time, but bound repairs within the proxy's 300s window.
+        int timeout = request.path("extendedTimeout").asBoolean(false) ? 150_000 : 90_000;
+        var connection = new ProviderService.Connection(configured.baseUrl(),configured.key(),timeout,0);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(240);
+        Runnable guard = () -> {
+            active.run();
+            if (System.nanoTime() >= deadline) throw new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY,
+                    "AI_RESPONSE_TIMEOUT","文档识别超时，请稍后继续识别。");
+        };
         var page = new OpenAiClient.VisionImage("PDF page " + request.path("page").intValue(),request.path("image").textValue());
-        var result = ModelCalls.run(connection,true,active,ignored -> {},attempt ->
+        var result = ModelCalls.run(connection,true,guard,ignored -> {},attempt ->
                 ModelCalls.object(json,ai.documentPage(connection,model.modelIdentifier(),attempt.prompt(ReadingImport.TRANSCRIBE),
-                        page,usage(user,model,"DOCUMENT_VISION"),active,attempt.jsonMode()),ReadingImport::validPage,
+                        page,usage(user,model,"DOCUMENT_VISION"),guard,attempt.jsonMode()),ReadingImport::validPage,
                         "视觉模型返回了无法核对的页面内容，请重试或更换模型。"));
         return json.createObjectNode().put("markdown",ReadingImport.pageMarkdown(result));
     }

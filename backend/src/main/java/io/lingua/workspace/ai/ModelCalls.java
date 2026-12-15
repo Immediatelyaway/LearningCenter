@@ -16,7 +16,7 @@ final class ModelCalls {
     private static final int MAX_REPAIRS = 2;
     private static final long MAX_WAIT_MS = 15 * 60_000L;
     private static final Pattern REASONING_PREFIX = Pattern.compile("(?is)\\A\\s*<(think|analysis)>.*?</\\1\\s*>");
-    private static final Set<String> TEMPORARY = Set.of("AI_DNS_ERROR", "AI_CONNECTION_FAILED", "AI_RATE_LIMITED", "AI_RESPONSE_INVALID");
+    private static final Set<String> TEMPORARY = Set.of("AI_DNS_ERROR", "AI_RESPONSE_TIMEOUT", "AI_CONNECTION_FAILED", "AI_RATE_LIMITED", "AI_RESPONSE_INVALID");
     private static final Set<String> STRUCTURED_ERRORS = Set.of("AI_MODEL_FORMAT_INVALID","AI_RESPONSE_INVALID","AGENT_RESPONSE_INVALID");
 
     record Attempt(boolean jsonMode, boolean repair) {

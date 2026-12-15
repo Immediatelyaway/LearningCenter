@@ -208,7 +208,7 @@ class AgentRecognitionEngine {
     }
 
     private static boolean canReduceBatch(ApiException error) {
-        return "AI_CONNECTION_FAILED".equals(error.code()) || "AI_VISION_INPUT_INVALID".equals(error.code())
+        return "AI_RESPONSE_TIMEOUT".equals(error.code()) || "AI_CONNECTION_FAILED".equals(error.code()) || "AI_VISION_INPUT_INVALID".equals(error.code())
                 || error instanceof ProviderHttpClient.RemoteStatus remote && remote.payloadTooLarge();
     }
 

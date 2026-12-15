@@ -32,7 +32,7 @@ bash "$source_dir/service/stage.sh" "$contents/Resources/Service" mac-aarch64 ma
 for architecture in arm64 x86_64; do
   binary="$stage/Lingua-$architecture"
   xcrun swiftc -O -D DESKTOP_SHELL -enable-bare-slash-regex -target "$architecture-apple-macosx14.0" -sdk "$sdk" \
-    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/EmbeddedService.swift" "$source_dir/../apple/MovieCache.swift" -o "$binary"
+    -module-cache-path "$stage/cache" "$source_dir/main.swift" "$source_dir/LocalMedia.swift" "$source_dir/LocalPlayback.swift" "$source_dir/MatroskaStream.swift" "$source_dir/LocalAudioExcerpt.swift" "$source_dir/LocalWaveform.swift" "$source_dir/EmbeddedService.swift" "$source_dir/../apple/MovieCache.swift" -o "$binary"
   binaries+=("$binary")
 done
 xcrun lipo -create "${binaries[@]}" -output "$contents/MacOS/Lingua"

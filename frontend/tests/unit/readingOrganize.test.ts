@@ -112,7 +112,7 @@ describe('document structure review',()=>{
     await vi.runAllTimersAsync()
     expect(await pending).toEqual([heading(0)])
     expect(provider.mock.calls.filter(([url])=>url.endsWith('/documents/organize'))).toHaveLength(12)
-    expect(stages.at(-2)).toContain('等待恢复')
+    expect(stages.at(-2)).toContain('网络连接异常')
     expect(stages.slice(0,2)).toEqual(['分析段落结构 · 1 / 2 · 原稿第 1–2 页','分析段落结构 · 2 / 2 · 原稿第 2 页'])
     expect(issues[0]).toMatch(/1 \/ 2.*连接超时.*沿用本机解析/)
   })

@@ -1402,8 +1402,8 @@ function highlight(text: string) {
     <template v-else>
       <section v-if="video.localFileKey && (!media?.url || route.query.locate==='1')" class="local-source" aria-label="本地源文件">
         <div>
-          <strong>{{ locatingLocal ? '正在查找本地文件…' : media?.url ? '已找到本地源文件' : desktopLocalMedia ? '本地链接暂不可用' : '需要关联本机源文件' }}</strong>
-          <p class="muted">{{ localHint || (desktopLocalMedia ? video.originalFilename : '选择「'+video.originalFilename+'」在本页播放，源文件不会上传。') }}</p>
+          <strong>{{ locatingLocal ? (localHint || '正在查找本地文件…') : media?.url ? '已找到本地源文件' : desktopLocalMedia ? '本地链接暂不可用' : '需要关联本机源文件' }}</strong>
+          <p class="muted">{{ (!locatingLocal && localHint) || (desktopLocalMedia ? video.originalFilename : '选择「'+video.originalFilename+'」在本页播放，源文件不会上传。') }}</p>
         </div>
         <div v-if="desktopLocalMedia" class="heading-actions">
           <UiButton :disabled="locatingLocal" @click="resolveLocalSource('find')">查找源文件</UiButton>
@@ -1433,7 +1433,7 @@ function highlight(text: string) {
                 <video v-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" :poster="media.coverUrl || video.coverUrl || undefined" playsinline preload="metadata" aria-label="学习视频"
                   @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true" @playing="checkListeningBoundary" @seeked="checkListeningBoundary" @ratechange="checkListeningBoundary"
                   @waiting="clearListeningTimer" @pause="paused" @ended="finished" @click="toggle" @error="playbackFailed" />
-                <div v-else class="video-unavailable">视频暂不可播放 <RouterLink v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
+                <div v-else class="video-unavailable">{{ locatingLocal ? localHint || '正在打开视频…' : '视频暂不可播放' }} <RouterLink v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
                 <div v-if="sideTab!=='dictation' && overlay && active && display!=='BLIND'" class="video-captions">
                   <div v-if="display!=='NATIVE' && active.learningText">{{ active.learningText }}</div><div v-if="display!=='LEARNING' && active.nativeText">{{ active.nativeText }}</div>
                 </div>

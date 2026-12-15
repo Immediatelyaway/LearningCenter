@@ -121,7 +121,7 @@ class ProviderHttpClient {
                             TimeUnit.MILLISECONDS);
                 } catch (TimeoutException ignored) {
                     checkCancelled.run();
-                    if (remaining <= 0) throw remoteError("AI_CONNECTION_FAILED", "连接供应商失败或响应超时");
+                    if (remaining <= 0) throw remoteError("AI_RESPONSE_TIMEOUT", "模型响应超时");
                 }
             }
         } catch (InterruptedException interrupted) {
@@ -205,6 +205,8 @@ class ProviderHttpClient {
                         }
                         return read.handleResponse(response);
                     });
+                } catch (java.net.SocketTimeoutException e) {
+                    throw remoteError("AI_RESPONSE_TIMEOUT", "模型响应超时");
                 } catch (IOException e) {
                     if (body != null || attempt >= config.maxRetries()) {
                         throw remoteError("AI_CONNECTION_FAILED", "连接供应商失败或响应超时");

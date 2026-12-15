@@ -149,7 +149,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationWillTerminate(_ notification: Notification) { service.stop(); localMedia?.discardExcerpts() }
+    func applicationWillTerminate(_ notification: Notification) {
+        service.stop()
+        localMedia?.discardExcerpts()
+        try? FileManager.default.removeItem(at: MatroskaStream.sessionDirectory)
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
