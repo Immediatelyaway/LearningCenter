@@ -20,10 +20,7 @@ struct WorkspaceOrigin {
 
 @MainActor
 final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
-                        NSToolbarDelegate, NSMenuItemValidation {
-    private static let backItem = NSToolbarItem.Identifier("back")
-    private static let forwardItem = NSToolbarItem.Identifier("forward")
-    private static let reloadItem = NSToolbarItem.Identifier("reload")
+                        NSMenuItemValidation {
     private var origin: WorkspaceOrigin!
     private let service = EmbeddedService()
     private var lastRestart = Date.distantPast
@@ -32,7 +29,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var webView: WKWebView!
     private var localMedia: LocalMedia?
     private var retryURL: URL?
-    private var historyObservations: [NSKeyValueObservation] = []
     private var replacementFiles: [ObjectIdentifier: (staging: URL, destination: URL)] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -54,7 +50,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
         localMedia?.discardExcerpts()
-        historyObservations.removeAll()
         retryURL = nil
         window.toolbar = nil
         let loading = NSTextField(labelWithString:"正在打开资料库…")
@@ -124,16 +119,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         webView.navigationDelegate = self
         webView.uiDelegate = self
         window.contentView = webView
-        let toolbar = NSToolbar(identifier: "WorkspaceNavigation")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        window.toolbar = toolbar
-        window.toolbarStyle = .unifiedCompact
-        historyObservations = [\WKWebView.canGoBack, \WKWebView.canGoForward].map { keyPath in
-            webView.observe(keyPath, options: [.initial, .new]) { [weak self] _, _ in
-                Task { @MainActor in self?.updateHistoryControls() }
-            }
-        }
         webView.allowsBackForwardNavigationGestures = true
         localMedia?.window = window
         NSApp.mainMenu = makeMenu()
@@ -179,44 +164,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         else { webView.reload() }
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.backItem, Self.forwardItem, Self.reloadItem]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let title: String, icon: String, action: Selector
-        switch identifier {
-        case Self.backItem: (title, icon, action) = ("后退", "chevron.left", #selector(goBack))
-        case Self.forwardItem: (title, icon, action) = ("前进", "chevron.right", #selector(goForward))
-        case Self.reloadItem: (title, icon, action) = ("刷新", "arrow.clockwise", #selector(reload))
-        default: return nil
-        }
-        let item = NSToolbarItem(itemIdentifier: identifier)
-        item.label = title
-        item.toolTip = title
-        item.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
-        item.target = self
-        item.action = action
-        item.autovalidates = false
-        item.isEnabled = canNavigate(action)
-        return item
-    }
-
     private func canNavigate(_ action: Selector?) -> Bool {
         switch action {
         case #selector(goBack): return webView.canGoBack
         case #selector(goForward): return webView.canGoForward
         default: return true
         }
-    }
-
-    private func updateHistoryControls() {
-        window.toolbar?.items.forEach { $0.isEnabled = canNavigate($0.action) }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

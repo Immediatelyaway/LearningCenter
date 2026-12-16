@@ -1,0 +1,98 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
+
+// Only values returned by OpenFileDialog may introduce a path. Browser messages reference UUIDs.
+sealed class LocalMedia : IDisposable {
+    public const string Filter = "视频和音频|*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus";
+    readonly string links, runtime;
+    public readonly string Grants;
+    const string Endpoint="/api/v1/desktop-media/";
+    public LocalMedia(string home, string runtime) {
+        this.runtime=runtime;
+        links=Directory.CreateDirectory(Path.Combine(home,"MediaLinks")).FullName;
+        Grants=Directory.CreateDirectory(Path.Combine(home,"Sessions",Guid.NewGuid().ToString())).FullName;
+    }
+    static string Id(string account, string key) {
+        Guid uuid;
+        if (!Regex.IsMatch(account??"", @"\A[1-9][0-9]{0,18}\z") || !Guid.TryParseExact(key,"D",out uuid))
+            throw new ArgumentException();
+        return account+"-"+uuid;
+    }
+    static void Validate(string path, long size) {
+        var file=new FileInfo(path);
+        if (!Path.IsPathRooted(path) || !file.Exists || size<=0 || file.Length!=size ||
+            (file.Attributes & FileAttributes.ReparsePoint)!=0 ||
+            !Regex.IsMatch(file.Extension,@"^\.(mp4|mov|mkv|webm|m4v|mp3|m4a|wav|ogg|flac|aac|opus)$",RegexOptions.IgnoreCase))
+            throw new IOException();
+    }
+    public void Save(string account,string key,string path,long size,string original=null) {
+        Validate(path,size);
+        if (original!=null && !String.Equals(Path.GetFileName(path),original,StringComparison.OrdinalIgnoreCase))
+            throw new IOException();
+        var target=Path.Combine(links,Id(account,key));
+        string temp=target+"."+Guid.NewGuid();
+        File.WriteAllText(temp,path);
+        if(File.Exists(target)) File.Replace(temp,target,null);
+        else File.Move(temp,target);
+    }
+    public string Resolve(string account,string key,long size) {
+        var path=File.ReadAllText(Path.Combine(links,Id(account,key)));
+        Validate(path,size);
+        return path;
+    }
+    public void Authorize(string account,string key,long size) {
+        File.WriteAllText(Path.Combine(Grants,Id(account,key)),Resolve(account,key,size));
+    }
+    public string Playback(string account,string key,long size) {
+        return Grant(account,Resolve(account,key,size),Guid.NewGuid().ToString());
+    }
+    string Grant(string account,string path,string token) {
+        File.WriteAllLines(Path.Combine(Grants,"play-"+Id(account,token)),new[]{
+            new FileInfo(path).Length.ToString(CultureInfo.InvariantCulture),path});
+        return Endpoint+token;
+    }
+    string Tool(string name,string args,int timeout) {
+        var options=new ProcessStartInfo(Path.Combine(runtime,name+".exe"),args) {
+            UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true
+        };
+        using(var proc=Process.Start(options)) {
+            var stdout=proc.StandardOutput.ReadToEndAsync();
+            proc.BeginErrorReadLine();
+            if(!proc.WaitForExit(timeout)) { proc.Kill(); throw new TimeoutException(); }
+            if(proc.ExitCode!=0) throw new IOException();
+            return stdout.Result.Trim();
+        }
+    }
+    public long? Duration(string path) {
+        try {
+            var seconds=Tool("ffprobe","-v error -protocol_whitelist file -show_entries format=duration -of default=nw=1:nk=1 \""+path+"\"",12000);
+            double value;
+            if(Double.TryParse(seconds,NumberStyles.Float,CultureInfo.InvariantCulture,out value) && value>0 && value<1e8)
+                return Math.Max(1L,(long)Math.Round(value*1000));
+        } catch (Exception) { /* The player can still discover duration on first use. */ }
+        return null;
+    }
+    public string Excerpt(string account,string key,long size,long start,long end) {
+        if(start<0 || end<=start || end-start>3600000) throw new ArgumentException();
+        string source=Resolve(account,key,size), token=Guid.NewGuid().ToString();
+        var path=Path.Combine(Grants,token+".m4a");
+        Tool("ffmpeg",String.Format(CultureInfo.InvariantCulture,
+            "-nostdin -v error -protocol_whitelist file -ss {0:F3} -i \"{1}\" -t {2:F3} -vn -ac 1 -ar 16000 -c:a aac -b:a 64k \"{3}\"",
+            start/1000.0,source,(end-start)/1000.0,path),180000);
+        return Grant(account,path,token);
+    }
+    public void Release(string account,string url) {
+        if(!url.StartsWith(Endpoint,StringComparison.Ordinal)) return;
+        string token=Guid.ParseExact(url.Substring(Endpoint.Length),"D").ToString();
+        var path=Path.Combine(Grants,token+".m4a");
+        if(!File.Exists(path)) return;
+        File.Delete(Path.Combine(Grants,"play-"+Id(account,token)));
+        File.Delete(path);
+    }
+    public void Dispose() {
+        try { Directory.Delete(Grants,true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+    }
+}

@@ -69,7 +69,7 @@ export function useLibraryIntake({ folderId, destination, folderLabel, trash, su
     event.preventDefault()
     // A browser File has no durable local reference. Desktop copies must always be explicitly requested.
     if (desktopLocalMedia) {
-      notices.show(desktopLocalFiles ? '请从访达复制文件，或使用「添加资源」。' : '请升级桌面版以粘贴本地链接，或使用「添加资源」。',true)
+      notices.show(desktopLocalFiles ? '请从访达复制文件，或使用「添加资源」。' : '请使用「添加本地链接」选择音视频文件。',true)
       return
     }
     const pasted=Array.from(event.clipboardData.files)

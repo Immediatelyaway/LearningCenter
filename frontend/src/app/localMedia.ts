@@ -1,3 +1,5 @@
+import { windowsDesktop } from './windowsDesktop'
+
 interface LocalMediaBridge {
   postMessage(request: Record<string, unknown>): Promise<unknown>
 }
@@ -19,6 +21,7 @@ interface DesktopFiles {
 type LinkedMedia = { localFileKey?: string | null; sizeBytes: number; originalFilename: string }
 
 function bridge(name: 'linguaLocalMedia' | 'linguaLocalFiles' | 'linguaLocalAudio' | 'linguaLocalWaveform' | 'linguaLocalCover' | 'linguaRelinkFolder' | 'linguaDirectFolder' = 'linguaLocalMedia') {
+  if (windowsDesktop && (name === 'linguaLocalMedia' || name === 'linguaLocalAudio')) return windowsDesktop
   return (window as Window & { webkit?: { messageHandlers?: Record<string, LocalMediaBridge> } })
     .webkit?.messageHandlers?.[name]
 }
@@ -41,7 +44,7 @@ export async function authorizeLocalRecognition(account:string, video:LinkedMedi
 
 export const desktopAudioExcerpt = Boolean(bridge('linguaLocalAudio'))
 const isLocalUrl = (url: unknown): url is string =>
-  typeof url==='string' && /^http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+$/i.test(url)
+  typeof url==='string' && ((!!windowsDesktop && /^\/api\/v1\/desktop-media\/[a-f0-9-]{36}$/i.test(url)) || /^http:\/\/127\.0\.0\.1:\d+\/[\da-f-]+$/i.test(url))
 
 export async function pickLocalMedia(account: string) {
   return await bridge()?.postMessage({ action:'pick', account }) as PickedLocalMedia[] | undefined

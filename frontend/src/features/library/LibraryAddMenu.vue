@@ -3,6 +3,7 @@ import { lite, embedded } from '../../app/edition'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Plus, Link2, FilePlus2, FolderPlus, Upload } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
+import { windowsDesktop } from '../../app/windowsDesktop'
 import { desktopLocalMedia } from '../../app/localMedia'
 import { resourceAccept } from './resourceFiles'
 
@@ -44,7 +45,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', outsideAdd, true))
       <UiButton v-if="!lite" variant="ghost" :disabled="creatingDocument" @click="closeAdd(); emit('document')"><FilePlus2 :size="17"/>新建文稿</UiButton>
       <UiButton variant="ghost" @click="closeAdd(); emit('folder')"><FolderPlus :size="17"/>新建文件夹</UiButton>
       <hr />
-      <UiButton v-if="desktopLocalMedia" variant="ghost" :disabled="saving || linking>0" @click="closeAdd(); emit('link')"><Link2 :size="17"/>{{ linking ? '正在链接…' : '添加资源' }}</UiButton>
+      <UiButton v-if="desktopLocalMedia" variant="ghost" :disabled="saving || linking>0" @click="closeAdd(); emit('link')"><Link2 :size="17"/>{{ linking ? '正在链接…' : windowsDesktop ? '添加本地链接' : '添加资源' }}</UiButton>
       <UiButton variant="ghost" @click="closeAdd(); uploadPicker?.click()"><Upload :size="17"/>{{ embedded ? '导入副本' : desktopLocalMedia ? '上传副本' : '上传资源' }}</UiButton>
     </div>
     <input type="file" hidden ref="uploadPicker" :accept="resourceAccept" multiple :aria-label="embedded ? '导入副本' : desktopLocalMedia ? '上传副本' : '上传资源'" @change="picked" />

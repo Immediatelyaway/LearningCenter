@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { lite, embedded } from '../../app/edition'
 import { computed, ref, watch } from 'vue'
-import { FileText, Upload, X } from 'lucide-vue-next'
+import { FileText, Square, Upload, X } from 'lucide-vue-next'
 import UiDialog from '../../components/UiDialog.vue'
 import UiButton from '../../components/UiButton.vue'
 import MediaGlyph from '../../components/MediaGlyph.vue'
@@ -29,6 +29,7 @@ const openDocumentImport = useDocumentIntake()
 const uploadFolderId = computed(() => batch.value?.folderId || library.tree.rootId)
 const uploadFiles = ref<File[]>([])
 const limits = ref<UploadLimits>()
+const transfer = ref<InstanceType<typeof UploadBatchProgress>>()
 const stoppingUpload = ref(false)
 const uploadKeys = ref<string[]>([])
 
@@ -73,7 +74,7 @@ async function startUpload() {
 
 <template>
   <UiDialog v-model="confirmUpload" :title="embedded ? '导入副本' : desktopLocalMedia ? '上传副本' : '上传资源'" wide stable :busy="saving || stoppingUpload">
-    <UploadBatchProgress v-if="uploadKeys.length" :keys="uploadKeys" @close="confirmUpload=false" @stopping="stoppingUpload=$event" />
+    <UploadBatchProgress v-if="uploadKeys.length" ref="transfer" :keys="uploadKeys" @stopping="stoppingUpload=$event" />
     <div v-else class="form-stack">
       <p class="muted">目标目录 · {{ batch?.title }}</p>
       <p v-if="embedded" class="muted">副本保存在这台电脑上。导入后可独立于原文件使用。</p>
@@ -88,10 +89,16 @@ async function startUpload() {
         <small v-if="validate(file)" class="error-text">{{ validate(file) }}</small>
         <UiButton size="small" variant="icon" :disabled="saving" :aria-label="'移除 '+file.name" title="移除" @click="uploadFiles.splice(index,1)"><X :size="15" /></UiButton>
       </div>
-      <div class="dialog-footer">
+    </div>
+    <template #footer>
+      <template v-if="uploadKeys.length">
+        <UiButton :disabled="stoppingUpload || !transfer?.canStop" variant="danger" @click="transfer?.stop()"><Square :size="14" /> 停止上传</UiButton>
+        <UiButton :disabled="stoppingUpload" variant="primary" @click="confirmUpload=false">{{ transfer?.active ? '关闭（后台上传）' : '关闭进度' }}</UiButton>
+      </template>
+      <template v-else>
         <UiButton :disabled="saving" @click="confirmUpload=false">取消</UiButton>
         <UiButton variant="primary" :disabled="saving || !limits || !uploadFolderId || !uploadFiles.some(file=>!validate(file))" @click="startUpload">{{ saving ? '正在准备…' : '开始上传' }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </template>
   </UiDialog>
 </template>

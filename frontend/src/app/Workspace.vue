@@ -3,6 +3,8 @@ import { lite, embedded } from './edition'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { Activity, Bot, BookOpen, BookOpenCheck, CalendarDays, Captions, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Film, FileText, FolderOpen, House, LogOut, PanelLeft, Settings2, Star, Trash2, Upload, UserRound, Monitor, Palette, Sparkles } from 'lucide-vue-next'
+import DesktopNavigation from './DesktopNavigation.vue'
+import { windowsDesktop } from './windowsDesktop'
 import { desktopGuestAvailable } from './desktopGuest'
 import { useSession } from '../stores/session'
 import { useLibrary } from '../stores/library'
@@ -31,6 +33,12 @@ const resizing = ref(false)
 const homeOpen = ref(true)
 const expanded = ref(new Set<string>())
 const avatarOpen = ref(false)
+const canUpdate = ref(false)
+if (windowsDesktop) void windowsDesktop.postMessage({action:'version'}).then(value => { canUpdate.value = value === true }).catch(notices.failed)
+function checkVersion() {
+  avatarOpen.value = false
+  void windowsDesktop?.postMessage({action:'update'}).catch(notices.failed)
+}
 // Ignore an earlier save completing after another tap or a rotation.
 let pendingSidebar: { sideCollapsed:boolean; sideWidth:number } | undefined
 const pendingKey = 'lingua.sidebar.pending.' + session.user?.id
@@ -195,6 +203,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         <RouterLink v-if="!lite" to="/agent" class="rail-link" :class="{ selected:agent }" title="智能体" aria-label="智能体" @click="navClick">
           <Bot :size="19" :stroke-width="1.75" /><span class="tab-label">智能体</span>
         </RouterLink>
+        <DesktopNavigation v-if="embedded && (collapsed || focusedPage || sidebarWidth < 218)" />
       </div>
       <div class="rail-links bottom">
         <RouterLink :to="taskLink" class="rail-link" active-class="selected" title="任务中心" aria-label="任务中心"
@@ -217,6 +226,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         <strong>{{ session.user?.nickname || session.user?.username }}</strong>
         <small v-if="!embedded">{{ session.user?.email }}</small>
         <RouterLink to="/settings/profile" @click="avatarOpen=false"><UserRound :size="15" /> 个人资料</RouterLink>
+        <button v-if="canUpdate" @click="checkVersion"><Monitor :size="15"/>检查更新</button>
         <a v-if="!embedded && !desktopGuestAvailable" href="/downloads/"><Monitor :size="15"/> 下载桌面版</a>
         <button v-if="!embedded" @click="logout"><LogOut :size="15" /> {{ desktopGuestAvailable ? '切换登录方式' : '退出登录' }}</button>
       </div>
@@ -226,6 +236,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
       aria-label="资源导航" :aria-hidden="collapsed || undefined" :inert="collapsed || undefined" @keydown.esc="dismissSidebar">
       <div class="workspace-brand">
         <strong>{{ sectionTitle[section] }}</strong>
+        <DesktopNavigation v-if="embedded && !collapsed && !focusedPage && sidebarWidth >= 218" />
         <button v-if="!collapsed" ref="collapseToggle" class="rail-link" type="button" title="收起侧栏"
           aria-label="收起侧栏" :aria-expanded="true" aria-controls="resource-sidebar" @click="toggleSidebar">
           <PanelLeft :size="19" :stroke-width="1.75" />
@@ -289,6 +300,9 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
 
 <style scoped>
 .workspace-main { position:relative; }
+.workspace-brand:has(.desktop-nav) { gap:3px; padding-right:0 }
+.workspace-brand:has(.desktop-nav) .rail-link { width:30px; height:30px; margin-left:2px }
+.workspace-brand:has(.desktop-nav) strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .sidebar-expand { margin:10px 0 0 12px; }
 .workspace-main-agent .sidebar-expand { position:absolute; inset:16px auto auto 12px; z-index:2; margin:0; }
 .workspace-main-agent.workspace-main-collapsed { --agent-heading-start:60px; }

@@ -1,0 +1,46 @@
+// Compile alongside LocalMedia.cs. Arguments are a temporary data root, the runtime directory and a test video.
+using System;
+using System.IO;
+class LinkTest {
+    static void Check(bool ok) { if (!ok) throw new Exception("Unexpected local media result"); }
+    static void Denied(Action action) {
+        try { action(); }
+        catch(IOException) { return; }
+        catch(ArgumentException) { return; }
+        throw new Exception("Unexpected access");
+    }
+    static void Main(string[] args) {
+        var source=new FileInfo(args[2]);
+        var key=Guid.NewGuid().ToString();
+        var length=source.Length;
+        string grants;
+        using(var media=new LocalMedia(args[0],args[1])) {
+            grants=media.Grants;
+            media.Save("1",key,source.FullName,length);
+            Check(media.Duration(source.FullName)>1000);
+            Denied(()=>media.Resolve("2",key,length));
+            Denied(()=>media.Resolve("1","../"+key,length));
+            Denied(()=>media.Playback("1",key,length+1));
+            Denied(()=>media.Save("1",key,source.FullName,length,"wrong.mp4"));
+            media.Authorize("1",key,length);
+            Check(File.ReadAllText(Path.Combine(grants,"1-"+key))==source.FullName);
+            var url=media.Playback("1",key,length);
+            Check(!url.Contains(source.Name) && url.StartsWith("/api/v1/desktop-media/"));
+            var audio=media.Excerpt("1",key,length,0,1000);
+            string clip=Path.Combine(grants,Path.GetFileName(audio)+".m4a");
+            Check(new FileInfo(clip).Length>0);
+            media.Release("1",audio);
+            Check(!File.Exists(clip));
+        }
+        Check(!Directory.Exists(grants));
+        using(var next=new LocalMedia(args[0],args[1])) {
+            Check(next.Resolve("1",key,length)==source.FullName);
+            var dest=Directory.CreateDirectory(Path.Combine(args[0],"moved")).FullName;
+            var relocated=Path.Combine(dest,source.Name);
+            File.Copy(source.FullName,relocated);
+            next.Save("1",key,relocated,length,source.Name);
+            Check(next.Resolve("1",key,length)==relocated);
+        }
+        Console.WriteLine("Link, playback grant, isolation, excerpt, restart and relink OK");
+    }
+}

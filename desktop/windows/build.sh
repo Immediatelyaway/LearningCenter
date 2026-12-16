@@ -20,6 +20,6 @@ name=映语
 if [[ "${LINGUA_EDITION:-full}" == lite ]]; then lite=true; name=映语精简版; fi
 bash ../service/stage.sh "$stage/Service" windows-x64
 echo "class Release { public const bool Lite=$lite; public const string Origin=\"$origin\", Version=\"$version\"; }" > "$stage/Release.cs"
-mcs -sdk:4.8 -target:winexe -platform:x64 -out:"$stage/Lingua.exe" -r:System.Windows.Forms -r:System.Drawing -r:System.Net.Http -r:"$stage/Microsoft.Web.WebView2.Core.dll" -r:"$stage/Microsoft.Web.WebView2.WinForms.dll" Lingua.cs "$stage/Release.cs"
+mcs -sdk:4.8 -target:winexe -platform:x64 -out:"$stage/Lingua.exe" -r:System.Windows.Forms -r:System.Drawing -r:System.Net.Http -r:System.Web.Extensions LocalMedia.cs -r:"$stage/Microsoft.Web.WebView2.Core.dll" -r:"$stage/Microsoft.Web.WebView2.WinForms.dll" Lingua.cs "$stage/Release.cs"
 (cd "$stage" && zip -qr Windows.zip ./*.dll Lingua.exe LICENSE.txt Service)
 mv "$stage/Windows.zip" "$output_dir/$name-Windows-x64.zip"

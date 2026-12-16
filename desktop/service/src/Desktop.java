@@ -92,6 +92,8 @@ public class Desktop implements WebMvcConfigurer {
         }
     }
 
+    @Bean DesktopMedia desktopMedia() { return new DesktopMedia(System.getenv("LINGUA_MEDIA_GRANTS")); }
+
     @Bean io.lingua.workspace.ai.LinkedRecognitionMedia linkedMedia() {
         return (user,key,size) -> {
             String folder = System.getenv("LINGUA_MEDIA_GRANTS");

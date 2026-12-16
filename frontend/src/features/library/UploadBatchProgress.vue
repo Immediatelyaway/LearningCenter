@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Square } from 'lucide-vue-next'
 import { useUploads } from '../../stores/uploads'
 import { errorText } from '../../api/http'
 import { fileSize } from '../../app/format'
-import UiButton from '../../components/UiButton.vue'
 import UploadPanel from './UploadPanel.vue'
 
 const props = defineProps<{ keys: string[] }>()
-const emit = defineEmits<{ close: []; stopping: [value: boolean] }>()
+const emit = defineEmits<{ stopping: [value: boolean] }>()
 const uploads = useUploads()
 const stopping = ref(false)
 const error = ref('')
@@ -41,6 +39,7 @@ async function stop() {
     emit('stopping',false)
   }
 }
+defineExpose({ active, canStop, stop })
 </script>
 
 <template>
@@ -52,10 +51,6 @@ async function stop() {
     <progress :value="percent" max="100" aria-label="本次上传进度" />
     <UploadPanel :items="items" compact />
     <p v-if="error" class="error-text" role="alert">{{ error }}</p>
-    <div class="dialog-footer">
-      <UiButton :disabled="stopping || !canStop" variant="danger" @click="stop"><Square :size="14" /> 停止上传</UiButton>
-      <UiButton :disabled="stopping" variant="primary" @click="emit('close')">{{ active ? '关闭（后台上传）' : '关闭进度' }}</UiButton>
-    </div>
   </div>
 </template>
 

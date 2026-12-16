@@ -1907,6 +1907,29 @@ test('folder appearance persists across views and can be reset', async ({page}) 
 })
 
 
+test('a scrolling file list stays above the entire upload footer', async ({page}) => {
+  await register(page)
+  await page.setViewportSize({width:1070,height:515})
+  await page.getByLabel('上传资源',{exact:true}).setInputFiles(Array.from({length:25},(_,i)=>({
+    name:'lesson-'+i+'.mp4',mimeType:'video/mp4',buffer:Buffer.from('fixture'),
+  })))
+  const dialog=page.getByRole('dialog',{name:'上传资源'})
+  const footer=dialog.locator('.dialog-footer-bar')
+  await expect(footer).toBeVisible()
+  const initial=await footer.boundingBox()
+  const body=dialog.locator('.dialog-body')
+  expect(await body.evaluate(el=>{ el.scrollTop=330; return el.scrollTop })).toBeGreaterThan(0)
+  expect(await footer.boundingBox()).toEqual(initial)
+  expect(await dialog.evaluate(element=>{
+    const bar=element.querySelector('.dialog-footer-bar')!
+    const rect=bar.getBoundingClientRect()
+    return element.querySelector('.dialog-body')!.getBoundingClientRect().bottom<=rect.top+1 &&
+      Math.abs(rect.bottom-element.getBoundingClientRect().bottom)<=2 &&
+      [rect.left+4,rect.right-4].every(x=>bar.contains(document.elementFromPoint(x,rect.bottom-6)))
+  })).toBe(true)
+  await dialog.getByRole('button',{name:'取消'}).click()
+})
+
 test('upload dialog follows its batch, continues in the background and releases stopped reservations', async ({page}, testInfo) => {
   await register(page)
   const file = makeVideo(testInfo)
@@ -1952,6 +1975,7 @@ test('upload dialog follows its batch, continues in the background and releases 
   try {
     await start(['background.mp4'])
     await firstChunk.promise
+    await expect(dialog.locator('.dialog-footer-bar').getByRole('button',{name:'关闭（后台上传）'})).toBeVisible()
     await expect(dialog.getByRole('progressbar',{name:'本次上传进度'})).toHaveAttribute('value','0')
     await dialog.getByRole('button',{name:'关闭（后台上传）'}).click()
     await expect(dialog).toHaveCount(0)

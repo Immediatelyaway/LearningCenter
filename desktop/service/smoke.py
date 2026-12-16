@@ -1,4 +1,6 @@
 """Integration check against a packaged Service directory and a disposable data directory."""
+import os
+from unittest.mock import patch
 import argparse, hashlib, json, platform, subprocess, tempfile, time, uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -6,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, ProxyHandler, build_opener
 
 @contextmanager
-def run(service, runtime, home):
+def run(service, runtime, home, verify_media=False):
     suffix = '.exe' if platform.system() == 'Windows' else ''
     cmd = [service/runtime/'jre/bin'/('java'+suffix), '-Xmx512m', '-jar', service/'service.jar', service, runtime, suffix]
     with subprocess.Popen(cmd, cwd=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -36,6 +38,22 @@ def run(service, runtime, home):
             call('/users/me',status=403,anonymous=True)
             csrf=call('/auth/csrf')
             headers[csrf['headerName']]=csrf['token']
+            def media_test(folder):
+                token=str(uuid.uuid4())
+                url=api+'/desktop-media/'+token
+                media=folder/'测试 clip.mp4'
+                media.write_bytes(bytes(range(256))*128)
+                grant=folder/('play-1-'+token)
+                grant.write_text(str(media.stat().st_size)+'\n'+str(media),encoding='utf-8')
+                call('/desktop-media/'+token,status=403,anonymous=True)
+                with client.open(Request(url,headers={**headers,'Range':'bytes=1023-2047'}),timeout=10) as response:
+                    assert response.status==206 and response.headers['Content-Type']=='video/mp4'
+                    assert response.read()==media.read_bytes()[1023:2048]
+                media.write_bytes(b'changed')
+                call('/desktop-media/'+token,status=404)
+                grant.unlink()
+                call('/desktop-media/'+token,status=404)
+            if verify_media: media_test(Path(home))
             yield call
         finally:
             proc.stdin.close()
@@ -54,7 +72,7 @@ def check(service, sample):
         'mac-aarch64' if platform.machine()=='arm64' else 'mac-x64')
     lite = (service/'lite').exists()
     with tempfile.TemporaryDirectory(prefix='Lingua test ') as home:
-        with run(service,runtime,home) as call:
+        with patch.dict(os.environ, LINGUA_MEDIA_GRANTS=home), run(service,runtime,home,verify_media=True) as call:
             call('/users/me/preferences',{'theme':'dark'},'PATCH')
             for path in ('/documents','/agent/chats','/practice/rounds'):
                 call(path,status=404 if lite else None)
@@ -81,7 +99,7 @@ def check(service, sample):
                     mode='ASR',options=dict(engine='WHISPER')))
                 assert completed(call,result['taskId'])['segmentCount']>0
                 assert call('/videos/2/subtitle-tracks')
-        with run(service,runtime,home) as call:
+        with patch.dict(os.environ, LINGUA_MEDIA_GRANTS=home), run(service,runtime,home,verify_media=True) as call:
             assert call('/users/me/preferences')['theme']=='dark'
             assert call('/videos/1/study-progress')['positionMs']==1000
             assert call('/study/recent')['items']

@@ -28,6 +28,8 @@ class Workspace : Form {
         };
         foreach (var key in new[]{"JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS","SPRING_APPLICATION_JSON","SPRING_CONFIG_LOCATION"})
             start.EnvironmentVariables.Remove(key);
+        media=new LocalMedia(home,Path.Combine(service,"windows-x64"));
+        start.EnvironmentVariables["LINGUA_MEDIA_GRANTS"]=media.Grants;
         child=Process.Start(start);
         child.BeginErrorReadLine();
         var ready=child.StandardOutput.ReadLineAsync();
@@ -58,29 +60,100 @@ class Workspace : Form {
             child.EnableRaisingEvents=false;
             child.StandardInput.Close();
         }
+        if(media!=null) media.Dispose();
         base.OnFormClosed(e);
     }
 
-    readonly Button check = new Button { Text="检查更新", AutoSize=true };
-    static Button ActionButton(string title, EventHandler action) {
-        var b = new Button {Text=title,AutoSize=true};
-        b.Click += action;
-        return b;
+    LocalMedia media;
+    bool checking, picking;
+    sealed class Request {
+        public string id {get;set;}
+        public string action {get;set;}
+        public string account {get;set;}
+        public string key {get;set;}
+        public string filename {get;set;}
+        public long sizeBytes {get;set;}
+        public long startMs {get;set;}
+        public long endMs {get;set;}
+        public string url {get;set;}
     }
+    bool OwnPage(string source) {
+        Uri url;
+        return Uri.TryCreate(source,UriKind.Absolute,out url) &&
+            url.GetLeftPart(UriPartial.Authority)==origin.GetLeftPart(UriPartial.Authority);
+    }
+    async Task<object> Pick(Request request) {
+        if (picking) return null;
+        bool relink=request.action=="relink";
+        string[] paths;
+        picking=true;
+        try {
+            using(var dialog=new OpenFileDialog {
+                Title=relink ? "重新定位原文件" : "添加本地链接", Multiselect=!relink,
+                Filter=LocalMedia.Filter, CheckFileExists=true, RestoreDirectory=true
+            }) {
+                if (dialog.ShowDialog(this)!=DialogResult.OK) return null;
+                paths=dialog.FileNames;
+            }
+        } finally { picking=false; }
+        return await Task.Run<object>(() => {
+            if (relink) {
+                if(String.IsNullOrEmpty(request.filename)) throw new IOException();
+                media.Save(request.account,request.key,paths[0],request.sizeBytes,request.filename);
+                return media.Playback(request.account,request.key,request.sizeBytes);
+            }
+            var results=new System.Collections.Generic.List<object>();
+            foreach(var path in paths) {
+                var file=new FileInfo(path);
+                if(!file.Exists || file.Length==0) continue;
+                var key=Guid.NewGuid().ToString();
+                media.Save(request.account,key,path,file.Length);
+                results.Add(new {key,filename=file.Name,sizeBytes=file.Length,
+                    durationMs=paths.Length<=6 ? media.Duration(path) : null});
+            }
+            if(results.Count==0) throw new IOException();
+            return results;
+        });
+    }
+    async void HandleMessage(string source,string message) {
+        if (IsDisposed || Disposing || !OwnPage(source) || !OwnPage(view.CoreWebView2.Source)) return;
+        var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+        Request r;
+        try { r=json.Deserialize<Request>(message); } catch { return; }
+        Guid id;
+        if(r==null || !Guid.TryParseExact(r.id,"D",out id)) return;
+        object result=null;
+        string error=null;
+        try {
+            switch(r.action) {
+                case "pick": case "relink": result=await Pick(r); break;
+                case "version": result=deployed!=null; break;
+                case "update": await CheckVersion(true); break;
+                default:
+                    result=await Task.Run<object>(() => {
+                        switch(r.action) {
+                            case "playback": case "find": return media.Playback(r.account,r.key,r.sizeBytes);
+                            case "recognitionDuration": return media.Duration(media.Resolve(r.account,r.key,r.sizeBytes));
+                            case "authorizeRecognition": media.Authorize(r.account,r.key,r.sizeBytes); return true;
+                            case "extractAudio": return media.Excerpt(r.account,r.key,r.sizeBytes,r.startMs,r.endMs);
+                            case "releaseAudio": media.Release(r.account,r.url); return null;
+                            default: throw new ArgumentException();
+                        }
+                    });
+                    break;
+            }
+        } catch {
+            error=r.action=="relink" ? "名称或大小不一致，请选择原文件。" :
+                r.action=="extractAudio" ? "无法提取音轨，请确认原文件可读且含有音频。" :
+                "无法读取本地文件，请检查文件位置和权限，或手动重新定位。";
+        }
+        if (!IsDisposed && !Disposing && !view.IsDisposed && OwnPage(view.CoreWebView2.Source))
+            view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=r.id,result,error}));
+    }
+
     Workspace() {
         Text="映语"; Width=1250; Height=840;
-        var bar=new FlowLayoutPanel {Dock=DockStyle.Top, AutoSize=true};
-        bar.Controls.Add(ActionButton("后退",delegate { if(view.CanGoBack) view.GoBack(); }));
-        bar.Controls.Add(ActionButton("前进",delegate { if(view.CanGoForward) view.GoForward(); }));
-        bar.Controls.Add(ActionButton("刷新",delegate { if(view.CoreWebView2!=null) view.Reload(); }));
-        check.Click += async delegate { await CheckVersion(true); };
-        bar.Controls.Add(ActionButton("模型设置",delegate {
-            if(view.CoreWebView2!=null) view.CoreWebView2.ExecuteScriptAsync(
-                "if (window.dispatchEvent(new CustomEvent('lingua-desktop-command',{detail:'model-settings',cancelable:true}))) location.href='/settings/ai';");
-        }));
-        check.Enabled=false;
-        if(deployed!=null) bar.Controls.Add(check);
-        Controls.Add(view); Controls.Add(bar);
+        Controls.Add(view);
         Shown += async delegate {
             try {
                 Text="映语 · 正在打开资料库…";
@@ -109,6 +182,13 @@ class Workspace : Form {
                         MessageBox.Show("加载失败，请刷新或重新打开映语。","映语");
                     }
                 };
+                view.CoreWebView2.WebMessageReceived += (sender,e)=>{
+                    var source=e.Source;
+                    if(!OwnPage(source)) return;
+                    var message=e.WebMessageAsJson;
+                    // Open native dialogs after the WebView2 callback has returned.
+                    if(message.Length<=4096) BeginInvoke(new Action(()=>HandleMessage(source,message)));
+                };
                 view.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
                 if(deployed!=null) await CheckVersion(false);
             } catch(Exception ex) {
@@ -119,7 +199,8 @@ class Workspace : Form {
     }
     async Task CheckVersion(bool manual) {
         var server=deployed;
-        check.Enabled=false;
+        if(checking || server==null) return;
+        checking=true;
         try {
             using(var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false})) {
                 client.Timeout=TimeSpan.FromSeconds(10);
@@ -130,7 +211,7 @@ class Workspace : Form {
                 } else if(manual) MessageBox.Show("映语 "+Release.Version+" 已是最新桌面版。","映语");
             }
         } catch { if(manual) MessageBox.Show("无法检查更新，请确认映语服务可用后重试。","映语"); }
-        finally {check.Enabled=true;}
+        finally {checking=false;}
     }
     [STAThread] static void Main() { Application.EnableVisualStyles(); Application.Run(new Workspace()); }
 }
