@@ -26,7 +26,7 @@ const saving = ref(false)
 const selectedLevels = computed(() => levelsInCatalog.value.filter(level => levels.value.includes(level.code)).map(level=>level.name))
 onMounted(() => {
   void api<Category[]>('/dictionary/categories').then(categories=>{
-    levelsInCatalog.value=categories.filter(item=>!item.code.startsWith('TOPIC_') && !item.code.startsWith('DOMAIN_'))
+    levelsInCatalog.value=categories.filter(item=>!item.code.startsWith('TOPIC_') && !item.code.startsWith('DOMAIN_') && !item.code.startsWith('PHRASE_'))
     levelsLoaded.value=true
   }).catch(error=>{ levelError.value=errorText(error) })
 })

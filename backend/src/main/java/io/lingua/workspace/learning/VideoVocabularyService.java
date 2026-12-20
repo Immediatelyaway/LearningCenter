@@ -152,7 +152,7 @@ public class VideoVocabularyService {
     }
 
     private static boolean isTopic(String code) {
-        return code.startsWith("TOPIC_") || code.startsWith("DOMAIN_");
+        return code.startsWith("TOPIC_") || code.startsWith("DOMAIN_") || code.startsWith("PHRASE_");
     }
 
     private Map<String, Frequency> countForms(long track) {

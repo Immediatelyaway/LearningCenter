@@ -10,6 +10,7 @@ export function wordTags<T extends WordTag>(categories: readonly T[], preferred:
     ?? schoolLevels.map(code => unique.get(code)).find(tag => tag !== undefined)
   const candidates = [
     ...preferred.map(code => unique.get(code)),
+    tags.find(tag => tag.code.startsWith('PHRASE_') && tag.code !== 'PHRASE_ALL'),
     level,
     tags.find(tag => tag.code.startsWith('DOMAIN_')),
     specificTopic ?? unique.get('TOPIC_DAILY'),

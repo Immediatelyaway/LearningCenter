@@ -36,7 +36,7 @@ const pageSize = 100
 const videoBatchSize = 4
 const hasChinese = (text?: string | null): text is string => !!text && /\p{Script=Han}/u.test(text)
 const isEnglish = (language: string) => /^en(?:-|$)/i.test(language)
-const isTopic = (code: string) => code.startsWith('TOPIC_') || code.startsWith('DOMAIN_')
+const isTopic = (code: string) => code.startsWith('TOPIC_') || code.startsWith('DOMAIN_') || code.startsWith('PHRASE_')
 const normalizeWord = (word: string) => word.normalize('NFKC').replace(/’/g, "'").trim().replace(/\s+/g, ' ').toLowerCase()
 
 async function allPages<T>(read: (page: number) => Promise<Page<T>>, signal: AbortSignal) {

@@ -43,10 +43,10 @@ with ThreadingHTTPServer(('127.0.0.1',11434),Mock) as server, tempfile.Temporary
         def generate(word,status=None):
             return call('/dictionary/generate',dict(word=word,language='en',modelId=model['id']),status=status)
         assert generate('go')['lemma']=='go' and not calls
-        saved=generate('steer clear of')
-        assert 'steer clear of' in calls[0]
+        saved=generate('steer well clear of these test hazards')
+        assert 'steer well clear of these test hazards' in calls[0]
         assert len(saved['senses'])==2 and saved['source']['name']=='AI 补词'
-        assert generate('STEER  clear of')['id']==saved['id'] and len(calls)==1
+        assert generate('STEER  well clear of these test hazards')['id']==saved['id'] and len(calls)==1
         path='/agent/subtitle-lessons'
         call('/library/local-files',dict(key='a2d73189-6236-4930-b55f-921875291423',filename='test.mp4',sizeBytes=1000,durationMs=9000))
         line=dict(videoId='1',startMs=1234,learningText='Steer clear of trouble.',nativeText='远离麻烦。',focus='steer clear of')
@@ -69,7 +69,7 @@ with ThreadingHTTPServer(('127.0.0.1',11434),Mock) as server, tempfile.Temporary
         generate('notaterm',400)
         assert call('/dictionary/search?q=notaterm&match=EXACT')['total']==0
     with run(svc,runtime,home) as call:
-        assert call('/dictionary/search?q=steer%20clear%20of&match=EXACT')['items'][0]==saved
+        assert call('/dictionary/search?q=steer%20well%20clear%20of%20these%20test%20hazards&match=EXACT')['items'][0]==saved
         assert call(path)[0]['lesson']==lesson
         assert call(favorites,{})['id']==doc['id']
         lines=call('/documents/'+doc['id'])['content']['doc']['content']

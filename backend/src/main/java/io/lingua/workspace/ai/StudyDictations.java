@@ -57,7 +57,7 @@ class StudyDictations {
 
     private List<Level> levels() {
         return dictionary.categories().stream()
-                .filter(c -> !c.code().startsWith("DOMAIN_") && !c.code().startsWith("TOPIC_"))
+                .filter(c -> !c.code().startsWith("DOMAIN_") && !c.code().startsWith("TOPIC_") && !c.code().startsWith("PHRASE_"))
                 .map(c -> new Level(c.code(),c.name())).toList();
     }
 

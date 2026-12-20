@@ -195,6 +195,8 @@ let generation = 0
 let capabilityRequest = 0
 let segmentGeneration = 0
 let lookupGeneration = 0
+let refreshPhraseLookup = 0
+const waitingForPhrase = ref(false)
 let favoriteTermsRequest = 0
 let mediaTaskId = ''
 let saveTimer = 0
@@ -879,6 +881,8 @@ onMounted(() => {
   window.addEventListener('blur',shareScene)
 })
 onBeforeUnmount(() => {
+  clearTimeout(refreshPhraseLookup)
+  lookupGeneration++
   window.removeEventListener('blur',shareScene)
   if(document.hasFocus()) shareScene()
   if (!savedForPlan) leave()
@@ -911,14 +915,22 @@ async function lookup(raw: string, row: StudyCue, event: MouseEvent) {
   await fetchLookup(word)
 }
 async function fetchLookup(word: string) {
+  clearTimeout(refreshPhraseLookup)
+  waitingForPhrase.value = false
   const request = ++lookupGeneration
   lookupText.value = word
   entry.value = undefined; savedWordId.value = undefined; loadingWord.value = true
   try {
     const language = lookupLanguage.value
-    const response = await api<Page<Entry>>('/dictionary/search' + query({ q: word, language, match: 'EXACT', size: 5 }))
+    const response = await api<Page<Entry> & {phraseImport?:string}>('/dictionary/search' + query({ q: word, language, match: 'EXACT', size: 5 }))
     if (request !== lookupGeneration) return
     entry.value = response.items[0]
+    if (!entry.value && word.includes(' ') && response.phraseImport==='IMPORTING') {
+      waitingForPhrase.value = true
+      refreshPhraseLookup = window.setTimeout(()=>{
+        if (lookupOpen.value && request===lookupGeneration && !entry.value) void fetchLookup(word)
+      },2500)
+    }
     const savedId = await lookupWordFavorite({ entryId:entry.value?.id,lemma:entry.value?.lemma || word,language })
     if (request === lookupGeneration) savedWordId.value = savedId
   } catch (error) { if (request === lookupGeneration) notices.failed(error) }
@@ -1655,8 +1667,9 @@ function highlight(text: string) {
       <div class="word-popover-heading"><h3>{{ entry?.lemma || lookupText }}</h3><UiButton variant="icon" :title="pronunciationBusy ? '正在发音' : '发音'" :aria-label="pronunciationBusy ? '正在发音' : '发音'" :disabled="pronunciationBusy" @click="audioWord" ><Volume2 :size="17" /></UiButton><UiButton variant="icon" title="关闭查词" aria-label="关闭查词" @click="closeLookup(true)"><X :size="16" /></UiButton></div>
       <template v-if="lookupText.length<=200">
       <p v-if="loadingWord" class="muted">正在查询…</p><template v-else-if="entry"><small v-if="entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified">{{ entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified }}</small><p v-for="(sense,index) in entry.senses.slice(0,2)" :key="index" class="word-sense-preview">{{ formatPartOfSpeech(sense.partOfSpeech) }} {{ sense.definitionNative || sense.definitionLearning }}</p></template><template v-else>
-        <p class="muted">词库暂未收录</p>
-        <GenerateWord :word="lookupText" :language="lookupLanguage" :sentence="context?.learningText" @saved="entry=$event; nextTick(positionLookup)" />
+        <p v-if="waitingForPhrase" class="muted">正在导入英语短语，稍后自动重查…</p>
+        <p v-else class="muted">词库暂未收录</p>
+        <GenerateWord v-if="!waitingForPhrase" :word="lookupText" :language="lookupLanguage" :sentence="context?.learningText" @saved="entry=$event; nextTick(positionLookup)" />
       </template>
       </template>
       <div class="word-popover-actions">

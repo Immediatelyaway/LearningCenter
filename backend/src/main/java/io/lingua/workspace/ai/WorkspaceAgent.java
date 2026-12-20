@@ -2041,7 +2041,7 @@ class WorkspaceAgent implements TaskHandler {
         var levels = new TreeMap<String,Integer>();
         for (var word : vocabulary.words()) {
             for (var code : word.tagCodes()) {
-                if (!code.startsWith("TOPIC_") && !code.startsWith("DOMAIN_")) levels.merge(code,1,Integer::sum);
+                if (!code.startsWith("TOPIC_") && !code.startsWith("DOMAIN_") && !code.startsWith("PHRASE_")) levels.merge(code,1,Integer::sum);
             }
         }
         var details = json.createObjectNode().put("videoId",Long.toString(id)).put("trackId",vocabulary.trackId())

@@ -35,7 +35,8 @@ const page=ref(1)
 const dictionaryColumns=['词条','释义','操作'] as const
 const dictionaryWidths=ref([200,360,106])
 const size=25
-const entries=ref<Page<Entry>>({items:[],total:0})
+type SearchResults = Page<Entry> & { phraseImport?: 'IMPORTING'|'READY'|'FAILED' }
+const entries=ref<SearchResults>({items:[],total:0})
 const favorites=ref(new Set<string>())
 const dictionaryError=ref('')
 const savingFavorite=ref(false)
@@ -46,11 +47,17 @@ const detailsTrigger=ref<HTMLElement>()
 const searchInput=ref<HTMLInputElement>()
 const resultsScroller=ref<HTMLElement>()
 let dictionaryDebounce=0
+let refreshImport=0
 let request:AbortController|undefined
 const popularCategories=computed(()=>['cet4','cet6','ielts','toefl'].flatMap(code=>{
   const item=categories.value.find(value=>value.code.toLowerCase()===code)
   return item ? [item] : []
 }))
+const phraseCategories=computed(()=>['PHRASE_ALL','PHRASE_DAILY','PHRASE_VERB','PHRASE_GENERAL','PHRASE_TERM'].flatMap(code=>{
+  const item=categories.value.find(value=>value.code===code)
+  return item ? [item] : []
+}))
+const phraseFilter=computed(()=>dictionaryCategory.value.length===1 ? dictionaryCategory.value[0] : '')
 const browsingDictionary=computed(()=>!!(dictionaryQuery.value || dictionaryCategory.value.length))
 const dictionaryResults=computed(()=>{
   const search=dictionaryQuery.value.normalize('NFKC').toLowerCase()
@@ -63,10 +70,11 @@ const dictionaryResults=computed(()=>{
 function chooseCategory(code: string) {
   dictionaryCategory.value=code ? [code] : []
 }
-async function load() {
+async function load(refresh=false) {
+  clearTimeout(refreshImport)
   request?.abort()
   const next=request=new AbortController()
-  resultsScroller.value?.scrollTo(0,0)
+  if (!refresh) resultsScroller.value?.scrollTo(0,0)
   busy.value=true
   dictionaryError.value=''
   try {
@@ -75,9 +83,10 @@ async function load() {
       favorites.value=new Set()
     }
     else {
-      const result = await api<Page<Entry>>('/dictionary/search'+query({q:dictionaryQuery.value,category:dictionaryCategory.value.join(','),match:match.value,language:'en',page:page.value,size}),{signal:next.signal})
+      const result = await api<SearchResults>('/dictionary/search'+query({q:dictionaryQuery.value,category:dictionaryCategory.value.join(','),match:match.value,language:'en',page:page.value,size}),{signal:next.signal})
       if (next.signal.aborted) return
       entries.value = result
+      if (result.phraseImport==='IMPORTING') refreshImport=window.setTimeout(()=>void load(true),3000)
       const ids = result.items.map(entry => entry.id).join(',')
       const saved = ids ? await api<string[]>('/wordbook/favorites'+query({entryIds:ids}),{signal:next.signal}) : []
       if (!next.signal.aborted) favorites.value = new Set(saved)
@@ -109,9 +118,9 @@ watch(()=>route.query.q,value=>{
   submitDictionarySearch(true)
 })
 watch([dictionaryQuery,dictionaryCategory,match],()=>{page.value=1})
-watch([dictionaryQuery,dictionaryCategory,match,page],load,{immediate:true})
+watch([dictionaryQuery,dictionaryCategory,match,page],()=>load(),{immediate:true})
 onMounted(()=>{void api<Category[]>('/dictionary/categories').then(result=>{categories.value=result}).catch(notices.failed)})
-onUnmounted(()=>{clearTimeout(dictionaryDebounce);request?.abort()})
+onUnmounted(()=>{clearTimeout(dictionaryDebounce);clearTimeout(refreshImport);request?.abort()})
 function open(entry:Entry, event:MouseEvent) {
   showing.value=entry
   detailsTrigger.value=event.currentTarget as HTMLElement
@@ -155,6 +164,14 @@ async function favorite(entry:Entry) {
         <WordCategoryPicker v-model="dictionaryCategory" :categories="categories" label="词表筛选" />
       </div>
     </form>
+    <div v-if="phraseCategories.length" class="phrase-shortcuts" role="group" aria-label="短语与搭配">
+      <UiButton v-for="item in phraseCategories" :key="item.code" size="small"
+        :variant="phraseFilter===item.code ? 'primary' : 'ghost'" :aria-pressed="phraseFilter===item.code"
+        @click="chooseCategory(phraseFilter===item.code ? '' : item.code)">{{ item.name }}</UiButton>
+      <UiButton v-if="phraseFilter.startsWith('PHRASE_')" variant="ghost" size="small" @click="chooseCategory('')"><X :size="13"/> 清除筛选</UiButton>
+    </div>
+    <p v-if="entries.phraseImport==='IMPORTING'" class="dictionary-count muted" role="status">正在导入英语短语，结果会自动刷新…</p>
+    <p v-else-if="entries.phraseImport==='FAILED'" class="dictionary-count muted" role="status">部分短语未能导入，下次启动服务时会继续。</p>
     <p v-if="busy && !entries.items.length" class="loading-label muted" role="status">正在读取词汇…</p>
     <template v-else-if="dictionaryError">
       <EmptyState :icon="BookOpen" title="暂时无法查询" :message="dictionaryError"><UiButton @click="load()">重试</UiButton></EmptyState>
@@ -166,13 +183,13 @@ async function favorite(entry:Entry) {
         </div>
       </EmptyState>
     </template>
-    <template v-else-if="!entries.items.length">
+    <template v-else-if="!entries.items.length && entries.phraseImport!=='IMPORTING'">
       <EmptyState :icon="Search" title="没有找到词条" :message="dictionaryCategory.length ? '尝试在全部词表中查询。' : '可以换一个词形或缩短释义关键词。'">
         <UiButton v-if="dictionaryCategory.length" @click="chooseCategory('')">搜索全部词表</UiButton>
         <GenerateWord v-else-if="match!=='MEANING' && /[a-z]/i.test(dictionaryQuery)" :word="dictionaryQuery" language="en" @saved="load()" />
       </EmptyState>
     </template>
-    <template v-else>
+    <template v-else-if="entries.items.length">
       <p class="dictionary-count muted" role="status">{{ entries.total.toLocaleString('zh-CN') }} 个词条</p>
       <div ref="resultsScroller" class="table-wrap vocab-results" tabindex="0" role="region" aria-label="词典结果表格" :aria-busy="busy">
         <table class="data-table workspace-table dictionary-results" aria-label="词库搜索结果" :style="tableWidth(dictionaryWidths)">
@@ -218,6 +235,8 @@ async function favorite(entry:Entry) {
 .vocab-search > svg { flex-shrink:0; }
 .dictionary-toolbar .vocab-search { flex-basis:300px; max-width:620px; }
 .dictionary-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.phrase-shortcuts { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin:0 0 12px; }
+.phrase-shortcuts button { min-height:32px; padding-inline:10px; }
 .dictionary-count { margin:0 0 8px; font-size:.84rem; font-variant-numeric:tabular-nums; }
 .dictionary-results td { padding-block:8px; vertical-align:middle; white-space:normal; }
 .dictionary-word { color:var(--text); display:grid; justify-items:start; gap:2px; min-width:0; padding:3px 0; text-align:left; }

@@ -319,7 +319,7 @@ class WorkspaceStudyActions {
         var matched = new LinkedHashSet<String>();
         for (String requestedName : requested) {
             if (requestedName == null) throw invalid("词表或主题名称不完整。");
-            var category = categories.stream().filter(item -> topics == (item.code().startsWith("TOPIC_") || item.code().startsWith("DOMAIN_")))
+            var category = categories.stream().filter(item -> topics == (item.code().startsWith("TOPIC_") || item.code().startsWith("DOMAIN_") || item.code().startsWith("PHRASE_")))
                     .filter(item -> item.code().equalsIgnoreCase(levelCode(requestedName)) || item.name().equals(requestedName.strip()))
                     .findFirst().orElseThrow(() -> invalid("没有找到「" + requestedName + "」对应的" + (topics ? "主题。" : "词表。")));
             matched.add(category.code());

@@ -1,17 +1,24 @@
 package io.lingua.workspace.vocabulary;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DirtiesContext
 @SpringBootTest
@@ -31,6 +38,36 @@ class DictionarySearchIntegrationTest {
     @Autowired JdbcClient jdbc;
 
     @Test
+    void resumesPhraseImportsAndPreservesExistingEntries(@Autowired JdbcTemplate db,
+                                                        @Autowired TransactionTemplate tx) throws IOException {
+        var importer = new PhraseDictionaryImporter(db, tx);
+        var categories = importer.ensureCategories();
+        assertThat(importer.ensureCategories()).isEqualTo(categories);
+        var source = new PhraseDictionaryImporter.Source("短语测试", "1", null, "测试");
+        var rows = new StringBuilder("Good  morning\t不应覆盖原释义\tPHRASE_DAILY\n");
+        for (int i = 0; i < 499; i++) rows.append("phrase ").append(i).append("\t测试\tPHRASE_TERM\n");
+        var invalid = new ByteArrayResource((rows + "broken\n").getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> importer.importPhrases(source, invalid, categories)).isInstanceOf(IOException.class);
+        assertThat(db.queryForObject("SELECT metadata_json->>'$.rows' FROM vocabulary_source WHERE name='短语测试'",
+                Integer.class)).isEqualTo(500);
+        var complete = new ByteArrayResource((rows + "steer clear of\t避开\tPHRASE_VERB\n").getBytes(StandardCharsets.UTF_8));
+        importer.importPhrases(source, complete, categories);
+        importer.importPhrases(source, invalid, categories); // completed versions never read the TSV again
+        assertThat(dictionary.search("", "en", "PHRASE_ALL", "SMART", 1, 10).total()).isEqualTo(501);
+        assertThat(dictionary.search("good morning", "en", "PHRASE_DAILY", "EXACT", 1, 10).items())
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.id()).isEqualTo("8");
+                    assertThat(entry.senses()).extracting(DictionaryService.Sense::definitionNative).containsExactly("早上好");
+                });
+        assertThat(dictionary.search("steer clear of", "en", "PHRASE_VERB", "EXACT", 1, 10).items())
+                .singleElement().satisfies(entry -> {
+                    assertThat(entry.entryType()).isEqualTo("phrase");
+                    assertThat(entry.source().name()).isEqualTo("短语测试");
+                    assertThat(entry.senses()).extracting(DictionaryService.Sense::definitionNative).containsExactly("避开");
+                });
+    }
+
+    @Test
     void findsHeadwordsAndVariantsThroughIndexedSearch() {
         var exact = dictionary.search("ＣＨＡＬＬＥＮＧＥＳ", "en", null, "EXACT", 1, 24);
         assertThat(exact.total()).isEqualTo(1);
@@ -42,6 +79,55 @@ class DictionarySearchIntegrationTest {
             assertThat(lexeme.lemma()).isEqualTo("challenge");
             assertThat(lexeme.forms()).contains("challenges", "challenged");
         });
+    }
+
+    @Test
+    @Transactional
+    void matchesOnlyKnownVerbInflectionsWithTheSamePhraseTail() {
+        for (String lemma : java.util.List.of("look", "run", "steer", "look forward to", "run out of", "steer away from",
+                "look back", "looking back", "looking back again", "context menu")) {
+            jdbc.sql("""
+                    INSERT INTO dictionary_entry(language,lemma,normalized_lemma,source_id,metadata_json)
+                    VALUES ('en',:lemma,:lemma,1,JSON_OBJECT())
+                    """).param("lemma", lemma).update();
+        }
+        jdbc.sql("""
+                INSERT INTO dictionary_form(entry_id,form,normalized_form,form_type,source_id)
+                SELECT id,'looking','looking','i',1 FROM dictionary_entry WHERE normalized_lemma='look'
+                UNION ALL SELECT id,'ran','ran','过去式',1 FROM dictionary_entry WHERE normalized_lemma='run'
+                UNION ALL SELECT id,'steered','steered','past',1 FROM dictionary_entry WHERE normalized_lemma='steer'
+                UNION ALL SELECT id,'steered','steered','d',1 FROM dictionary_entry WHERE normalized_lemma='steer'
+                UNION ALL SELECT id,'steers','steers','3',1 FROM dictionary_entry WHERE normalized_lemma='steer'
+                """).update();
+        assertThat(dictionary.search("LOOKING　forward to", "en", null, "EXACT", 1, 5).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("look forward to");
+        assertThat(dictionary.search("ran out of", "en", null, "SMART", 1, 5).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("run out of");
+        for (String form : java.util.List.of("steered away from", "steers away from")) {
+            assertThat(dictionary.search(form, "en", null, "EXACT", 1, 5).items())
+                    .extracting(DictionaryService.Entry::lemma).containsExactly("steer away from");
+        }
+        assertThat(dictionary.search("looking back", "en", null, "SMART", 1, 5).items())
+                .extracting(DictionaryService.Entry::lemma).containsExactly("looking back", "look back", "looking back again");
+        assertThat(dictionary.identity(null, "en", "ran out of").lemma()).isEqualTo("run out of");
+        assertThat(dictionary.search("ran out", "en", null, "EXACT", 1, 5).total()).isZero();
+        assertThat(dictionary.search("contexts menu", "en", null, "EXACT", 1, 5).total()).isZero();
+        assertThat(dictionary.search("ran out of", "en", "CET4", "EXACT", 1, 5).total()).isZero();
+    }
+
+    @Test
+    void resolvesLemmaKeysAcrossBatchBoundariesAndKeepsLanguagesSeparate() {
+        var words = new java.util.ArrayList<>(java.util.List.of("challenge", "challenged"));
+        while (words.size() < 500) words.add("missing" + words.size());
+        words.add("evidence");
+        var candidates = dictionary.corpusLemmaCandidates(words, "en");
+        assertThat(candidates.get("challenged")).containsExactly("challenge");
+        assertThat(candidates.get("evidence")).containsExactly("evidence");
+        assertThat(dictionary.categoriesForLemmas(words, "en")).containsOnlyKeys("challenge", "evidence");
+        assertThat(dictionary.chineseDefinitionsForLemmas(words, "en")).containsOnlyKeys("challenge", "evidence");
+        assertThat(dictionary.corpusLemmaCandidates(words, "fr")).isEmpty();
+        assertThat(dictionary.categoriesForLemmas(words, "fr")).isEmpty();
+        assertThat(dictionary.chineseDefinitionsForLemmas(words, "fr")).isEmpty();
     }
 
     @Test
