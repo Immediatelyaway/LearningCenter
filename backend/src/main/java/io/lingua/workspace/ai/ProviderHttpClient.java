@@ -72,6 +72,7 @@ class ProviderHttpClient {
         }
 
         @Override public long retryAfterSeconds() { return wait; }
+        boolean mayRejectStreaming() { return remote==400 || remote==422 || remote==501; }
         boolean payloadTooLarge() { return remote == 413; }
         boolean retryable() { return Set.of(408, 425, 500, 502, 503, 504).contains(remote); }
     }

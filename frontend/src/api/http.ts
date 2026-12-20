@@ -27,7 +27,7 @@ export async function csrfHeaders() {
   return csrf ? { [csrf.headerName]: csrf.token } : {}
 }
 
-type Options = Omit<RequestInit, 'body'> & { body?: unknown; announceUnauthorized?: boolean }
+type Options = Omit<RequestInit, 'body'> & { body?: unknown; announceUnauthorized?: boolean; onDelta?: (text:string)=>void }
 type LocalTransport = (path:string, options:Options) => Promise<unknown>
 let localTransport:LocalTransport | undefined
 export function installLocalTransport(transport:LocalTransport) { localTransport=transport }
@@ -39,7 +39,7 @@ export async function api<T = void>(path: string, options: Options = {}, recover
     options.signal?.throwIfAborted()
     return result as T
   }
-  const { body, method = 'GET', announceUnauthorized = true, ...init } = options
+  const { body, method = 'GET', announceUnauthorized = true, onDelta, ...init } = options
   const headers = new Headers(init.headers)
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     Object.entries(await csrfHeaders()).forEach(([key, value]) => headers.set(key, value))
@@ -49,6 +49,27 @@ export async function api<T = void>(path: string, options: Options = {}, recover
   const response = await fetch(apiPath(path), { ...init, credentials: 'same-origin', method, headers,
     body: body == null ? undefined : raw ? body : JSON.stringify(body) })
   if (response.status === 204) return undefined as T
+  if (response.ok && onDelta && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    if (!response.body) throw new Error('服务没有返回讲解内容。')
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let remaining=''
+    try {
+      while (true) {
+        const {done,value}=await reader.read()
+        if (done) throw new Error('讲解连接中断，请重试。')
+        remaining+=value
+        const rows=remaining.split('\n')
+        remaining=rows.pop()!
+        for (const row of rows) {
+          if (!row.trim()) continue
+          const event=JSON.parse(row)
+          if (event.error) throw new Error(event.error)
+          if (typeof event.delta==='string') onDelta(event.delta)
+          if (event.result) return event.result as T
+        }
+      }
+    } finally { await reader.cancel().catch(()=>{}) }
+  }
   const isJson = response.headers.get('content-type')?.includes('json')
   const result = isJson ? await response.json() : null
   if (!response.ok) {

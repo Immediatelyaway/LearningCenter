@@ -106,6 +106,7 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
     }},configurable:true})
   })
   const chat={id:'8',title:'创建两套题',approval:'CHANGES',strength:'BALANCED',modelId:'7',busy:false}
+  const collected:string[]=[]
   const practices=['第一课','第二课'].map((title,i)=>({title,questionCount:2,practiceRoundId:String(i+1)}))
   await page.route('**/api/v1/**',async r=>{
     const path=new URL(r.request().url()).pathname.slice(7)
@@ -116,6 +117,12 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
       case '/auth/csrf':data={token:'test',headerName:'X-CSRF'};break
       case '/folders/tree':data={rootId:'1',items:[]};break
       case '/agent/models':data={items:[{id:'7',label:'mock'}]};break
+      case '/documents/favorites':{
+        const text=r.request().postDataJSON().text
+        if(text) collected.push(text)
+        data={id:'10',title:'收藏文档'}
+        break
+      }
       case '/agent/chats/8':data={chat,messages:[
         {role:'USER',id:'1',text:chat.title,createdAt:'2026-01-01T00:00:00Z'},
         {role:'ASSISTANT',id:'2',text:'已创建两套自测',createdAt:'2026-01-01T00:00:01Z',details:{tool:'CREATE_PRACTICE',practices}},
@@ -130,6 +137,19 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
   await expect(page.locator('.desktop-tabs')).toBeVisible()
   const inset=await heading.evaluate(el=>el.getBoundingClientRect().left-el.closest('header')!.getBoundingClientRect().left)
   expect(inset).toBeGreaterThanOrEqual(16)
+  const reply=page.locator('.agent-reply .agent-markdown p').first()
+  await reply.evaluate(el=>{
+    const range=document.createRange()
+    const node=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.textContent?.includes("两套自测")?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP}).nextNode()!
+    range.setStart(node,3)
+    range.setEnd(node,7)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+  })
+  await page.getByRole('button',{name:'收藏选段'}).click()
+  await expect.poll(()=>collected).toEqual(['两套自测'])
+  await expect(page.getByRole('button',{name:'收藏文档',exact:true})).toBeVisible()
   const links=page.locator('a.agent-reference')
   await expect(links).toHaveCount(2)
   for (const [index,title] of ['第一课','第二课'].entries()) {

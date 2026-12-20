@@ -271,7 +271,7 @@ const shownFiles=computed(()=>allFiles.value ? props.message.attachments : props
       </div>
     </details>
     <template v-else>
-      <AgentMarkdown v-if="message.text" :text="message.text" />
+      <AgentMarkdown collectible v-if="message.text" :text="message.text" />
       <AgentSubtitleFiles v-if="details.subtitleFiles" :rows="details.subtitleFiles" />
       <AgentDocumentCard v-if="markdown && chatId" :chat-id="chatId" :message-id="message.id" :title="documentTitle" :markdown="markdown" />
       <AgentQuotes :cues="cues" :notes="referencedText" />

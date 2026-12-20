@@ -27,6 +27,8 @@ public class DesktopSql {
                 org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, lessons);
                 var dictation = new org.springframework.core.io.ClassPathResource("db/migration/V34__study_dictation.sql");
                 org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, dictation);
+                var favorites = new org.springframework.core.io.ClassPathResource("db/migration/V35__favorite_document.sql");
+                org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, favorites);
                 for (String name : List.of("extractValue","containsJson","quoteJson","arraySize","removeKey","setKey","answerCount"))
                     st.execute("CREATE ALIAS IF NOT EXISTS " + name + " FOR 'io.lingua.embedded.DesktopSql." + name + "'");
             }

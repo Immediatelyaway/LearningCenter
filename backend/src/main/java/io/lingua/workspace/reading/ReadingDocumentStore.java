@@ -3,6 +3,7 @@ package io.lingua.workspace.reading;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lingua.workspace.common.ApiException;
 import io.lingua.workspace.library.LibraryService;
@@ -97,6 +98,47 @@ public class ReadingDocumentStore {
             throw ApiException.conflict("DOCUMENT_REVISION_CONFLICT", "这份文档已在其他窗口更新，请先保留当前修改再加载新版本。");
         }
         return saved(user, id, summary ? null : input.content());
+    }
+
+    // All tabs for one account share an identity independent of the editable title.
+    @Transactional
+    public Document favorite(long user, String selection) {
+        if (selection!=null && (selection.isBlank() || selection.length()>32000))
+            throw ApiException.badRequest("INVALID_SELECTION","请选取 1 至 32000 字的回复内容。");
+        library.lockUser(user);
+        var existing=jdbc.sql("""
+                SELECT d.id FROM favorite_document f JOIN reading_document d ON d.id=f.document_id
+                WHERE f.user_id=? AND d.user_id=? AND d.deleted_at IS NULL FOR UPDATE
+                """).params(user,user).query(Long.class).optional();
+        if (existing.isEmpty()) {
+            var initial=json.createObjectNode().put("version",1);
+            initial.putObject("doc").put("type","doc").putArray("content");
+            for (String field:List.of("notes","words","translations")) initial.putArray(field);
+            if (selection!=null) append(initial,selection);
+            else initial.withObject("/doc").withArray("content").addObject().put("type","paragraph");
+            var fresh=create(user,new Create(library.rootId(user),"收藏文档","BLANK",initial),true);
+            jdbc.sql("DELETE FROM favorite_document WHERE user_id=?").param(user).update();
+            jdbc.sql("INSERT INTO favorite_document(user_id,document_id) VALUES (?,?)")
+                    .params(user,Long.valueOf(fresh.id())).update();
+            return fresh;
+        }
+        long id=existing.get();
+        if (selection==null) return saved(user,id,null);
+        var current=read(user,id);
+        var content=(ObjectNode)current.content();
+        append(content,selection);
+        return update(user,id,new Update(current.title(),current.revision(),content),true);
+    }
+
+    private void append(ObjectNode content,String selection) {
+        var blocks=content.withObject("/doc").withArray("content");
+        if (blocks.size()==1 && "paragraph".equals(blocks.get(0).path("type").asText())
+                && blocks.get(0).path("content").isEmpty() && !blocks.get(0).has("attrs")) blocks.remove(0);
+        if (!blocks.isEmpty()) blocks.addObject().put("type","horizontalRule");
+        selection.strip().lines().forEach(line->{
+            var paragraph=blocks.addObject().put("type","paragraph");
+            if (!line.isEmpty()) paragraph.putArray("content").addObject().put("type","text").put("text",line);
+        });
     }
 
     void delete(long user, long id) {

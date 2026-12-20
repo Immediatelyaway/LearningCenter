@@ -24,6 +24,13 @@ class ReadingDocumentController {
         return documents.list(Auth.userId(principal));
     }
 
+    record Favorite(String text) {}
+
+    @PostMapping("/favorites")
+    ReadingDocumentStore.Document favorite(Principal principal, @RequestBody Favorite request) {
+        return documents.favorite(Auth.userId(principal),request.text());
+    }
+
     @GetMapping("/{id}")
     ReadingDocumentStore.Document read(Principal principal, @PathVariable long id) {
         return documents.read(Auth.userId(principal), id);

@@ -31,6 +31,8 @@ def run(service, runtime, home, verify_media=False):
                         for cookie in response.headers.get_all('Set-Cookie') or []:
                             if cookie.startswith('LINGUA_SESSION='):
                                 headers['Cookie']+='; '+cookie.split(';')[0]
+                        if response.headers.get_content_type() == 'application/x-ndjson':
+                            return [json.loads(line) for line in response]
                         return json.loads(response.read() or '{}').get('data')
                 except HTTPError as e:
                     if e.code != status: raise AssertionError((path,e.code,e.read()[:150])) from e

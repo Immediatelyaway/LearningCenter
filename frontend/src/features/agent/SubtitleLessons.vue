@@ -72,7 +72,7 @@ async function remove(){
         <p class="muted">{{ active.lesson.line.nativeText }}</p>
         <RouterLink v-if="active.available" class="bare-link" :to="locationOf(active.lesson)">{{ active.lesson.title }} · {{ timestamp(active.lesson.line.startMs) }} ↗</RouterLink>
         <p v-if="active.lesson.question">{{ active.lesson.question }}</p>
-        <AgentMarkdown :text="active.lesson.answer"/>
+        <AgentMarkdown collectible :text="active.lesson.answer"/>
       </article>
     </UiDialog>
     <UiDialog :model-value="!!removing" @update:model-value="removing=undefined" title="删除讲解" :busy="busy">

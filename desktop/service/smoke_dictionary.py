@@ -12,6 +12,18 @@ class Mock(BaseHTTPRequestHandler):
         calls.append(req['messages'][0]['content'])
         content=dict(senses=[dict(pos='phr.',meaning='避开'),dict(pos='phr.',meaning='与…保持距离')])
         if 'notaterm' in calls[-1]: content=dict(senses=[])
+        if 'as far as' in calls[-1]:
+            assert 'concerned, this works' in calls[-1]
+            content=dict(senses=[dict(pos='phr.',meaning='就我而言')]) if '请翻译字幕' in calls[-1] else dict(senses=[])
+        if req.get('stream'):
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.end_headers()
+            for part in ['选段', '讲解']:
+                obj=dict(choices=[dict(delta=dict(content=part))])
+                self.wfile.write(('data: '+json.dumps(obj)+'\n\n').encode())
+            self.wfile.write(b'data: [DONE]\n\n')
+            return
         if '举一反三' in calls[-1]:
             assert 'steer clear of' in calls[-1] and 'trouble' in calls[-1]
             content='## 重点表达\n避开，远离。'
@@ -43,11 +55,27 @@ with ThreadingHTTPServer(('127.0.0.1',11434),Mock) as server, tempfile.Temporary
         call(path,lesson)
         call(path,lesson)
         assert len(call(path))==1
+        events=call(path+'/explain?stream=true',dict(line=line,question='',modelId=model['id']))
+        assert ''.join(e.get('delta','') for e in events)=='选段讲解', events
+        assert events[-1]['result']['answer']=='选段讲解'
+        phrase=call('/dictionary/generate',dict(word='as far as I am concerned, this works',
+            sentence='Well, as far as I am concerned, this works today.', language='en',modelId=model['id']))
+        assert phrase['senses'][0]['definitionNative']=='就我而言'
+        favorites='/documents/favorites'
+        doc=call(favorites,{})
+        assert doc['title']=='收藏文档' and call(favorites,{})['id']==doc['id']
+        for text in ['First quote','Second quote\n第三行']:
+            assert call(favorites,dict(text=text))['id']==doc['id']
         generate('notaterm',400)
         assert call('/dictionary/search?q=notaterm&match=EXACT')['total']==0
     with run(svc,runtime,home) as call:
         assert call('/dictionary/search?q=steer%20clear%20of&match=EXACT')['items'][0]==saved
         assert call(path)[0]['lesson']==lesson
+        assert call(favorites,{})['id']==doc['id']
+        lines=call('/documents/'+doc['id'])['content']['doc']['content']
+        assert [line['content'][0]['text'] for line in lines if line['type']=='paragraph']==['First quote','Second quote','第三行']
+        call('/documents/'+doc['id'],method='DELETE')
+        assert call(favorites,dict(text='new'))['id']!=doc['id']
         call(path+'/'+lesson['id'],method='DELETE')
         assert not call(path)
         print('PASS persistence, duplicate, invalid, existing')

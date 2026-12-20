@@ -128,7 +128,7 @@ defineExpose({annotate:()=>send('ANNOTATE')})
             @click="emit('jump',turn.passage.pos,turn.passage.text,turn.passage.from)">{{ turn.passage.text }}</button>
         </AgentUserMessage>
         <article v-if="turn.response" class="agent-reply">
-          <AgentMarkdown :text="turn.response" />
+          <AgentMarkdown collectible :text="turn.response" />
           <footer>
             <UiButton variant="ghost" size="small" :disabled="turn.saved" @click="save(turn)">
               <Check v-if="turn.saved" :size="14" /><NotebookPen v-else :size="14" />{{ turn.saved ? '已保存' : turn.passage ? '保存批注' : '存入笔记' }}
