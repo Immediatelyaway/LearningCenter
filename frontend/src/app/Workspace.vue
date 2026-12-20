@@ -310,5 +310,5 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
 .workspace-main-agent.workspace-main-collapsed { --agent-heading-start:60px; }
 .workspace-main:has(.desktop-tabs) .sidebar-expand { position:absolute; left:5px; top:2px; margin:0; width:30px; height:30px; z-index:3 }
 .workspace-main-collapsed :deep(.desktop-tabs) { padding-left:40px }
-.workspace-main-agent:has(.desktop-tabs) { --agent-heading-start:0px }
+.workspace-main-agent:has(.desktop-tabs) { --agent-heading-start:clamp(16px, 2vw, 30px) }
 </style>

@@ -260,6 +260,16 @@ public class PracticeDrawService {
         }
         var deck = new ArrayList<>(unique.values());
         Collections.shuffle(deck);
+        // A small mixed set should include both kinds when both are available.
+        if (requested>=2 && deck.size()>1 && settings.sources().contains("FAVORITE_WORDS")
+                && settings.sources().contains("FAVORITE_LINES")) {
+            for(int index=1;index<deck.size();index++){
+                if(!deck.get(index).kind().equals(deck.getFirst().kind())){
+                    Collections.swap(deck,1,index);
+                    break;
+                }
+            }
+        }
         var result = new ArrayList<Question>();
         var seenPrompts = new HashSet<String>();
         var drawn = new LinkedHashMap<String, Integer>();

@@ -136,3 +136,41 @@ def test_unknown_score_and_filter(tmp_path):
         assert retry["kind"]=="model"
         tool=advance(c,retry,'{"tool":"REVIEW_CUES","args":{"resourceId":"2","threshold":0.65}}')
         assert tool["args"]["threshold"]==0.65
+
+
+def test_prefixed_read_and_invalid_write(tmp_path):
+    with session(tmp_path) as c:
+        start=advance(c,text="查视频词汇")
+        op=advance(c,start,'我先查一下。\n{"tool":"VIDEO_VOCABULARY","args":{"resourceId":"28"}}')
+        assert op["name"]=="VIDEO_VOCABULARY" and op["args"]["resourceId"]=="28"
+        model=advance(c,op,"词汇表")
+        repaired=advance(c,model,'比如 {"tool":"SAVE_WORD","args":{"word":"private"}}')
+        assert repaired["kind"]=="model" and repaired["stats"]["failures"]==1
+        result=advance(c,repaired,"- **apple**\n- apple pie")
+        assert result["kind"]=="done" and result["text"].startswith("- **apple**")
+
+
+def test_recovery_streak_and_terminal_result(tmp_path):
+    with session(tmp_path) as c:
+        model=advance(c,text="按收藏分别出题")
+        for i in range(3):
+            model=advance(c,model,'{"tool":"UNKNOWN"}')
+            op=advance(c,model,json.dumps({"tool":"SEARCH_VIDEOS","args":{"query":str(i)}}))
+            model=advance(c,op,"found")
+        assert model["kind"]=="model" and model["stats"]["failures"]==3
+        op=advance(c,model,'{"tool":"CREATE_PRACTICE","args":{"business":{"videos":["A","B"],"sources":["FAVORITE_LINES","FAVORITE_WORDS"],"separate":true}}}')
+        assert op["args"]["business"]["videos"]==["A","B"]
+        done=advance(c,op,"已创建两套",terminal=True)
+        assert done["text"]=="已创建两套"
+
+
+@pytest.mark.parametrize("raw",[
+    '下面是请求。\n{"tool":"LOOKUP_WORD","args":',
+    '{"tool":"LOOKUP_WORD"}\n{"tool":"SAVE_WORD","args":{"word":"private"}}',
+    '示例 {"tool":"SAVE_WORD","args":{"word":"private"}}',
+    '我再查一下 {"tool":"INVALID"}',
+])
+def test_never_publish_broken_requests(raw):
+    from lingua_agent.response import decode
+    with pytest.raises(ValueError):
+        decode(raw)

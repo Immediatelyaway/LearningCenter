@@ -31,7 +31,7 @@ class WorkspaceStudyActions {
     private static final String MODALITY = "英文选中文|英译中|中文选英文|中译英|首字母填空|认识判断|听单词写单词|听台词写句子";
     private static final String PUNCTUATION = "[。！!？?]?";
     private static final Pattern PRACTICE_REQUEST = Pattern.compile(PREFIX + "(?:(?:从|用|根据|基于|为|以|针对|给).{1,140}?)?" + PRACTICE_VERB
-            + ".{0,200}(练习|自我检测|自测|测试|测验|习题|选择题|填空题|判断题|个题|道题|[0-9]\\s*题)");
+            + ".{0,200}(练习|自我检测|自测|测试|测验|习题|选择题|填空题|判断题|个题|道题|套题|组题|份题|出题|[0-9]\\s*题)");
     private static final Pattern PLAN_REQUEST = Pattern.compile(PREFIX + PLAN_VERB + ".{0,160}(?:学习|复习|子)?计划");
     private static final Pattern SIMPLE_PRACTICE = Pattern.compile(PREFIX + PRACTICE_VERB
             + "(?:\\s*(?:一套|一组|一次|一轮))?\\s*(?:[：:]\\s*)?(?:(?<count>\\d{1,4})\\s*(?:个|道|套|题)?\\s*)?"
@@ -85,7 +85,12 @@ class WorkspaceStudyActions {
         this.dictionary = dictionary;
     }
 
-    static boolean requestsPractice(String text) { return PRACTICE_REQUEST.matcher(text.strip()).find(); }
+    static boolean requestsPractice(String text) {
+        String request=text.strip().replaceAll("\\s+"," ");
+        return (PRACTICE_REQUEST.matcher(request).find()
+                || request.matches(PREFIX+"(?:(?:从|用|根据|基于|为|以|针对|给).{1,140}?)?(?:出题|帮我出题|出.{0,60}道.{0,20}题).*"))
+                && !request.matches(".*(?:不要|不用|不需要|无需|别再|不能|如何|怎么|只想了解|只预览|先别|不保存|只看|取消出题).*");
+    }
     static boolean requestsPlan(String text) { return PLAN_REQUEST.matcher(text.strip()).find(); }
 
     JsonNode simplePractice(String text) {
@@ -200,6 +205,20 @@ class WorkspaceStudyActions {
         var levels = categoryCodes(list(draft.levels()), false);
         return new PracticeDrawService.Draw(title, judge, count, new PracticeDrawService.Settings(sources,
                 videos.stream().map(Video::id).toList(), topics, levels, draft.favoritesOnly(), modes, null, false));
+    }
+
+    List<PracticeDrawService.Draw> separatePractices(long user,JsonNode input) {
+        var draft=decode(input,PracticeDraft.class);
+        var videos=resolveVideos(user,list(draft.videos()));
+        if(videos.size()!=draft.videos().size())throw invalid("多个标题指向了同一视频，请核对每套题的来源。");
+        var draws=new ArrayList<PracticeDrawService.Draw>();
+        for(var video:videos){
+            ObjectNode scoped=input.deepCopy();
+            scoped.put("title",AgentText.limit(video.title(),88)+" · 自测");
+            scoped.putArray("videos").add("/study/"+video.id());
+            draws.add(practice(user,scoped));
+        }
+        return draws;
     }
 
     PlanWrite plan(long user, JsonNode input, String request) {

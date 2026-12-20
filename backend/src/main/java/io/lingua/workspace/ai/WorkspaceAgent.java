@@ -334,6 +334,13 @@ class WorkspaceAgent implements TaskHandler {
                 step=exchange.next(outcome.receipt());
             } else {
                 String goal=lastRequest(ctx);
+                if(PracticeScope.retry(goal)) {
+                    var original=store.failedPractice(ctx.user(),ctx.chat());
+                    if(original!=null){
+                        goal=original;
+                        state.put("retry",true);
+                    }
+                }
                 state.put("goal",goal);
                 var history=historyContext(ctx);
                 for(var message:history) if(message.has("references"))exchange.observe(message.path("references"));
@@ -355,6 +362,7 @@ class WorkspaceAgent implements TaskHandler {
                     return result("ASSISTANT",limit(step.path("text").asText(),9000),details);
                 }
                 exchange.boundary(step);
+                if (round>0 || continuation) ctx.execution().note("AGENT_TEXT_RESET",null);
                 if ("model".equals(kind)) {
                     step=exchange.next(graphModel(ctx,exchange,step));
                 } else if ("tool".equals(kind)) {
@@ -393,19 +401,17 @@ class WorkspaceAgent implements TaskHandler {
                 logRetry(ctx,retry);
             },attempt->{
                 var stream=new ReplyStream(ctx.execution());
-                var first=new StringBuilder();
-                boolean[] allowed={false};
+                boolean[] structured={false};
                 try {
                     var answer=ai.graph(call.connection(),selected.modelIdentifier(),step,data,call.usage(),
                             ctx.execution()::checkCancelled,delta->{
-                        if(allowed[0])stream.accept(delta);
-                        else if(first.length()<512) {
-                            first.append(delta);
-                            String visible=first.toString().stripLeading();
-                            if(!visible.isEmpty() && "{[<`".indexOf(visible.charAt(0))<0) {
-                                allowed[0]=true;stream.accept(first.toString());
-                            }
-                        }
+                        // A provider may prefix a tool call with prose, even across SSE chunks.
+                        // Keep structured suffixes private until the graph has decoded the whole answer.
+                        if(structured[0])return;
+                        int end=0;
+                        while(end<delta.length() && "{[<`".indexOf(delta.charAt(end))<0)end++;
+                        if(end>0)stream.accept(delta.substring(0,end));
+                        structured[0]=end<delta.length();
                     });
                     stream.flush();
                     return answer;
@@ -443,6 +449,11 @@ class WorkspaceAgent implements TaskHandler {
         }catch(ApiException error){
             var failed=session.reply(limit(error.getMessage(),450),false);
             failed.put("code",error.code());
+            if("CREATE_PRACTICE".equals(name) && ("PRACTICE_SCOPE".equals(error.code()) || resume
+                    || "STUDY_ACTION_INVALID".equals(error.code()))) {
+                failed.put("terminal",true);
+                state.putObject("details").put("failed",true).put("retryPractice",true);
+            }
             return new GraphStep(null,failed);
         }
         return recordGraphResult(ctx,session,operation);
@@ -467,6 +478,11 @@ class WorkspaceAgent implements TaskHandler {
                 receipt.set("evidence",evidence);
             }
             if(ok && row.details().has("tool"))state.set("details",row.details());
+            if(ok && row.details().has("practices"))receipt.put("terminal",true);
+            if(!ok && row.details()!=null && row.details().path("terminal").asBoolean()){
+                state.set("details",row.details());
+                receipt.put("terminal",true);
+            }
         }
         if(receipt.path("text").asText().isBlank())receipt.put("text","操作未返回明确结果，请核实状态。");
         ObjectNode saved=json.createObjectNode();
@@ -603,13 +619,20 @@ class WorkspaceAgent implements TaskHandler {
         try {tool=AgentTool.valueOf(name);}catch(IllegalArgumentException absent){return reply("工具未启用。");}
         if(tool.writes() && !explicitWrite(tool,goal) && !(tool==AgentTool.UPLOAD_VIDEO && hasVideo(ctx))
                 && !(tool==AgentTool.TRANSLATE_SUBTITLES && goal.matches("(?s).*(翻译|译成|翻成).*") && WorkspaceChanges.enabled(goal)))
-            return reply("当前请求未明确授权此项修改。");
+            return result("ASSISTANT","本次没有执行「"+tool.label+"」。请直接说明要执行的操作和对象。"+
+                    (tool==AgentTool.CREATE_PRACTICE?"例如“用第一课的收藏词汇和台词出一套题”。":""),
+                    json.createObjectNode().put("failed",true).put("terminal",true));
         if(tool==AgentTool.CREATE_PLAN || tool==AgentTool.CREATE_PRACTICE){
             var business=args.path("business");
             if(!business.isObject() || business.toString().length()>32000)return reply("业务参数过长或无效。");
+            if(tool==AgentTool.CREATE_PRACTICE){
+                var scope=PracticeScope.from(goal,business);
+                if(scope.separate())return previewPractices(ctx,scope.draft());
+                business=scope.draft();
+            }
             if(tool==AgentTool.CREATE_PRACTICE && business.path("sources").toString().contains("VIDEO_WORDS")
                     && business.path("videos").isEmpty() && !explicitAllVideos(goal))return findPracticeVideo(ctx,business,"");
-            return startStudyAction(ctx,tool,business);
+            return startStudyAction(ctx,tool,business,state.path("retry").asBoolean());
         }
         Source source=tool==AgentTool.WRITE_DOCUMENT?Source.valueOf(args.path("source").asText("BRIEF")):null;
         var plan=new AgentPlan(tool,limit(args.path("query").asText(""),160),language(args.path("language").asText(),""),
@@ -663,6 +686,13 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result plan(Context ctx) {
         String text = lastRequest(ctx);
+        if(PracticeScope.retry(text)){
+            String original=store.failedPractice(ctx.user(),ctx.chat());
+            if(original!=null && PracticeScope.separateFavorites(original))
+                return previewPractices(ctx,PracticeScope.from(original,json.createObjectNode()).draft());
+        }
+        if(explicitWrite(AgentTool.CREATE_PRACTICE,text) && PracticeScope.separateFavorites(text))
+            return previewPractices(ctx,PracticeScope.from(text,json.createObjectNode()).draft());
         if (text.matches("(?:字幕|识别|任务)?(?:进度|好了没|好了吗|完成了吗|到哪了|怎么样了|处理完了吗)[？?]?")) {
             var task=latestRecognition(ctx);
             if (task!=null) {
@@ -864,6 +894,11 @@ class WorkspaceAgent implements TaskHandler {
         if (tool == AgentTool.CREATE_PRACTICE || tool == AgentTool.CREATE_PLAN) {
             if (!explicitWrite(tool,text)) return reply("请明确说明要在映语中创建自测或保存学习计划。");
             JsonNode draft = response.path("business");
+            if(tool==AgentTool.CREATE_PRACTICE){
+                var scope=PracticeScope.from(text,draft);
+                if(scope.separate())return previewPractices(ctx,scope.draft());
+                draft=scope.draft();
+            }
             if (tool == AgentTool.CREATE_PRACTICE && draft.path("sources").isArray()
                     && json.valueToTree(List.of("VIDEO_WORDS")).equals(draft.path("sources"))
                     && draft.path("videos").isEmpty() && !explicitAllVideos(text)) {
@@ -1491,6 +1526,10 @@ class WorkspaceAgent implements TaskHandler {
         if ("PRACTICE_VIDEO".equals(data.path("step").asText())) {
             return practiceForVideo(ctx, data.path("input"), library.requireVideo(ctx.user(), longId(decision)));
         }
+        if ("PRACTICE_BATCH".equals(data.path("step").asText())) {
+            if(!"approve".equals(decision))return reply("未创建自测。");
+            return createPractices(ctx,data.path("input"));
+        }
         if ("BUSINESS".equals(data.path("step").asText())) {
             return studyAction(ctx,plan.tool(),data.path("input"));
         }
@@ -1564,7 +1603,48 @@ class WorkspaceAgent implements TaskHandler {
         return startStudyAction(ctx, AgentTool.CREATE_PRACTICE, scoped);
     }
 
+    private Result previewPractices(Context ctx,ObjectNode draft) {
+        var draws=studyActions.separatePractices(ctx.user(),draft);
+        var payload=action("PRACTICE_BATCH",AgentPlan.of(AgentTool.CREATE_PRACTICE,""),null);
+        payload.set("input",json.valueToTree(draws));
+        String preview=String.join("\n",draws.stream().map(WorkspaceStudyActions::practicePreview).toList());
+        return pending("APPROVAL",AgentTool.CREATE_PRACTICE,"按视频创建 "+draws.size()+" 套自测？",
+                preview+"\n各套独立抽题。材料不足时按实际题数保存，整套无题时不会写入。",approval(),payload);
+    }
+
+    private Result createPractices(Context ctx,JsonNode input) {
+        var prepared=new ArrayList<io.lingua.workspace.practice.PracticeRoundController.Create>();
+        for(var item:input){
+            ctx.execution().checkCancelled();
+            var draw=json.convertValue(item,PracticeDrawService.Draw.class);
+            try {
+                prepared.add(studyActions.preparePractice(ctx.user(),draw));
+            } catch(ApiException error){
+                throw ApiException.badRequest("PRACTICE_SCOPE","「"+draw.title()+"」"+error.getMessage()+"本批没有创建任何自测。");
+            }
+        }
+        return new Result(List.of(),null,new Commit(AgentTool.CREATE_PRACTICE,UUID.randomUUID().toString(),()->{
+            var details=json.createObjectNode();
+            var practices=details.putArray("practices");
+            var answer=new StringBuilder("已按视频创建 "+prepared.size()+" 套自测。");
+            for(var entry:prepared){
+                var saved=studyActions.savePractice(ctx.user(),entry);
+                practices.add(saved);
+                long words=java.util.stream.StreamSupport.stream(entry.questions().spliterator(),false)
+                        .filter(q->"word".equals(q.path("item").path("kind").asText())).count();
+                answer.append("\n- ").append(entry.title()).append("，词汇 ").append(words)
+                        .append(" 题，台词 ").append(entry.questions().size()-words).append(" 题。");
+                if(entry.questions().size()<entry.requested())answer.append("可用材料不足，已按实际数量出题。");
+            }
+            return completed(AgentTool.CREATE_PRACTICE,answer.toString(),details);
+        }));
+    }
+
     private Result startStudyAction(Context ctx, AgentTool tool, JsonNode draft) {
+        return startStudyAction(ctx,tool,draft,false);
+    }
+
+    private Result startStudyAction(Context ctx, AgentTool tool, JsonNode draft,boolean requirePreview) {
         var plan = AgentPlan.of(tool,"");
         JsonNode input;
         String preview;
@@ -1578,7 +1658,7 @@ class WorkspaceAgent implements TaskHandler {
             preview = WorkspaceStudyActions.planPreview(schedule);
         }
         append(ctx,"ASSISTANT",planText(plan),json.createObjectNode().put("phase","PLAN"));
-        if ("AUTO".equals(ctx.run().chat().approval())) return studyAction(ctx,tool,input);
+        if (!requirePreview && "AUTO".equals(ctx.run().chat().approval())) return studyAction(ctx,tool,input);
         var action = action("BUSINESS",plan,null);
         action.set("input",input);
         return pending("APPROVAL",tool,tool.label + "？",preview,approval(),action);

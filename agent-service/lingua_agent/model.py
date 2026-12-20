@@ -70,6 +70,8 @@ PROTOCOL = """你是映语的主智能体。依据最后的用户目标和已验
 若需要工具，只输出一个 JSON 对象，不加代码围栏。格式为
 {"tool":"工具名","args":{},"plan":["简短的任务步骤"],"finish":false}。
 plan 可选，只列工作目标。finish=true 表示直接展示这一次工具的结果。需要继续时留为 false。
+要按两个视频的收藏分别出题，可直接调用一次 CREATE_PRACTICE，示范参数如下。
+{"business":{"videos":["第一课","第二课"],"separate":true,"sources":["FAVORITE_WORDS","FAVORITE_LINES"]}}
 所有编号用字符串，只能用用户已授权的资源。可用当前视频或 history/observations 中已核验的编号。
 缺少当前台词时先读 SCENE。识别只是提交，需后续处理请 WAIT_RECOGNITION，核实成功再继续。
 未标置信度不等于识别错误。已提供字幕优先 IMPORT_SUBTITLES。看到失败要改换方案，不可重复同一请求。

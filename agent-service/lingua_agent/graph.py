@@ -6,7 +6,8 @@ from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
 from pydantic import ValidationError
 
-from .model import Choice, SpringChat, encode, estimate, messages
+from .model import SpringChat, encode, estimate, messages
+from .response import decode
 from .tools import REGISTRY
 
 
@@ -27,6 +28,7 @@ class AgentState(TypedDict):
     tokens_left: int
     tokens: int
     failures: int
+    consecutive_errors: int
     calls: int
     action: dict
     receipt: dict
@@ -45,9 +47,10 @@ def stop(text):
 
 
 def recover(state, reason):
-    if state["failures"]>=2:
+    streak=state.get("consecutive_errors",0)
+    if streak>=2:
         return stop("暂时无法完成剩余步骤。"+reason[:300])
-    return {"failures":state["failures"]+1, "status":"retry",
+    return {"failures":state["failures"]+1, "consecutive_errors":streak+1, "status":"retry",
             "observations":state["observations"]+[{"error":reason[:500]}]}
 
 
@@ -73,11 +76,10 @@ def decide(s):
         return update | stop("模型调用未完成。"+text[:250])
     if not text or "<think" in text.lower():
         return update | recover(s,"请直接给出最终回答或有效工具请求。")
-    if not text.startswith(("{","[","\x60\x60\x60json")):
-        return update | stop(text[:9000])
     try:
-        raw=json.loads(text.removeprefix("\x60\x60\x60json").removesuffix("\x60\x60\x60").strip())
-        choice=Choice.model_validate(raw)
+        choice=decode(text)
+        if choice is None:
+            return update | stop(text[:9000])
         action=choice.model_dump()
         schema=REGISTRY[choice.tool].args_schema
         action["args"]=schema.model_validate(choice.args).model_dump(exclude_none=True)
@@ -86,7 +88,7 @@ def decide(s):
             return update | recover(s,"本轮已执行该调用。使用结果或调整工具和参数。")
         return update | {"action":action,"plan":choice.plan or s["plan"],"seen":s["seen"]+[key],
                          "pending":action,"status":"tool"}
-    except (ValidationError, ValueError, TypeError) as exc:
+    except (ValidationError, ValueError, TypeError, RecursionError) as exc:
         error="格式无效，请只返回一个合法请求，或直接用自然语言回答。"
         if isinstance(exc,ValidationError):
             error+=str([(e["loc"],e["type"]) for e in exc.errors()[:3]])
@@ -110,6 +112,8 @@ def verify(s):
     rec=s["receipt"]
     if rec.get("cancelled"):
         return stop("已取消这一步，未继续执行。")
+    if rec.get("terminal"):
+        return stop(rec["text"][:9000])
     if not rec.get("ok"):
         return recover(s,rec.get("text") or "工具未能返回有效结果")
     action=s["action"]
@@ -117,7 +121,7 @@ def verify(s):
         return stop(rec.get("text","")[:9000] or "步骤已结束。")
     observation={"tool":action["tool"],"result":rec.get("text","")[:4500],
                  "evidence":rec.get("evidence",{})}
-    return {"status":"next","observations":s["observations"]+[observation]}
+    return {"status":"next","consecutive_errors":0,"observations":s["observations"]+[observation]}
 
 
 def compile_graph(checkpointer):

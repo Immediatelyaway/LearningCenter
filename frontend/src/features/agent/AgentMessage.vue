@@ -57,10 +57,14 @@ function cover(value: unknown) {
 }
 const details = computed(()=>object(props.message.details))
 const result = computed(()=>object(details.value.result))
-const practice = computed(()=>{
-  const data = details.value.practiceRoundId ? details.value : result.value
-  const round = id(data.practiceRoundId)
-  return round ? { round, title:text(data.title), count:number(data.questionCount) } : undefined
+const practices = computed(()=>{
+  const data = details.value.practiceRoundId || details.value.practices ? details.value : result.value
+  const rows = Array.isArray(data.practices) ? data.practices : [data]
+  return rows.flatMap(value=>{
+    const row=object(value)
+    const round=id(row.practiceRoundId)
+    return round ? [{round, title:text(row.title), count:number(row.questionCount)}] : []
+  })
 })
 const plan = computed(()=>{
   const data = details.value.planId ? details.value : result.value
@@ -273,8 +277,8 @@ const shownFiles=computed(()=>allFiles.value ? props.message.attachments : props
       <AgentQuotes :cues="cues" :notes="referencedText" />
     </template>
 
-    <ul v-if="message.role!=='TOOL' && (practice || plan || resourceLinks.length || videos.length || folders.length || taskReferences.length)" class="agent-references" aria-label="任务引用">
-      <li v-if="practice">
+    <ul v-if="message.role!=='TOOL' && (practices.length || plan || resourceLinks.length || videos.length || folders.length || taskReferences.length)" class="agent-references" aria-label="任务引用">
+      <li v-for="practice in practices" :key="practice.round">
         <RouterLink class="agent-reference" :to="{path:'/practice',query:{round:practice.round}}">
           <span class="agent-reference-icon"><ClipboardCheck :size="17" aria-hidden="true" /></span>
           <div><strong>开始答题</strong><small>{{ [practice.title, practice.count == null ? '' : practice.count+' 题'].filter(Boolean).join(' · ') }}</small></div>

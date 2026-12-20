@@ -40,6 +40,23 @@ class Word(Args):
     word: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z][a-zA-Z’' -]*$")
 
 
+class PracticeSettings(Args):
+    title: str = Field("", max_length=100)
+    count: int = Field(10, ge=1, le=100)
+    sources: list[Literal["DICTIONARY","VIDEO_WORDS","VIDEO_LINES","FAVORITE_WORDS","FAVORITE_LINES"]] = Field(default_factory=list, max_length=5)
+    modes: list[Literal["en-zh","zh-en","fill","self","listen-word","listen-line"]] = Field(default_factory=list, max_length=6)
+    judgeMode: Literal["IMMEDIATE","AFTER_SUBMIT"] = "IMMEDIATE"
+    videos: list[str] = Field(default_factory=list, max_length=30)
+    levels: list[str] = Field(default_factory=list, max_length=100)
+    topics: list[str] = Field(default_factory=list, max_length=100)
+    favoritesOnly: bool = False
+    separate: bool = False
+
+
+class Practice(Args):
+    business: PracticeSettings
+
+
 class Business(Args):
     business: dict
 
@@ -76,7 +93,8 @@ REGISTRY: dict[str, StructuredTool] = {}
 def register(name, schema, description):
     def execute(**args):
         # The graph is suspended here, with no app credentials in the checkpoint.
-        return interrupt({"kind": "tool", "name": name, "args": args})
+        return interrupt({"kind": "tool", "name": name,
+                          "args": schema.model_validate(args).model_dump(exclude_none=True)})
     REGISTRY[name] = StructuredTool.from_function(
         execute, name=name, description=description, args_schema=schema)
 
@@ -120,5 +138,5 @@ register("CORRECT_CUE", Correction, "确认后修正一条已核对的字幕原�
 register("TRANSLATE_SUBTITLES", Media, "整轨翻译并保存，保留时间轴，需确认")
 register("WRITE_DOCUMENT", Document, "创建可下载的学习文档")
 register("CREATE_PLAN", Business, "保存学习计划，business 为 title,startDate,dueDate,notes,videos,children，日期为 YYYY-MM-DD")
-register("CREATE_PRACTICE", Business, "创建自测，business 为 title,count,sources如[DICTIONARY],modes如[en-zh],judgeMode,levels,topics,videos")
+register("CREATE_PRACTICE", Practice, "创建自测。business 含 title、count(每套题数默认10)、videos(标题或/study/编号)、separate(按视频分别出题用true，一次传全部视频)、sources(收藏词汇用FAVORITE_WORDS，收藏台词用FAVORITE_LINES，可同时选；另有DICTIONARY、VIDEO_WORDS、VIDEO_LINES)、modes(en-zh/zh-en/fill/self/listen-word/listen-line)、levels、topics。不必先提取全片词汇。")
 register("APPLY_CHANGES", Business, "批量修改学习资料，business.actions 为操作数组，按业务协议传参")

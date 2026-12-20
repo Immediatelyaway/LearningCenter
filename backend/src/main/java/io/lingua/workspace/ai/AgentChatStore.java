@@ -46,14 +46,29 @@ public class AgentChatStore {
                        String approval, String strength, Instant updatedAt, boolean busy) {}
     public record Group(String id, String name) {}
     public record Message(String id, String role, String text, JsonNode details, List<Attachment> attachments,
-                          Instant createdAt) {}
+                          Instant createdAt) {
+        public Message {
+            text=displayText(role,text,details);
+        }
+    }
     public record Attachment(String name, long size, String kind) {}
     public record AttachmentInput(String name, String content, String kind, Long size) {
         public AttachmentInput(String name, String content) {
             this(name, content, null, null);
         }
     }
-    public record History(String role, String text, JsonNode details) {}
+    // Keep existing rows intact. Don't display or replay old turns where 0.12.0
+    // mistook prose followed by a tool envelope for a completed answer.
+    private static final String MISSED_TOOL="上一版未能执行这条工具请求。可以发送“重试”继续。";
+    private static String displayText(String role,String text,JsonNode details) {
+        if ("ASSISTANT".equals(role) && details!=null && details.has("agentRun") && text!=null
+                && text.contains("\"tool\"") && text.contains("\"args\"")
+                && text.matches("(?s).*\\{\\s*\"tool\"\\s*:\\s*\"[A-Z_]+\".*\\}\\s*")) return MISSED_TOOL;
+        return text;
+    }
+    public record History(String role, String text, JsonNode details) {
+        public History {text=displayText(role,text,details);}
+    }
     public record Option(String value, String label) {}
     public record Pending(String id, String kind, String tool, String title, String description, List<Option> options, JsonNode data) {}
     public record PendingInput(String kind, String tool, String title, String description, List<Option> options, JsonNode payload) {}
@@ -370,6 +385,34 @@ public class AgentChatStore {
     private void writeOutput(long id, Output message) {
         if (!Set.of("ASSISTANT", "TOOL").contains(message.role())) throw new IllegalArgumentException("Invalid agent message role");
         insertMessage(id, message.role(), boundedOutput(message.text()), message.details(), List.of());
+    }
+
+    // Tool traces can push the original question out of the short model window.
+    // Only a failed practice request in this same owned conversation can be retried.
+    String failedPractice(long user,long chat) {
+        var rows=jdbc.sql("""
+                SELECT m.role,m.text,m.details FROM agent_chat_message m
+                JOIN agent_chat c ON c.id=m.chat_id WHERE c.user_id=? AND c.id=? AND m.role IN ('USER','ASSISTANT')
+                ORDER BY m.id DESC LIMIT 14
+                """).params(user,chat).query((rs,n)->new History(rs.getString(1),rs.getString(2),parse(rs.getString(3)))).list();
+        boolean failed=false;
+        for(var item:rows) {
+            var info=item.details();
+            if (info!=null && (info.hasNonNull("practiceRoundId") || info.hasNonNull("practices"))) return null;
+            if (info!=null && "DECISION".equals(info.path("phase").asText())) {
+                if(!failed)return null;
+                continue;
+            }
+            if ("ASSISTANT".equals(item.role())) {
+                if (MISSED_TOOL.equals(item.text()) || item.text().startsWith("暂时无法完成剩余步骤。当前请求未明确授权此项修改")
+                        || info!=null && info.path("retryPractice").asBoolean())
+                    failed=true;
+                else if (info==null || !"PLAN".equals(info.path("phase").asText())) return null;
+            } else if (!PracticeScope.retry(item.text())) {
+                return failed && AgentIntent.explicitWrite(AgentTool.CREATE_PRACTICE,item.text()) ? item.text() : null;
+            }
+        }
+        return null;
     }
 
     private List<History> history(long id) {

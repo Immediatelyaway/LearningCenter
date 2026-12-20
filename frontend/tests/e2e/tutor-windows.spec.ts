@@ -95,3 +95,45 @@ test('selected phrase and neighboring lines reach the embedded agent',async({pag
     caption:line.learningText+'\n'+line.nativeText,selection:'steer clear of',after:'Thank you.',
   }})
 })
+
+test('desktop chat has a left inset below tabs and links both practice rounds',async({page})=>{
+  test.skip(!process.env.TEST_DESKTOP,'Requires packaged full edition')
+  await page.addInitScript(()=>{
+    const events=new EventTarget()
+    Object.defineProperty(window,'chrome',{value:{webview:{
+      addEventListener:events.addEventListener.bind(events),
+      postMessage:(req:{id:string})=>events.dispatchEvent(new MessageEvent('message',{data:{id:req.id,result:true}})),
+    }},configurable:true})
+  })
+  const chat={id:'8',title:'创建两套题',approval:'CHANGES',strength:'BALANCED',modelId:'7',busy:false}
+  const practices=['第一课','第二课'].map((title,i)=>({title,questionCount:2,practiceRoundId:String(i+1)}))
+  await page.route('**/api/v1/**',async r=>{
+    const path=new URL(r.request().url()).pathname.slice(7)
+    let data:unknown=[]
+    switch(path){
+      case '/users/me':data={id:'1',username:'test'};break
+      case '/users/me/preferences':data={preferences:{quickSetupPending:false}};break
+      case '/auth/csrf':data={token:'test',headerName:'X-CSRF'};break
+      case '/folders/tree':data={rootId:'1',items:[]};break
+      case '/agent/models':data={items:[{id:'7',label:'mock'}]};break
+      case '/agent/chats/8':data={chat,messages:[
+        {role:'USER',id:'1',text:chat.title,createdAt:'2026-01-01T00:00:00Z'},
+        {role:'ASSISTANT',id:'2',text:'已创建两套自测',createdAt:'2026-01-01T00:00:01Z',details:{tool:'CREATE_PRACTICE',practices}},
+      ]};break
+    }
+    await r.fulfill({json:{data}})
+  })
+  await page.goto('/agent/8')
+  const heading=page.locator('.agent-page-heading h1')
+  await expect(heading).toHaveText(chat.title)
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('lingua-tabs',{detail:{active:'1',current:'1',items:[{id:'1',title:'test'}]}})))
+  await expect(page.locator('.desktop-tabs')).toBeVisible()
+  const inset=await heading.evaluate(el=>el.getBoundingClientRect().left-el.closest('header')!.getBoundingClientRect().left)
+  expect(inset).toBeGreaterThanOrEqual(16)
+  const links=page.locator('a.agent-reference')
+  await expect(links).toHaveCount(2)
+  for (const [index,title] of ['第一课','第二课'].entries()) {
+    await expect(links.nth(index)).toContainText(title)
+    await expect(links.nth(index)).toHaveAttribute('href','/practice?round='+(index+1))
+  }
+})

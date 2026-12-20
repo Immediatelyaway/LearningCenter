@@ -10,6 +10,9 @@ native_calls=[]
 requests=[]
 answers=[]
 class Model(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt=body["messages"][1]["content"]
@@ -38,6 +41,24 @@ assert (svc/"agent/python/python.exe").is_file()
 with tempfile.TemporaryDirectory(prefix="LinguaGraph ") as home, ThreadingHTTPServer(("127.0.0.1",11434),Model) as server:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
+        goal="帮我生成两套题（分别是第一课、第二课中收藏的词汇和台词）"
+        if len(sys.argv)>2:
+            # Optional upgrade check with a disposable database created by 0.12.0.
+            with run(Path(sys.argv[2]).resolve(),"windows-x64",home) as old:
+                provider=old("/ai/providers",dict(name="Prior",baseUrl="http://127.0.0.1:11434/v1",apiKey="test-only"))
+                prior=old("/ai/providers/"+provider["id"]+"/models",dict(modelIdentifier="old"))
+                legacy="/agent/chats/"+old("/agent/chats",dict(title="legacy",approval="CHANGES",modelId=prior["id"]))["id"]
+                def old_turn(text,*rows):
+                    answers.extend(rows)
+                    completed(old,old(legacy+"/turns",dict(text=text,attachments=[]))["activeTaskId"])
+                    assert not answers
+                    return old(legacy)["messages"][-1]["text"]
+                for prompt in (goal,"重试"):
+                    response=old_turn(prompt,*[action("CREATE_PRACTICE",business=dict(title=str(i))) for i in range(3)])
+                    assert "当前请求未明确授权" in response,response
+                response=old_turn("为什么会这样，我要授权","重新查看词汇。\n"+json.dumps(action("VIDEO_VOCABULARY",resourceId="1")))
+                assert '"tool"' in response
+            print("Reproduced legacy denial, failed retry and exposed envelope")
         with patch.dict(os.environ,LINGUA_MEDIA_GRANTS=home),run(svc,"windows-x64",home) as call:
             p=call("/ai/providers",dict(name="Mock",baseUrl="http://127.0.0.1:11434/v1",apiKey="test-only"))
             model=call("/ai/providers/"+p["id"]+"/models",dict(modelIdentifier="mock"))
@@ -53,6 +74,67 @@ with tempfile.TemporaryDirectory(prefix="LinguaGraph ") as home, ThreadingHTTPSe
                 return result
             row=turn("abandon","放弃")["messages"][-1]
             assert row["details"]["agentRun"]["calls"]==1 and row["text"]=="放弃"
+            # A prose prefix used to make the JSON envelope appear in the chat.
+            mixed="我先查一下。\n"+json.dumps(action("LOOKUP_WORD",True,query="go"))
+            shown=turn("查词 go",mixed)["messages"][-1]["text"]
+            assert "go" in shown and '"tool"' not in shown
+            draft=action("CREATE_PRACTICE",business=dict(sources=["VIDEO_WORDS"],videos=["第一课"]))
+            denied=turn("不要生成两套题，只解释题型",draft)
+            assert not denied.get("pending") and call("/practice/rounds")["total"]==0
+            absent=turn(goal,draft)
+            assert "没有找到" in absent["messages"][-1]["text"],absent["messages"][-1]
+            ids=[]
+            for i,(term,meaning) in enumerate([("apple","苹果"),("banana","香蕉")]):
+                title=["01. 第一课 (One).mp4","02. 第二课 (Two).mp4"][i]
+                vid=call("/library/local-files",dict(key=str(uuid.uuid4()),filename=title,sizeBytes=1200+i,durationMs=3000))
+                ids.append(vid["id"])
+                track=call("/videos/"+vid["id"]+"/subtitle-tracks",dict(title="Script",learningLanguage="en",nativeLanguage="zh-CN"))
+                url="/subtitle-tracks/"+track["id"]+"/segments"
+                call(url,dict(startMs=100,endMs=1250,learningText="I like "+term+".",nativeText="我喜欢"+meaning+"。"))
+                call(url,dict(startMs=1300,endMs=2300,learningText="Not saved.",nativeText="没有收藏。"))
+                segment=call(url)["items"][0]
+                if i==0:
+                    call("/favorite-lines/segments/"+segment["resourceId"],dict(revision=segment["revision"]),"PUT")
+                    call("/wordbook",dict(lemma=term,language="en",customDefinition=meaning,
+                         context=dict(videoId=vid["id"],startMs=100,learningText=segment["learningText"])))
+            if len(sys.argv)>2:
+                current=path
+                path=legacy
+                assert '"tool"' not in call(path)["messages"][-1]["text"]
+                restored=turn("重试",draft)["pending"]
+                assert json.loads(requests[-1])["goal"]==goal and "2 套" in restored["title"]
+                completed(call,call(path+"/resolve",dict(pendingId=restored["id"],decision="decline"))["activeTaskId"])
+                path=current
+                print("PASS restored a failed prior-version request without auto-approval")
+            preview=turn("重试",draft)["pending"]
+            assert json.loads(requests[-1])["goal"]==goal
+            assert "2 套" in preview["title"] and "收藏单词、收藏台词" in preview["description"]
+            def resolve_practice(preview,decision):
+                completed(call,call(path+"/resolve",dict(pendingId=preview["id"],decision=decision))["activeTaskId"])
+                return call(path)["messages"][-1]
+            failed=resolve_practice(preview,"approve")
+            assert "本批没有创建" in failed["text"] and call("/practice/rounds")["total"]==0,failed
+            call("/favorite-lines/segments/"+segment["resourceId"],dict(revision=segment["revision"]),"PUT")
+            call("/wordbook",dict(lemma=term,language="en",customDefinition=meaning,
+                 context=dict(videoId=vid["id"],startMs=100,learningText=segment["learningText"])))
+            preview=turn("重试",draft)["pending"]
+            assert json.loads(requests[-1])["goal"]==goal
+            resolve_practice(preview,"decline")
+            assert call("/practice/rounds")["total"]==0
+            preview=turn(goal,action("CREATE_PRACTICE",business=dict(separate=True,
+                sources=["FAVORITE_WORDS","FAVORITE_LINES"],videos=["第一课","第二课"])))["pending"]
+            assert call("/practice/rounds")["total"]==0
+            saved=resolve_practice(preview,"approve")
+            assert len(saved["details"]["practices"])==2,saved
+            for i,ref in enumerate(saved["details"]["practices"]):
+                deck=call("/practice/rounds/"+ref["practiceRoundId"])
+                assert deck["settings"]["videoIds"]==[ids[i]]
+                assert {q["item"]["kind"] for q in deck["questions"]}=={"word","sentence"}
+                assert all(q["item"]["origin"]["videoId"]==ids[i] and q["item"]["id"].startswith("favorite-") for q in deck["questions"])
+            assert call("/practice/rounds")["total"]==2
+            turn("重试",draft)
+            assert json.loads(requests[-1])["goal"]=="重试" and call("/practice/rounds")["total"]==2
+            print("PASS scoped favorite practice, rollback, decline, retry and two distinct decks")
             video=call("/library/local-files",dict(key=str(uuid.uuid4()),filename="example.mp4",sizeBytes=800,durationMs=9000))
             scene=dict(time="00:03",caption="Would you help?",before="Hey",selection="Would",player=True)
             turn("这句为什么用 would",action("SCENE"),"委婉请求",contextVideoId=video["id"],scene=scene)
