@@ -82,7 +82,7 @@ async function remove(){
   </section>
 </template>
 <style scoped>
-.saved-lessons { max-width:1080px; margin:auto }
+.saved-lessons { max-width:1280px; margin:auto }
 .search-bar { margin:18px 0 }
 li { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--border); padding:15px 4px }
 li:hover { background:var(--hover) }

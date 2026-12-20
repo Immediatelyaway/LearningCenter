@@ -38,6 +38,8 @@ import { formatPartOfSpeech } from '../vocabulary/partOfSpeech'
 import { formatTimecode, parseTimecode } from './timecode'
 import StudyOverview from './StudyOverview.vue'
 import StudyDictation from './StudyDictation.vue'
+import DictationSetup from './DictationSetup.vue'
+import type { DictationDeck } from './dictation'
 import StudyDictationList from './StudyDictationList.vue'
 import StudyTranscript from './StudyTranscript.vue'
 import StudyWordLine from './StudyWordLine.vue'
@@ -119,7 +121,22 @@ const sideTab = ref('captions')
 const agentVisited = ref(false)
 watch(sideTab, tab => { if (tab==='agent') agentVisited.value=true })
 watch(videoId, () => { agentVisited.value=false })
-const dictation = useStudyDictation(() => sideTab.value==='dictation' ? primaryRows.value : [], () => track.value?.learningLanguage)
+const dictationDeck = ref<DictationDeck>()
+const dictationVisited = ref(false)
+const dictation = useStudyDictation(() => primaryRows.value, () => dictationDeck.value)
+const canDictate = computed(()=>primaryRows.value.some(cue=>cue.status==='final' && cue.learningText.trim() && cue.endMs>cue.startMs))
+watch([trackId,()=>track.value?.revision],()=>{
+  dictationVisited.value=sideTab.value==='dictation'
+  dictationDeck.value=undefined
+  dictation.reset()
+})
+watch(dictationDeck,deck=>{
+  if (deck && sideTab.value==='dictation') player.value?.pause()
+  dictation.selectedId.value=''
+  dictation.activeBlank.value=0
+  stopListening()
+  dictation.ensureSelection(sidebarCue.value?.resourceId)
+})
 const { lines:dictationLines, line:dictationLine, index:dictationIndex, attempt:dictationAttempt,
   selectedId:dictationSelected, activeBlank:dictationBlank } = dictation
 const dictationEditor = ref<InstanceType<typeof StudyDictation>>()
@@ -669,7 +686,7 @@ function tick() {
   if (looping && current.value >= looping.endMs) seek(looping.startMs)
 }
 function toggle() {
-  if (sideTab.value==='dictation') {
+  if (sideTab.value==='dictation' && dictationLine.value) {
     playDictation()
     return
   }
@@ -774,6 +791,7 @@ watch(dictationLine, (line, previous) => {
 }, { flush:'sync' })
 watch(sideTab, (tab, previous) => {
   if (tab==='dictation') {
+    dictationVisited.value=true
     listeningResume.value = { positionMs:current.value, completed:!!progress.value?.completed || !!player.value?.ended }
     repeatId.value = undefined
     player.value?.pause()
@@ -1560,8 +1578,10 @@ function highlight(text: string) {
               </template>
             </StudyOverview>
           </TabsContent>
-          <TabsContent value="dictation" class="study-sidebar-page captions-page">
-            <StudyDictationList :lines="dictationLines" :selected-id="dictationSelected" :active-blank="dictationBlank"
+          <TabsContent v-if="dictationVisited" value="dictation" force-mount v-show="sideTab==='dictation'" class="study-sidebar-page captions-page">
+            <DictationSetup v-if="track && canDictate" :key="track.id+':'+track.revision"
+              v-model="dictationDeck" :track-id="track.id" :revision="track.revision" />
+            <StudyDictationList v-if="!canDictate || dictationDeck" :lines="dictationLines" :selected-id="dictationSelected" :active-blank="dictationBlank"
               :loading="loadingRows" :attempt-for="dictation.attemptFor" @select="selectDictation" />
           </TabsContent>
           <TabsContent value="vocabulary" class="study-sidebar-page overview-page">

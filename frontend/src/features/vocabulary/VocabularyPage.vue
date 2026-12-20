@@ -228,7 +228,10 @@ async function favorite(entry:Entry) {
 .dictionary-definition p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin:2px 0; line-height:1.5; overflow-wrap:anywhere; }
 .dictionary-definition p small { margin-right:4px; }
 .dictionary-definition .tag-list, .dictionary-shortcuts { flex-wrap:wrap; }
-.dictionary-actions { display:flex; gap:2px; }
+.dictionary-actions { display:flex; gap:2px; flex-wrap:wrap; }
+.dictionary-results :is(td,th):last-child { position:sticky; right:0; }
+.dictionary-results td:last-child { background:var(--surface); }
+.dictionary-results thead tr th:last-child { z-index:3; }
 @media (max-width:680px) {
   .vocabulary-page .page-heading { align-items:flex-start; flex-wrap:wrap; gap:9px; margin-bottom:14px; }
   .vocab-toolbar .vocab-search { flex-basis:52%; max-width:none; }

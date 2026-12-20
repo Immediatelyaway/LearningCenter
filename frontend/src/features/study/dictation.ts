@@ -1,5 +1,27 @@
 export type DictationPart = { text: string; blank?: number }
 
+export interface DictationChoice { level:string; mode:string }
+export interface DictationDeck {
+  choice:DictationChoice
+  lines:{resourceId:string; revision:number; blanks:{start:number;end:number}[]}[]
+}
+
+// Java and JavaScript use UTF-16 offsets. Keep every character outside the blanks.
+export function maskDictation(text:string, blanks:DictationDeck['lines'][number]['blanks']) {
+  const parts:DictationPart[]=[]
+  const answers:string[]=[]
+  let cursor=0
+  for (const {start,end} of blanks) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start<cursor || end<=start || end>text.length) return
+    if (start>cursor) parts.push({text:text.slice(cursor,start)})
+    parts.push({text:'',blank:answers.length})
+    answers.push(text.slice(start,end))
+    cursor=end
+  }
+  if (cursor<text.length) parts.push({text:text.slice(cursor)})
+  return {parts,answers}
+}
+
 const basicEnglishWords = new Set((
   'a am an and are as at be been being but by can could did do does done dont for from had has have ' +
   'he her here him his how i if ill im in is it its me my no not of on or our she so some than ' +

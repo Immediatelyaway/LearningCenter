@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDictation, matchesDictationWord } from '../../src/features/study/dictation'
+import { createDictation, maskDictation, matchesDictationWord } from '../../src/features/study/dictation'
 
 describe('subtitle dictation', () => {
   it('leaves basic words and some content words visible, with punctuation preserved', () => {
@@ -27,6 +27,15 @@ describe('subtitle dictation', () => {
     expect(answers).toEqual(['世界'])
     expect(parts.map(part=>part.blank===undefined ? part.text : answers[part.blank]).join('')).toBe(text)
     expect(createDictation('Hello!', 'invalid_locale')).toEqual(createDictation('Hello!'))
+  })
+
+  it('uses stored UTF-16 offsets and keeps original punctuation and inflections', () => {
+    const text='🎧 “Challenges” and challenges!'
+    const result=maskDictation(text,[{start:4,end:14},{start:20,end:30}])
+    expect(result?.answers).toEqual(['Challenges','challenges'])
+    expect(result?.parts.map(part=>part.text || '___').join('')).toBe('🎧 “___” and ___!')
+    expect(maskDictation(text,[{start:4,end:14},{start:12,end:16}])).toBeUndefined()
+    expect(maskDictation(text,[{start:0,end:99}])).toBeUndefined()
   })
 
   it('accepts casing, width and punctuation while checking letters and accents', () => {

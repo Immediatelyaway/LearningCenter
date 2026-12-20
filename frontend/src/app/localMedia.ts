@@ -21,7 +21,7 @@ interface DesktopFiles {
 type LinkedMedia = { localFileKey?: string | null; sizeBytes: number; originalFilename: string }
 
 function bridge(name: 'linguaLocalMedia' | 'linguaLocalFiles' | 'linguaLocalAudio' | 'linguaLocalWaveform' | 'linguaLocalCover' | 'linguaRelinkFolder' | 'linguaDirectFolder' = 'linguaLocalMedia') {
-  if (windowsDesktop && (name === 'linguaLocalMedia' || name === 'linguaLocalAudio')) return windowsDesktop
+  if (windowsDesktop && (name === 'linguaLocalMedia' || name === 'linguaLocalAudio' || name === 'linguaLocalCover')) return windowsDesktop
   return (window as Window & { webkit?: { messageHandlers?: Record<string, LocalMediaBridge> } })
     .webkit?.messageHandlers?.[name]
 }

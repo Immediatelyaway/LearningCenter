@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 // Paths enter via the picker or a native, single-file confirmation. Subsequent calls use UUIDs.
 sealed class LocalMedia : IDisposable {
@@ -106,6 +108,35 @@ sealed class LocalMedia : IDisposable {
                 return Math.Max(1L,(long)Math.Round(value*1000));
         } catch (Exception) { /* The player can still discover duration on first use. */ }
         return null;
+    }
+    // Share thumbnails across tabs. Decode only visible, already linked videos.
+    readonly SemaphoreSlim decoders = new SemaphoreSlim(2);
+    public async Task<string> FirstFrame(string account,string key,long size) {
+        await decoders.WaitAsync();
+        try {
+            return await Task.Run(() => {
+                var id=Id(account,key);
+                var path=Resolve(account,key,size);
+                var cache=Directory.CreateDirectory(Path.Combine(links,"Posters")).FullName;
+                var cover=Path.Combine(cache,id+".jpg");
+                var linkTime=File.GetLastWriteTimeUtc(Path.Combine(links,id));
+                var sourceTime=File.GetLastWriteTimeUtc(path);
+                var modified=File.GetLastWriteTimeUtc(cover);
+                if(modified<linkTime || modified<sourceTime || !File.Exists(cover)) {
+                    var temp=Path.Combine(Grants,Guid.NewGuid()+".jpg");
+                    try {
+                        Tool("ffmpeg","-nostdin -v error -protocol_whitelist file -threads 2 -i \""+path+
+                            "\" -map 0:V:0 -frames:v 1 -vf scale=640:480:force_original_aspect_ratio=decrease -q:v 5 \""+temp+"\"",20000);
+                        if(!File.Exists(temp) || new FileInfo(temp).Length==0) throw new IOException();
+                        lock(decoders) {
+                            if(File.Exists(cover)) File.Replace(temp,cover,null);
+                            else File.Move(temp,cover);
+                        }
+                    } finally { if(File.Exists(temp)) File.Delete(temp); }
+                }
+                return Convert.ToBase64String(File.ReadAllBytes(cover));
+            });
+        } finally { decoders.Release(); }
     }
     public string Excerpt(string account,string key,long size,long start,long end) {
         if(start<0 || end<=start || end-start>3600000) throw new ArgumentException();

@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import type { Segment } from '../../types/model'
-import { createDictation, matchesDictationWord, type DictationPart } from './dictation'
+import { maskDictation, matchesDictationWord, type DictationDeck, type DictationPart } from './dictation'
 
 export interface DictationLine {
   cue: Segment
@@ -13,18 +13,24 @@ export interface DictationAttempt {
   results?: boolean[]
 }
 
-export function useStudyDictation(rows: () => readonly Segment[], language: () => string | undefined) {
-  const lines = computed(() => rows().flatMap<DictationLine>(cue => {
-    if (cue.status!=='final' || cue.endMs<=cue.startMs || !cue.learningText.trim()) return []
-    const { parts, answers } = createDictation(cue.learningText, language())
-    return answers.length ? [{ cue,parts,solutions:answers }] : []
-  }))
+export function useStudyDictation(rows: () => readonly Segment[], deck: () => DictationDeck | undefined) {
+  const lines = computed(() => {
+    const saved=deck()
+    if (!saved) return []
+    const cues=new Map(rows().map(cue=>[cue.resourceId,cue]))
+    return saved.lines.flatMap<DictationLine>(line=>{
+      const cue=cues.get(line.resourceId)
+      if (!cue || cue.revision!==line.revision || cue.status!=='final') return []
+      const masked=maskDictation(cue.learningText,line.blanks)
+      return masked?.answers.length ? [{ cue,parts:masked.parts,solutions:masked.answers }] : []
+    })
+  })
   const selectedId = ref('')
   const activeBlank = ref(0)
   const attempts = ref(new Map<string,DictationAttempt>())
   const index = computed(() => lines.value.findIndex(line => line.cue.resourceId===selectedId.value))
   const line = computed(() => lines.value[index.value])
-  const attemptKey = (item: DictationLine) => item.cue.resourceId + ':' + item.cue.revision
+  const attemptKey = (item: DictationLine) => [deck()?.choice.mode,deck()?.choice.level,item.cue.resourceId,item.cue.revision].join(':')
   const attemptFor = (item: DictationLine) => attempts.value.get(attemptKey(item))
   const attempt = computed(() => line.value && attemptFor(line.value))
 

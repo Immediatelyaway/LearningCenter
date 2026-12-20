@@ -158,7 +158,7 @@ progress::-moz-progress-bar { background:var(--accent-fill); border-radius:8px; 
 .side-count,.count-chip { font-size:.8rem; background:var(--accent-wash); color:var(--accent-ink); padding:2px 7px; border-radius:12px; }
 .main-view { min-height:0; flex:1; overflow:auto; }
 .mobile-sidebar-backdrop { display:none; }
-.page { min-height:100%; padding:27px 30px 32px; max-width:1600px; margin:auto; }
+.page { min-height:100%; padding:27px 30px 32px; max-width:1920px; margin:auto; }
 .breadcrumbs { display:flex; align-items:center; gap:7px; font-size:.85rem; color:var(--muted); margin-bottom:12px; flex-wrap:wrap; }
 .breadcrumbs a:hover,.bare-link:hover { color:var(--accent-ink); }
 .page-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:15px; margin:0 0 22px; }
@@ -332,10 +332,10 @@ progress::-moz-progress-bar { background:var(--accent-fill); border-radius:8px; 
   .library-toolbar .search-bar { width:100%; }
   .form-columns { grid-template-columns:1fr; }
 }
-.settings-card-wrap { display:grid; gap:13px; max-width:790px; align-content:start; }
+.settings-card-wrap { display:grid; gap:13px; max-width:960px; align-content:start; }
 .settings-card { padding:19px; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
 .settings-card h2 { display:flex; align-items:center; gap:8px; margin-bottom:13px; }
-.settings-card .form-stack { max-width:640px; }
+.settings-card .form-stack { max-width:760px; }
 .settings-avatar,.setting-row,.section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .settings-avatar { justify-content:flex-start; margin:0 0 16px; flex-wrap:wrap; }
 .settings-avatar .avatar { width:53px; height:53px; }
@@ -602,7 +602,8 @@ mark { color:var(--accent-ink); background:var(--accent-wash); }
 .study-sidebar .caption-tools { flex:none; }
 .caption-search-row .search-bar { flex:1; width:auto; }
 .caption-filters { flex-wrap:wrap; gap:5px 8px; }
-.caption-filters .select-trigger { min-height:30px; max-width:150px; padding-block:3px; }
+.caption-filters .select-trigger { min-height:30px; max-width:150px; padding:3px 6px; border:0; box-shadow:none; background:transparent; }
+.caption-filters .select-trigger:is(:hover,[data-state="open"]) { background:var(--hover); }
 .caption-filters .ui-button.small { padding-inline:6px; }
 .caption-filters .ui-button[aria-pressed="true"] { color:var(--accent-ink); background:var(--accent-wash); }
 .caption-list { overflow-anchor:none; }

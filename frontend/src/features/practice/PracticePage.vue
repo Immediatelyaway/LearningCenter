@@ -364,14 +364,14 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
 </template>
 
 <style scoped>
-.practice-page { max-width:1460px; }
+.practice-page { max-width:1760px; }
 .practice-round-page { max-width:none; display:flex; flex-direction:column; height:100%; padding:0; }
 .practice-create-page { display:flex; flex-direction:column; justify-content:safe center; }
 .practice-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px; }
 .practice-create-heading { display:block; margin-bottom:20px; text-align:center; }
 .practice-create-heading h1 { font-size:clamp(1.7rem,4vw,2.4rem); font-weight:670; line-height:1.2; }
 .practice-form-choices { display:flex; flex-wrap:wrap; align-items:center; gap:8px 21px; }
-.practice-setup { margin-inline:auto; width:min(100%,1000px); background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:clamp(16px,2.6vw,28px); min-width:0; --label-width:118px; }
+.practice-setup { margin-inline:auto; width:min(100%,1200px); background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:clamp(16px,2.6vw,28px); min-width:0; --label-width:118px; }
 .practice-form-fields { min-width:0; }
 .practice-form-row { display:grid; grid-template-columns:var(--label-width) minmax(0,1fr); align-items:start; gap:12px; padding:8px 0; min-width:0; }
 fieldset.practice-form-row { position:relative; display:block; padding-inline-start:calc(var(--label-width) + 12px); }

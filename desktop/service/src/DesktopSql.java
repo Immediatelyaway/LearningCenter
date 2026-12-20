@@ -25,6 +25,8 @@ public class DesktopSql {
                 // The desktop database does not run Flyway. Apply the same idempotent DDL on upgrades.
                 var lessons = new org.springframework.core.io.ClassPathResource("db/migration/V33__subtitle_lessons.sql");
                 org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, lessons);
+                var dictation = new org.springframework.core.io.ClassPathResource("db/migration/V34__study_dictation.sql");
+                org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, dictation);
                 for (String name : List.of("extractValue","containsJson","quoteJson","arraySize","removeKey","setKey","answerCount"))
                     st.execute("CREATE ALIAS IF NOT EXISTS " + name + " FOR 'io.lingua.embedded.DesktopSql." + name + "'");
             }

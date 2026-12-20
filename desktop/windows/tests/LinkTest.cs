@@ -31,6 +31,14 @@ class LinkTest {
             Denied(()=>media.Resolve("1","../"+key,length));
             Denied(()=>media.Playback("1",key,length+1));
             Denied(()=>media.Save("1",key,source.FullName,length,"wrong.mp4"));
+            var first=media.FirstFrame("1",key,length).GetAwaiter().GetResult();
+            var jpeg=Convert.FromBase64String(first);
+            Check(jpeg.Length>2 && jpeg[0]==0xff && jpeg[1]==0xd8);
+            var poster=Path.Combine(args[0],"MediaLinks","Posters","1-"+key+".jpg");
+            var saved=File.GetLastWriteTimeUtc(poster);
+            Check(media.FirstFrame("1",key,length).GetAwaiter().GetResult()==first);
+            Check(File.GetLastWriteTimeUtc(poster)==saved);
+            Denied(()=>media.FirstFrame("1",key,length+1).GetAwaiter().GetResult());
             media.Authorize("1",key,length);
             Check(File.ReadAllText(Path.Combine(grants,"1-"+key))==source.FullName);
             var url=media.Playback("1",key,length);

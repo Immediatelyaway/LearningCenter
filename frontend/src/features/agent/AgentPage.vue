@@ -686,7 +686,7 @@ async function favoriteChat() {
 </template>
 
 <style scoped>
-.agent-page { min-width:0; height:100%; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; --agent-width:780px; }
+.agent-page { min-width:0; height:100%; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; --agent-width:940px; }
 .agent-page-heading { display:flex; align-items:center; gap:10px; padding:9px 30px; padding-inline-start:var(--agent-heading-start,30px); min-height:71px; }
 .agent-heading-title { min-width:0; }
 .agent-heading-title p { margin:0; font-size:.75rem; }

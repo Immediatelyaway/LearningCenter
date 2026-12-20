@@ -240,6 +240,9 @@ class Workspace : Form {
                         result=await Task.Run<object>(()=>media.ImportConfirmed(r.account,path));
                     } finally { picking=false; }
                     break;
+                case "firstFrame":
+                    result=await media.FirstFrame(r.account,r.key,r.sizeBytes);
+                    break;
                 case "pick": case "relink": result=await Pick(r); break;
                 case "version": result=deployed!=null; break;
                 case "update": await CheckVersion(true); break;

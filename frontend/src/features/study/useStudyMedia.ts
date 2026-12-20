@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { api } from '../../api/http'
-import { desktopLocalMedia, openLocalMedia } from '../../app/localMedia'
+import { desktopCover, desktopLocalMedia, openLocalMedia, readLocalCover } from '../../app/localMedia'
 import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
 import type { Video } from '../../types/model'
@@ -29,6 +29,11 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
       localHint.value = ''
       if (url && media.value) media.value={...media.value,url,waveform:undefined}
       else if (action==='find') localHint.value='未恢复链接。你可以手动选择源文件。'
+      if (url && desktopCover && resource.mediaKind!=='AUDIO' && !resource.coverUrl && !media.value?.coverUrl) {
+        void readLocalCover(account,resource.localFileKey,resource.sizeBytes).then(cover=>{
+          if (request===generation && media.value?.url===url && !media.value.coverUrl) media.value.coverUrl=cover
+        }).catch(()=>{ /* Leave playback independent of thumbnail decoding. */ })
+      }
     } catch (error) {
       if (request === generation) localHint.value=error instanceof Error ? error.message : '无法打开本地文件。'
     } finally { if (request === generation) locatingLocal.value=false }
