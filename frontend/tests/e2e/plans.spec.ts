@@ -515,16 +515,89 @@ test('edits prerequisite links, rejects cycles and reveals newly available video
   await expect(page.locator('.route-note:not(.plain)')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)')
 })
 
+test.describe('route links',()=>{
+  test.use({hasTouch:true})
+  test('selects before unlinking, preserves videos, and keeps draft changes local',async({page})=>{
+    const videos=['开场','旅途','后记'].map((title,i)=>({id:String(i+1),title,available:true,completed:false,positionMs:0,durationMs:10000}))
+    const plan={id:'8',title:'听力',startDate:'2026-12-12',dueDate:'2026-12-20',status:'PLANNED',notes:'',parentId:null,videos,progressPercent:0,
+      dependencies:[{from:'1',to:'2'},{from:'2',to:'3'}]}
+    const writes:unknown[]=[]
+    await page.route('**/api/v1/**',async route=>{
+      const req=route.request(),path=new URL(req.url()).pathname
+      if(req.method()==='PATCH') {
+        writes.push(req.postDataJSON())
+        if(writes.length===1) return route.fulfill({status:409,json:{message:'未能保存连线'}})
+        plan.dependencies=req.postDataJSON().dependencies
+        return route.fulfill({json:{data:plan}})
+      }
+      const data=path.endsWith('/users/me')?{id:'1',username:'test'}:path.endsWith('/preferences')?{preferences:{quickSetupPending:false}}:
+        path.endsWith('/csrf')?{token:'test',headerName:'X-CSRF'}:path.endsWith('/8')?{plan,branches:{},children:[],canAddChild:true}:
+        path.endsWith('/learning-plans')?[plan]:path.endsWith('/learning-activity')?{days:[]}:path.endsWith('/tree')?{rootId:'1',items:[]}: {items:[]}
+      await route.fulfill({json:{data}})
+    })
+    await page.goto('/plans?date=2026-12-12&plan=8')
+    const view=page.getByRole('region',{name:'学习路线'})
+    const first=view.getByRole('button',{name:'选择连线：开场 → 旅途'})
+    const remove=page.getByRole('button',{name:'删除连线：开场 → 旅途'})
+    await page.getByRole('button',{name:'编辑计划'}).click()
+    await first.press('Enter')
+    await expect(remove).toBeVisible()
+    await page.keyboard.press('Delete')
+    await expect(view.locator('.wire')).toHaveCount(1)
+    await page.getByRole('button',{name:'取消',exact:true}).click()
+    await expect(view.locator('.wire')).toHaveCount(2)
+    await page.getByRole('button',{name:'框选节点'}).click()
+    const rect=(await view.boundingBox())!
+    await page.mouse.move(rect.x+5,rect.y+5)
+    await page.mouse.down()
+    await page.mouse.move(rect.x+390,rect.y+110,{steps:6})
+    const alpha=await page.locator('.marquee').evaluate(el=>{
+      const ctx=document.createElement('canvas').getContext('2d')!
+      ctx.fillStyle=getComputedStyle(el).backgroundColor
+      ctx.fillRect(0,0,1,1)
+      return ctx.getImageData(0,0,1,1).data[3]
+    })
+    expect(alpha).toBeGreaterThan(0)
+    expect(alpha).toBeLessThan(26)
+    await page.mouse.up()
+    await expect(view.locator('.card.selected')).toHaveCount(2)
+    const anchor=(await page.locator('#route-8-1').boundingBox())!
+    const x=anchor.x+anchor.width+25,y=anchor.y+anchor.height/2+6
+    await page.mouse.click(x,y)
+    await expect(remove).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(remove).toHaveCount(0)
+    await expect(view).toBeVisible()
+    expect(writes).toHaveLength(0)
+    await page.touchscreen.tap(x,y)
+    await remove.tap()
+    await expect(page.getByText('未能保存连线')).toBeVisible()
+    await expect(view.locator('.wire')).toHaveCount(2)
+    await remove.click()
+    await expect(first).toHaveCount(0)
+    await expect(view.getByRole('button',{name:'选择连线：旅途 → 后记'})).toHaveCount(1)
+    expect(writes).toEqual(Array(2).fill({dependencies:[{from:'2',to:'3'}]}))
+    await page.reload()
+    await expect(view.locator('.wire')).toHaveCount(1)
+    await expect(view.locator('.card')).toHaveCount(3)
+    await expect(page.locator('#route-8-2')).toHaveCSS('left','213px')
+    await expect(page.locator('#route-8-2')).toHaveAttribute('aria-label',/下一步可学/)
+  })
+})
+
 test.describe('touch route map',()=>{
   test.use({hasTouch:true,isMobile:true,viewport:{width:390,height:844}})
   test('touch route map supports nested videos, pinch and child-level drops',async({page,browserName})=>{
     const videos=['开场','旅途','后记'].map((title,i)=>({id:String(i+1),title,available:true,completed:false,positionMs:3000,durationMs:10000}))
     const plan={id:'8',title:'通勤计划',startDate:'2026-12-12',dueDate:'2026-12-20',status:'PLANNED',notes:'',parentId:null,videos,progressPercent:30,dependencies:[]}
-    const child={...plan,id:'9',title:'入门篇',parentId:'8',videos:videos.slice(0,2)}
+    const child={...plan,id:'9',title:'入门篇',parentId:'8',videos:videos.slice(0,2),dependencies:[] as {from:string;to:string}[]}
     let saved=''
     await page.route('**/api/v1/**',async route=>{
       const path=new URL(route.request().url()).pathname
-      if(route.request().method()==='PATCH') saved=path
+      if(route.request().method()==='PATCH') {
+        saved=path
+        child.dependencies=route.request().postDataJSON().dependencies
+      }
       const data=path.endsWith('/users/me')?{id:'1',username:'test'}:path.endsWith('/preferences')?{preferences:{quickSetupPending:false}}:
         path.endsWith('/csrf')?{token:'test',headerName:'X-CSRF'}:path.endsWith('/8')?{plan,branches:{},children:[child],canAddChild:true}:
         path.endsWith('/learning-plans')?[plan]:path.endsWith('/learning-activity')?{days:[]}:path.endsWith('/tree')?{rootId:'1',items:[]}: {items:[]}
@@ -561,6 +634,13 @@ test.describe('touch route map',()=>{
       await expect(view.locator('.snap-preview')).toHaveCount(1)
       await touch('touchEnd',[])
       await expect.poll(()=>saved).toBe('/api/v1/learning-plans/9')
+      await expect(view.locator('.wire-hit')).toHaveCount(1)
+      saved=''
+      await page.touchscreen.tap(anchor.x+anchor.width+25,anchor.y+anchor.height/2)
+      await page.getByRole('button',{name:'删除连线：开场 → 旅途'}).tap()
+      await expect(view.locator('.wire')).toHaveCount(0)
+      expect(saved).toBe('/api/v1/learning-plans/9')
+      expect(child.dependencies).toEqual([])
     }
     await expect(page.getByRole('button',{name:'编辑计划'})).toBeEnabled()
     await page.getByRole('button',{name:'收起入门篇'}).tap()

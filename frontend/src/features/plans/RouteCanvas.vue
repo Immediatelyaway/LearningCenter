@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { Hand, SquareDashedMousePointer, Minus, Plus, Type, StickyNote, Link2 } from 'lucide-vue-next'
+import { Hand, SquareDashedMousePointer, Minus, Plus, Type, StickyNote, Link2, Unlink2 } from 'lucide-vue-next'
 import { api,errorText } from '../../api/http'
 import { useSession } from '../../stores/session'
 import UiDialog from "../../components/UiDialog.vue"
@@ -46,7 +46,7 @@ const display=computed(()=>lanes.value.map(lane=>{
   const paths=(lane.plan.dependencies||[]).flatMap(({from,to})=>{
     const a=index.get(from),b=index.get(to)
     if(!a || !b || (from===drag?.anchor?.id && to===drag.node.id)) return []
-    return [{key:from+'/'+to,d:arrow(a,b)}]
+    return [{key:lane.plan.id+'/'+from+'/'+to,from,to,label:a.title+' → '+b.title,d:arrow(a,b)}]
   })
   return {lane,nodes,paths,drag}
 }))
@@ -61,21 +61,63 @@ function savePositions(changes:Record<string,Box>) {
   positions.value={...positions.value,...changes}
   try { localStorage.setItem(storage,JSON.stringify(positions.value)) } catch { notify('此设备无法保存布局') }
 }
-async function commit(drop:ReturnType<typeof placement>) {
+function commit(drop:ReturnType<typeof placement>) {
   const {lane,node,anchor}=drop
   if(saving.value || props.busy || !lanes.value.includes(lane)) return
   savePositions(placedPositions(drop))
   const edges=lane.plan.dependencies||[]
   if(!anchor || edges.some(e=>e.from===anchor.id && e.to===node.id)) return
+  void saveEdges(lane,[...edges,{from:anchor.id,to:node.id}])
+}
+async function saveEdges(lane:Lane,dependencies:Edge[]) {
+  if(lane.locked || saving.value || props.busy) return
   if(props.editing) {
-    emit('edges',[...edges,{from:anchor.id,to:node.id}])
+    emit('edges',dependencies)
     return
   }
   saving.value=true
+  status.value=''
   try {
-    await api('/learning-plans/'+lane.plan.id,{method:'PATCH',body:{dependencies:[...edges,{from:anchor.id,to:node.id}]}})
+    await api('/learning-plans/'+lane.plan.id,{method:'PATCH',body:{dependencies}})
+    // Keep the remaining cards in place when an automatic column disappears.
+    if(dependencies.length < (lane.plan.dependencies?.length || 0)) {
+      savePositions(Object.fromEntries(lane.nodes.map(({key,x,y,width,height})=>[key,{x,y,width,height}])))
+    }
+    picked.value=undefined
     emit('refresh')
   } catch(e) { notify(errorText(e)) } finally { saving.value=false }
+}
+
+type Wire = (typeof display.value)[number]['paths'][number]
+const picked=shallowRef<{lane:Lane;wire:Wire;point:Point}>()
+watch(lanes,()=>picked.value=undefined)
+function pickWire(e:MouseEvent|KeyboardEvent,lane:Lane,wire:Wire) {
+  if(lane.locked || saving.value || props.busy || pinch) return
+  // Mobile browsers may suppress the click following a drag, even for the next tap.
+  const tap=e instanceof PointerEvent && e.type==='pointerup'
+  if(tap ? e.button!==0 || gesture?.id!==e.pointerId || gesture.moved : gesture) return
+  const target=e.currentTarget as SVGPathElement
+  target.focus({preventScroll:true})
+  const box=target.getBoundingClientRect()
+  const point=local(tap ? e : {clientX:box.left+box.width/2,clientY:box.top+box.height/2})
+  point.y+=point.y>viewport.value!.clientHeight-62 ? -58 : 14
+  first.value=''
+  selected.value=new Set()
+  picked.value={lane,wire,point}
+}
+function unlink(key:string) {
+  if(!picked.value || picked.value.wire.key!==key) return
+  const {lane,wire}=picked.value
+  if(!lanes.value.includes(lane)) return
+  const edges=lane.plan.dependencies || []
+  const remaining=edges.filter(e=>e.from!==wire.from || e.to!==wire.to)
+  if(remaining.length<edges.length) void saveEdges(lane,remaining)
+}
+function escapeWire(e:KeyboardEvent) {
+  if(!picked.value) return
+  e.stopPropagation()
+  picked.value=undefined
+  viewport.value?.focus({preventScroll:true})
 }
 
 const origin=ref({x:0,y:0}), scale=ref(1)
@@ -85,6 +127,7 @@ function local(e:{clientX:number;clientY:number}) {
   return {x:e.clientX-box.left,y:e.clientY-box.top}
 }
 function zoom(value:number,focus?:Point,target?:Point) {
+  picked.value=undefined
   const view=viewport.value!
   // Keep a visible card in frame when the toolbar zooms a sparse map.
   if(!focus) {
@@ -104,6 +147,7 @@ function zoom(value:number,focus?:Point,target?:Point) {
   scale.value=next
 }
 function reset() {
+  picked.value=undefined
   scale.value=1
   origin.value={x:0,y:0}
 }
@@ -131,6 +175,7 @@ const first=ref('')
 watch(()=>props.editing,()=>{linking.value=false; first.value=''; selected.value=new Set()})
 watch(()=>props.plan.videos,items=>{if(!items.some(v=>v.id===first.value)) first.value=''})
 async function activate(n:RouteNode) {
+  picked.value=undefined
   tip.value=undefined
   if(props.editing && linking.value) {
     if(props.busy) return
@@ -154,7 +199,8 @@ async function activate(n:RouteNode) {
   } catch(e) { if(info.value===n) infoError.value=errorText(e) }
 }
 function addNote(e?:MouseEvent,plain=true) {
-  if(e && (e.target as Element).closest('.card,.route-note')) return
+  if(e && (e.target as Element).closest('.card,.route-note,.wire-hit')) return
+  picked.value=undefined
   const view=viewport.value!
   const pt=e?local(e):{x:view.clientWidth/2,y:view.clientHeight/2}
   const z=scale.value
@@ -197,7 +243,8 @@ function down(e:PointerEvent,lane?:Lane,id?:string,external=false,resize=false) 
   if((e.button!==0 && (e.button!==1 || lane)) || (gesture && (e.pointerType!=='touch' || gesture.external || external))) return
   const node=lane?.nodes.find(n=>n.id===id)
   if(lane && (!node || lane.locked || saving.value || props.busy) && !touches.size) return
-  const target=e.currentTarget as Element
+  // Capture taps on the wire itself while leaving drag and pinch with the viewport.
+  const target=(e.target as Element).closest('.wire-hit') || e.currentTarget as Element
   target.setPointerCapture(e.pointerId)
   const start=local(e)
   if(e.pointerType==='touch' && !external) {
@@ -329,7 +376,7 @@ function end(e:PointerEvent) {
     origin.value=g.origin
     emit('group',target.child,target.ids)
   } else if(e.type==='pointerup' && Object.keys(batch).length) savePositions(batch)
-  else if(e.type==='pointerup' && drop) void commit(drop)
+  else if(e.type==='pointerup' && drop) commit(drop)
   else if(g.external) origin.value=g.origin
 }
 onMounted(()=>{
@@ -350,21 +397,30 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <div class="route-work">
+  <div class="route-work" @keydown.esc="escapeWire">
     <div ref="viewport" class="viewport" :class="{selecting:mode==='select'}" role="region" aria-label="学习路线" tabindex="0"
       :style="{backgroundPosition:origin.x+'px '+origin.y+'px',backgroundSize:16*scale+'px '+16*scale+'px'}"
-      @dblclick="addNote($event)" @wheel.prevent="wheel" @pointerdown="down($event)">
+      @dblclick="addNote($event)" @wheel.prevent="wheel" @pointerdown.capture="picked=undefined" @pointerdown="down($event)">
       <div class="world" :style="{transform:'translate('+origin.x+'px,'+origin.y+'px) scale('+scale+')'}">
         <div v-for="{lane,nodes,paths,drag} in display" :data-lane="lane.plan.id" :key="lane.plan.id"
           class="lane" :style="{height:lane.height+'px'}">
           <b v-if="!branches[lane.plan.id]?.length">{{ lane.plan.title }} · {{ lane.plan.progressPercent }}%</b>
-          <svg aria-hidden="true">
+          <svg>
             <defs>
               <marker :id="'tip'+lane.plan.id" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
                 <path d="M0 0 L6 3 L0 6Z" fill="currentColor"/>
               </marker>
             </defs>
-            <path v-for="path in paths" :key="path.key" class="wire" :d="path.d" :marker-end="'url(#tip'+lane.plan.id+')'"/>
+            <g v-for="path in paths" :key="path.key">
+              <path v-if="!lane.locked && !busy && !saving" class="wire-hit" :d="path.d" role="button" tabindex="0"
+                :aria-label="'选择连线：'+path.label" :aria-pressed="picked?.wire.key===path.key"
+                @pointerup="pickWire($event,lane,path)" @click.stop="!$event.detail && pickWire($event,lane,path)"
+                @keydown.enter.prevent="pickWire($event,lane,path)"
+                @keydown.space.prevent="pickWire($event,lane,path)" @keydown.delete.prevent.stop="unlink(path.key)">
+                <title>{{ path.label }} · 点击选择后可删除连线</title>
+              </path>
+              <path class="wire" :d="path.d" :marker-end="'url(#tip'+lane.plan.id+')'"/>
+            </g>
             <path v-if="drag?.anchor" class="wire snap-preview" :d="arrow(drag.anchor,drag)" :marker-end="'url(#tip'+lane.plan.id+')'"/>
           </svg>
           <button v-for="n in nodes" :key="n.key" :id="'route-'+lane.plan.id+'-'+n.id"
@@ -382,10 +438,16 @@ onBeforeUnmount(()=>{
         <RouteNotes ref="notes" :storage="storage" :scale="scale" :locked="busy" @error="notify"/>
       </div>
     </div>
+    <button v-if="picked" class="unlink" type="button" :disabled="busy || saving"
+      :style="{left:'clamp(54px,'+picked.point.x+'px,100% - 54px)',top:'clamp(4px,'+picked.point.y+'px,100% - 48px)'}"
+      :title="picked.wire.label+' · Delete'" :aria-label="'删除连线：'+picked.wire.label"
+      @click="unlink(picked.wire.key)" @keydown.delete.prevent.stop="unlink(picked.wire.key)">
+      <Unlink2 :size="15"/>删除连线
+    </button>
     <div v-if="marquee" class="marquee" :style="{left:marquee.left+'px',top:marquee.top+'px',width:marquee.width+'px',height:marquee.height+'px'}"/>
     <div v-if="tip" ref="tooltip" role="tooltip" :style="{left:tip.x+'px',top:tip.y+'px'}">{{ tip.text }}</div>
     <span v-if="ghost" class="drag-label" :style="{left:ghost.point.x+'px',top:ghost.point.y+'px'}">{{ ghost.title }}</span>
-    <div class="zoom" role="group" aria-label="路线工具">
+    <div class="zoom" role="group" aria-label="路线工具" @click="picked=undefined">
       <span v-if="selected.size" role="status">已选 {{ selected.size }}</span>
       <button type="button" aria-label="框选节点" title="拖动框选节点" :aria-pressed="mode==='select'" @click="mode='select'"><SquareDashedMousePointer :size="16"/></button>
       <button type="button" aria-label="平移画布" title="拖动平移画布" :aria-pressed="mode==='pan'" @click="mode='pan'"><Hand :size="16"/></button>
@@ -430,6 +492,14 @@ onBeforeUnmount(()=>{
 .lane>b { display:inline-block; margin:6px 12px; font-size:12px; padding:3px 6px; background:var(--surface); border-radius:5px; }
 .lane svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; color:var(--muted); }
 .wire { stroke:currentColor; stroke-width:1.6; fill:none; stroke-dasharray:5 3; animation:travel 1s linear infinite; }
+.wire-hit { fill:none; stroke:transparent; stroke-width:20; vector-effect:non-scaling-stroke; pointer-events:stroke; cursor:pointer; }
+.wire-hit:is(:hover,:focus-visible) + .wire { stroke:var(--accent-ink); stroke-width:2.5; }
+.wire-hit[aria-pressed=true] + .wire { stroke:var(--danger); stroke-width:3; stroke-dasharray:none; }
+.unlink { position:absolute; z-index:6; display:flex; align-items:center; justify-content:center; gap:5px; width:100px; height:36px;
+  border:1px solid var(--border); border-radius:8px; box-shadow:0 2px 8px #0002; background:var(--surface); color:var(--danger);
+  font-size:13px; transform:translateX(-50%); touch-action:manipulation; }
+.unlink:hover { background:var(--hover); }
+@media(pointer:coarse) { .wire-hit { stroke-width:32; } .unlink { height:44px; } }
 .snap-preview { opacity:.5; stroke:var(--accent); stroke-width:2.2; }
 @keyframes travel { to { stroke-dashoffset:-16 } }
 @media(prefers-reduced-motion:reduce) { .wire { animation:none } }
@@ -465,5 +535,6 @@ onBeforeUnmount(()=>{
 .zoom button[aria-pressed=true] { background:var(--accent-wash); color:var(--accent); }
 .viewport.selecting { cursor:crosshair; }
 .card.selected { outline:2px solid var(--accent); outline-offset:2px; }
-.marquee { position:absolute; pointer-events:none; border:1px solid var(--accent); background:var(--accent-wash); z-index:4; }
+.marquee { position:absolute; pointer-events:none; border:1px solid color-mix(in srgb,var(--accent-fill) 65%,transparent);
+  background:color-mix(in srgb,var(--accent-fill) 5%,transparent); z-index:4; }
 </style>

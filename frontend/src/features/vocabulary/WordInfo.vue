@@ -12,7 +12,10 @@ defineEmits<{favorite:[];pronounce:[]}>()
 const forms=computed(()=>[...new Set(props.entry.forms?.map(form=>form.form))])
 const senses=computed(()=>props.entry.senses.map(sense=>({ ...sense, partOfSpeechLabel:formatPartOfSpeech(sense.partOfSpeech) })))
 const spellings=computed(()=>props.entry.spellings?.filter(spelling=>spelling!==props.entry.lemma) ?? [])
-const tags=computed(()=>wordTags(props.entry.categories))
+const tags=computed(()=>{
+  const {highlights,other}=wordTags(props.entry.categories)
+  return [...highlights,...other]
+})
 const sources=computed(()=>Array.from(new Map([props.entry.source,...props.entry.senses.map(sense=>sense.source)]
   .flatMap(source=>source ? [[source.name + source.version,source] as const] : [])).values()))
 function sourceUrl(url: string | null | undefined) {
@@ -40,20 +43,14 @@ function sourceUrl(url: string | null | undefined) {
         <WordStar :active="favorite" :busy="favoriteDisabled" @toggle="$emit('favorite')" />
       </div>
     </div>
-    <div v-if="tags.highlights.length" class="tag-list word-categories" role="group" aria-label="主要标签">
-      <span v-for="category in tags.highlights" :key="category.code" class="tag" :title="category.description || category.name">{{ wordTagName(category) }}</span>
+    <div v-if="tags.length" class="tag-list word-categories" role="group" aria-label="词条标签">
+      <span v-for="category in tags" :key="category.code" class="tag" :title="category.description || category.name">{{ wordTagName(category) }}</span>
     </div>
     <p v-if="!entry.senses.length" class="muted">暂无释义。</p>
     <div v-for="(sense,index) in senses" :key="index" class="word-sense"><small v-if="sense.partOfSpeechLabel" :title="sense.partOfSpeech">{{ sense.partOfSpeechLabel }}</small><div><strong v-if="sense.definitionNative">{{ sense.definitionNative }}</strong><p v-if="sense.definitionLearning" class="muted">{{ sense.definitionLearning }}</p></div></div>
     <p v-if="spellings.length"><span class="muted">其他拼写</span> {{ spellings.join('、') }}</p>
     <p v-if="forms.length"><span class="muted">词形</span> {{ forms.join('、') }}</p>
     <blockquote v-for="(example,index) in entry.examples" :key="index" class="word-example"><p>{{ example.learningText }}</p><p class="muted">{{ example.nativeText }}</p></blockquote>
-    <details v-if="tags.other.length" :key="entry.id" class="word-other-tags">
-      <summary>其他标签（{{ tags.other.length }}）</summary>
-      <div class="tag-list word-categories">
-        <span v-for="category in tags.other" :key="category.code" class="tag" :title="category.description || category.name">{{ wordTagName(category) }}</span>
-      </div>
-    </details>
     <details v-if="sources.length" class="word-sources">
       <summary>词条来源</summary>
       <ul>
@@ -73,9 +70,8 @@ function sourceUrl(url: string | null | undefined) {
 .word-info .section-heading,.word-info .heading-actions,.word-categories { flex-wrap:wrap; }
 .word-phonetics { display:flex; flex-wrap:wrap; gap:7px; }
 .word-sense > small { flex:none; max-width:125px; }
-.word-sources { color:var(--muted); font-size:.84rem; }
-.word-other-tags { color:var(--muted); font-size:.84rem; }
-.word-other-tags .word-categories { margin-top:7px; }
+.word-sources { color:var(--muted); font-size:.84rem; border:0; border-radius:0; padding:0; }
+.word-sources summary { padding-block:6px; }
 .word-sources ul { display:grid; gap:8px; margin:7px 0 0; padding-left:17px; }
 .word-sources li > small { display:block; }
 </style>
