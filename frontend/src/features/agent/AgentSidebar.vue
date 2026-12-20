@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ActionMenu from '../../components/ActionMenu.vue'
 import { chatPage } from './agentChat'
-import { Pencil,Trash2,ChevronDown, ChevronRight, Ellipsis, Folder, FolderPlus, Search, SquarePen, Star } from 'lucide-vue-next'
+import { Captions,Pencil,Trash2,ChevronDown, ChevronRight, Ellipsis, Folder, FolderPlus, Search, SquarePen, Star } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import { useNotices } from '../../stores/notices'
@@ -144,6 +144,7 @@ onMounted(() => void load())
         @click="favoritesOnly=!favoritesOnly"><Star :size="15" :fill="favoritesOnly ? 'currentColor' : 'none'" /></UiButton>
       <UiButton variant="icon" aria-label="新建聊天文件夹" title="新建聊天文件夹" @click="openGroup()"><FolderPlus :size="16" /></UiButton>
     </div>
+    <RouterLink class="side-link" active-class="active" to="/agent/lessons" @click="emit('navigate')"><Captions :size="16"/>字幕讲解</RouterLink>
     <p v-if="store.loading && !store.chats.length" class="agent-sidebar-empty" role="status">正在读取聊天…</p>
     <div v-else-if="error" class="agent-sidebar-empty"><p>无法读取聊天。</p><button class="bare-link" @click="load">重试</button></div>
     <p v-else-if="!grouped.length && !ungrouped.length" class="agent-sidebar-empty">

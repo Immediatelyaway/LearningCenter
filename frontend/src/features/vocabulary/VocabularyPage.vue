@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GenerateWord from "./GenerateWord.vue"
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { BookOpen, Search, Volume2, X } from 'lucide-vue-next'
@@ -168,6 +169,7 @@ async function favorite(entry:Entry) {
     <template v-else-if="!entries.items.length">
       <EmptyState :icon="Search" title="没有找到词条" :message="dictionaryCategory.length ? '尝试在全部词表中查询。' : '可以换一个词形或缩短释义关键词。'">
         <UiButton v-if="dictionaryCategory.length" @click="chooseCategory('')">搜索全部词表</UiButton>
+        <GenerateWord v-else-if="match!=='MEANING' && /[a-z]/i.test(dictionaryQuery)" :word="dictionaryQuery" language="en" @saved="load()" />
       </EmptyState>
     </template>
     <template v-else>

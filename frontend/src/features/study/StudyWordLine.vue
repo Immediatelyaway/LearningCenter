@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { isWord, tokenize, wordKey } from './timeline'
+import { isWord, tokenize, savedTokenIndices } from './timeline'
 
 const props = defineProps<{ text: string; query?: string; saved?: ReadonlySet<string> }>()
 const emit = defineEmits<{ lookup: [text: string, event: MouseEvent]; seek: [] }>()
 
+const pieces = computed(() => tokenize(props.text))
+const savedIndices = computed(() => savedTokenIndices(pieces.value, props.saved))
 const tokens = computed(() => {
-  const parts = tokenize(props.text)
+  const parts = pieces.value
   const query = props.query?.trim().toLowerCase()
   if (!query) return parts.map(text => ({ text, word:isWord(text), match:false }))
 
@@ -44,7 +46,7 @@ function lookupToken(text: string, event: MouseEvent) {
   <span class="study-word-line" @mouseup="lookupSelection" @click.self="emit('seek')">
     <template v-for="(token, index) in tokens" :key="index">
       <button v-if="token.word" class="word-token" type="button"
-        :class="{ 'saved-token':saved?.has(wordKey(token.text)), 'search-token':token.match }"
+        :class="{ 'saved-token':savedIndices.has(index), 'search-token':token.match }"
         @click.stop="lookupToken(token.text,$event)">{{ token.text }}</button>
       <span v-else :class="{ 'search-token':token.match }" @click="emit('seek')">{{ token.text }}</span>
     </template>

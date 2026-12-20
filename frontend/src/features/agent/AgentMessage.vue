@@ -17,6 +17,7 @@ import type { ChatMessage } from './agentChat'
 const props = defineProps<{ message: ChatMessage; chatId?: string; working?: boolean }>()
 const toolNames: Record<string,string> = {
   LIST_DOCUMENTS:'查找文档', READ_DOCUMENT:'阅读文档', LIST_PLANS:'查找计划', PLAN_DETAILS:'查看学习路线',
+  LOOKUP_WORD:'查询本地词库', SEARCH_LESSONS:'检索字幕讲解', TRANSLATE_SUBTITLES:'翻译现有字幕',
   LIST_WORDS:'查找收藏单词', LIST_FAVORITES:'查找收藏视频', SEARCH_NOTES:'搜索笔记', LIST_TASKS:'查看任务状态',
   LIST_TAGS:'查看标签', LIST_FILES:'列出附件', READ_FILE:'阅读附件', APPLY_CHANGES:'更新学习资料',
   SEARCH_VIDEOS:'查找资料库视频', LIBRARY_OVERVIEW:'统计资料库', LIST_VIDEOS:'读取视频列表',

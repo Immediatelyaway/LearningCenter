@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { agentOptions, optionsKey } from './agentOptions'
+import { mediaPath, openPath, recentScene, speedIntent, type StudyScene } from './studyScene'
+import { authorizeLocalRecognition } from '../../app/localMedia'
+import { useLibrary } from './workspace'
+import type { Video } from '../../types/model'
 import MediaGlyph from '../../components/MediaGlyph.vue'
 import { isAudioFile, isSupportedMediaFile, mediaFileAccept } from '../../app/mediaFiles'
 import { defaultAgentStrength } from '../settings/preferenceOptions'
@@ -23,7 +28,9 @@ import { collectAgentFiles, packAgentFiles, localAttachment, maxAgentFiles, isSu
 import { chatPage, chatUrl, useAgentChats,
   type AgentChat, type Approval, type ChatDetail, type ChatPrompt, type ChatStrength } from './agentChat'
 
-const props = withDefaults(defineProps<{ videoContext?: { id:string; title:string; time:string; caption:string }; visible?:boolean }>(), {visible:true})
+const props = withDefaults(defineProps<{ videoContext?: StudyScene; adjustRate?:(step:number)=>string; applyPlayback?:(action:string,value:number)=>boolean; visible?:boolean }>(), {visible:true})
+const emit=defineEmits<{ wordsChanged:[] }>()
+const library=useLibrary()
 const embeddedChatId = ref('')
 const route = useRoute()
 const router = useRouter()
@@ -35,6 +42,7 @@ const composer = ref<InstanceType<typeof AgentComposer>>()
 const chatId = computed(() => props.videoContext ? embeddedChatId.value : typeof route.params.chatId==='string' ? route.params.chatId : '')
 const detail = ref<ChatDetail>()
 const partial = ref('')
+const recognitionProgress = ref<number>()
 const loading = ref(false)
 const active = ref(false)
 const failed = ref('')
@@ -45,7 +53,7 @@ const chatModelSelection = ref('')
 const newChatModelChoice = ref<string>()
 const checkingRememberedModel = ref(Boolean(session.preferences.preferences.agentModelId))
 const rememberedModel = computed(() => store.models.find(model=>model.id===session.preferences.preferences.agentModelId)?.id ?? '')
-const modelSelection = computed(() => chatId.value ? chatModelSelection.value : newChatModelChoice.value ?? rememberedModel.value)
+const modelSelection = computed(() => chatId.value ? chatModelSelection.value : newChatModelChoice.value ?? (rememberedModel.value || (store.models.length===1 ? store.models[0].id : '')))
 const approval = ref<Approval>('CHANGES')
 const strength = ref<ChatStrength>('BALANCED')
 const question = ref('')
@@ -110,6 +118,7 @@ watch(() => detail.value?.chat.busy ? detail.value.activeTaskId : undefined, id 
   stream?.close()
   stream=undefined
   partial.value=''
+  recognitionProgress.value=undefined
   if (!id || stale) return
   const events=stream=new EventSource(apiPath('/tasks/'+id+'/events'))
   let sequence=0
@@ -122,6 +131,8 @@ watch(() => detail.value?.chat.busy ? detail.value.activeTaskId : undefined, id 
       const jump=atBottom()
       partial.value+=event.payload.delta
       if (jump) scrollDown()
+    } else if(event.type==='AGENT_GRAPH_PROGRESS' && typeof event.payload?.progress==='number') {
+      recognitionProgress.value=event.payload.progress
     } else if (event.type==='AGENT_TEXT_RESET') {
       partial.value=''
     } else if (event.type==='AGENT_CHAT_CHANGED' || /^TASK_(SUCCEEDED|FAILED|CANCELLED)$/.test(event.type)) schedule(45)
@@ -131,6 +142,7 @@ watch(() => detail.value?.chat.busy ? detail.value.activeTaskId : undefined, id 
 function apply(result: ChatDetail) {
   if (result.chat.id!==chatId.value) return
   const jump = atBottom()
+  if(detail.value?.chat.busy && !result.chat.busy && props.videoContext) emit('wordsChanged')
   detail.value = result
   store.updateIndex(result.chat)
   if (!active.value) {
@@ -273,16 +285,58 @@ async function send() {
   const requested = draft.value.trim()
   const fallback = selectedFiles.some(file=>isSupportedMediaFile(file.name)) ? (desktopLocalMedia ? '添加本地资源' : '上传视频')
     : workspaceMedia && selectedFiles.every(isSubtitleFile) ? '先检查这些字幕和同名资源的匹配情况' : '总结附件'
-  const text = requested || fallback
-  const video = props.videoContext
+  let text = requested || fallback
+  const account=session.user?.id
+  let video = props.videoContext ?? (account && !selectedFiles.length ? recentScene(account,requested) : undefined)
   const chosenModel = modelSelection.value
   let id = chatId.value
   const startingRoute = route.fullPath
   try {
+    const path=mediaPath(requested)
+    const speed=speedIntent(requested)
+    const recognize=/(?:生成|识别|转写|补|加).{0,15}字幕|转写音频/.test(requested) && !/不要|不用|如何|怎么|无需|[?？]/.test(requested)
+    let linked:Video|undefined
+    if(path && account){
+      const file=await openPath(account,path)
+      if(stale || account!==session.user?.id || route.fullPath!==startingRoute) return
+      text=requested.replace(path,'').replace(/^[\s"'“”「」，、,。:：\x60]+|[\s"'“”「」，、,。:：\x60]+$/g,'')
+      if(file instanceof File){
+        selectedFiles.push(file)
+        if(!text || recognize) text='检查附件字幕与同名视频的匹配'
+      } else {
+        if(!library) throw new Error('当前版本没有本地资料库。')
+        const result=await library.linkLocalFiles([file])
+        linked=result.linked[0]
+        if(!linked) throw result.error ?? new Error('本地文件未能链接。')
+        video={id:linked.id,title:linked.title}
+        if(!text) text='查看视频详情 /study/'+linked.id
+      }
+    }
+    if(!path && recognize && selectedFiles.length===1 && 'local' in selectedFiles[0] && library){
+      if(approval.value!=='AUTO' && !window.confirm('将「'+selectedFiles[0].name+'」链接到本机资料库，继续识别字幕？')) return
+      const result=await library.linkLocalFiles([selectedFiles[0].local])
+      linked=result.linked[0]
+      if(!linked) throw result.error ?? new Error('本地文件未能链接。')
+      video={id:linked.id,title:linked.title}
+      selectedFiles.length=0
+    }
+    const review=/(?:画面|视觉|逐帧|看图).{0,12}(?:复核|核对|校正|校对)|(?:复核|核对|校正|校对).{0,12}(?:画面|视觉)/.test(requested) && !/不要|不用|如何|怎么|无需|[?？]/.test(requested)
+    if ((recognize || review) && desktopLocalMedia && account && !selectedFiles.some(isSubtitleFile)) {
+      const previous=detail.value?.messages.slice().reverse().map(m=>(m.details as {scene?:{videoId?:string}})?.scene?.videoId).find(Boolean)
+      const target=text.match(/\/study\/(\d+)/)?.[1] ?? video?.id ?? previous
+      if(target && (!linked || linked.id===target)) {
+        const item=linked ?? await api<Video>('/videos/'+target)
+        if(stale || account!==session.user?.id) return
+        if(item.localFileKey) await authorizeLocalRecognition(account,item)
+        if(video?.id!==target) video={id:item.id,title:item.title}
+      }
+    }
     const attachments=await packAgentFiles(selectedFiles)
-    if (video) {
-      const content = ['资源编号 '+video.id, video.title, '播放位置 '+video.time, video.caption].filter(Boolean).join('\n')
-      attachments.push({name:'当前视频上下文.txt',kind:'TEXT',size:new Blob([content]).size,content})
+    if(stale || account!==session.user?.id || route.fullPath!==startingRoute) return
+    if(video && props.videoContext?.id===video.id) video={...video,player:!!props.applyPlayback,capturedAt:Date.now()}
+    if (!chosenModel && speed && props.adjustRate && video && !path && !attachments.length) {
+      const playback=props.adjustRate(speed)
+      if(playback) video={...video,playback}
     }
     await updatingStrength
     const created = !id
@@ -291,12 +345,12 @@ async function send() {
       const title=Array.from(text.replace(/\s+/g,' ')).slice(0,60).join('')
       id=(await store.create({title,groupId,approval:approval.value,modelId:chosenModel || null,strength:strength.value})).id
       if (!stale && route.fullPath===startingRoute) {
-        if (video) embeddedChatId.value=id
+        if (props.videoContext) embeddedChatId.value=id
         else await router.replace(chatPage(id))
       }
     }
     store.rememberFiles(id,selectedFiles)
-    const result=await api<ChatDetail>(chatUrl(id)+'/turns', {method:'POST',body:{text,attachments,contextVideoId:video?.id}})
+    const result=await api<ChatDetail>(chatUrl(id)+'/turns', {method:'POST',body:{text,attachments,contextVideoId:video?.id,scene:video,options:agentOptions(optionsKey(account,chosenModel))}})
     if (!stale && chatId.value===id) {
       request?.abort()
       loading.value=false
@@ -382,6 +436,13 @@ async function resolve(decision: string) {
   operationError.value=''
   active.value=true
   try {
+    if(decision==='played'){
+      const info=action.data
+      if(!info || props.videoContext?.id!==info.videoId || !props.visible ||
+          !props.applyPlayback?.(String(info.action),Number(info.value))) {
+        throw new Error('播放器尚未就绪或位置已失效，可返回对应视频重试或取消。')
+      }
+    }
     if (action.tool==='RELINK_FOLDER' && ['direct-directory','pick-directory','report-directory'].includes(decision)) {
       if (folderReceipt.value?.pendingId!==action.id) {
         const linked=await relinkFolder(session.user!.id,action.data?.files,action.data?.directory,decision==='direct-directory')
@@ -499,6 +560,9 @@ async function favoriteChat() {
         <div v-if="failed" class="agent-inline-error" role="alert"><CircleAlert :size="16" /> {{ failed }} <button type="button" class="bare-link" @click="refresh()">重试</button></div>
 
         <AgentThread v-if="detail?.messages.length" :messages="detail.messages" :chat-id="chatId" :pending="!!pending" @branch="openBranch" :working="detail.chat.busy" :partial="partial" />
+        <div v-if="detail?.chat.busy && recognitionProgress!==undefined" class="agent-inline-status" role="status">
+          正在识别字幕 <progress max="100" :value="recognitionProgress" /> {{ recognitionProgress }}%
+        </div>
         <AgentProgress v-if="(detail?.chat.busy || (!detail && active)) && !tailActivity && !partial" />
 
         <section v-if="pending" class="agent-prompt" aria-label="待你处理">

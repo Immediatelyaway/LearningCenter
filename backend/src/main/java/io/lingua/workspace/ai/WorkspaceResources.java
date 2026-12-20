@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 @Component
 class WorkspaceResources {
     static final String GUIDE = """
+            LOOKUP_WORD searches the local English dictionary by exact word/phrase. SEARCH_LESSONS finds saved
+            subtitle explanations by keyword. Use these for actual records, not mandatory for vocabulary explanations.
             LIST_DOCUMENTS and LIST_PLANS search titles. READ_DOCUMENT and PLAN_DETAILS take the exact title in query,
             or # followed by an id from the respective list. PLAN_DETAILS includes progress and prerequisites.
             LIST_FILES lists the current attachment batch. READ_FILE uses the one-based file number in query.
@@ -25,16 +27,47 @@ class WorkspaceResources {
     private record Row(String id,String title,String detail) {}
     private static final int SIZE=8;
     private static final int SLICE=4500;
+    private final io.lingua.workspace.vocabulary.DictionaryService dictionary;
     private final JdbcClient db;
     private final ReadingDocumentStore documents;
     private final PlanService plans;
     private final ObjectMapper json;
-    WorkspaceResources(JdbcClient db, ReadingDocumentStore documents, PlanService plans, ObjectMapper json) {
-        this.db=db; this.documents=documents; this.plans=plans; this.json=json;
+    WorkspaceResources(JdbcClient db, ReadingDocumentStore documents, PlanService plans, ObjectMapper json, io.lingua.workspace.vocabulary.DictionaryService dictionary) {
+        this.dictionary=dictionary; this.db=db; this.documents=documents; this.plans=plans; this.json=json;
     }
 
     Output read(long user, AgentTool tool, String query, int page, List<AgentChatStore.AttachmentInput> files) {
         var data=json.createObjectNode();
+        if (tool==AgentTool.SEARCH_LESSONS) {
+            var lessons=db.sql("SELECT payload,count(*) over() FROM subtitle_lesson WHERE user_id=? AND locate(?,payload)>0 ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
+                    .params(user,query,SIZE,(page-1)*SIZE)
+                    .query((rs,n)->{data.put("total",rs.getInt(2)); return rs.getString(1);}).list();
+            if (lessons.isEmpty()) return new Output("没有匹配的字幕讲解。",data);
+            var text=new StringBuilder();
+            for (String saved:lessons) {
+                try {
+                    var lesson=json.readTree(saved);
+                    var line=lesson.path("line");
+                    text.append("- ").append(clip(line.path("focus").asText(),80)).append(" · ")
+                        .append(clip(line.path("learningText").asText(),120)).append("\n")
+                        .append(clip(lesson.path("answer").asText(),420)).append("\n");
+                } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { text.append("一条讲解无法读取。\n"); }
+            }
+            return summary(text,data.path("total").asInt(),page,data);
+        }
+        if (tool==AgentTool.LOOKUP_WORD) {
+            if (query.isBlank()) return new Output("请指定要查询的英文词或短语。", data);
+            var matches=dictionary.search(query,"en",null,"EXACT",page,SIZE);
+            var text=new StringBuilder();
+            for(var entry:matches.items()) {
+                text.append("**").append(entry.lemma()).append("**");
+                for(var sense:entry.senses().stream().limit(5).toList())
+                    text.append("\n- ").append(sense.partOfSpeech()).append(" ").append(sense.definitionNative());
+                text.append("\n");
+            }
+            if(text.isEmpty())return new Output("本地词库未收录。可以依据语言知识解释，注明并非词库释义。",data);
+            return summary(text,Math.toIntExact(matches.total()),page,data);
+        }
         if (tool==AgentTool.LIST_FILES || tool==AgentTool.READ_FILE) return files(files,tool,query,page,data);
         if (tool==AgentTool.READ_DOCUMENT || tool==AgentTool.PLAN_DETAILS) {
             boolean doc=tool==AgentTool.READ_DOCUMENT;
@@ -68,6 +101,7 @@ class WorkspaceResources {
         }
         // Every projection returns the public resource id, display label and a bounded description.
         String select=switch (tool) {
+
             case LIST_DOCUMENTS -> "SELECT id,title,source_format info,updated_at stamp FROM reading_document WHERE deleted_at IS NULL AND user_id=?";
             case LIST_PLANS -> "SELECT id,title,concat(start_date,' 至 ',due_date) info,updated_at stamp FROM learning_plan WHERE user_id=?";
             case LIST_FAVORITES -> "SELECT id,title,media_kind info,updated_at stamp FROM video WHERE deleted_at IS NULL AND favorited AND user_id=?";

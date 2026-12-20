@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import AskSubtitle from './AskSubtitle.vue'
+import type { Line as LessonLine } from '../agent/subtitleLessons'
+import GenerateWord from "../vocabulary/GenerateWord.vue"
 import { lite, embedded } from '../../app/edition'
 import { uniqueId } from '../../app/uniqueId'
+import { rememberScene, type StudyScene } from '../agent/studyScene'
 import AgentPage from '../agent/AgentPage.vue'
 import { playbackDefaults } from '../settings/preferenceOptions'
+import { useForeground } from '../../app/useForeground'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
@@ -56,16 +61,17 @@ const tasks = useTasks()
 const library = useLibrary()
 const sentenceFavorites = useSentenceFavorites()
 const videoId = computed(() => String(route.params.videoId))
+const fromLessons=computed(()=>route.query.back==='/agent/lessons')
 const fromRecent = computed(() => route.query.back === '/recent')
 const fromFavorites = computed(() => typeof route.query.back === 'string' && /^\/favorites(?:\?|$)/.test(route.query.back))
 const fromCorpus = computed(() => typeof route.query.back === 'string' && /^\/corpus(?:\?|$)/.test(route.query.back))
 const fromPlans = computed(() => typeof route.query.back === 'string' && /^\/plans(?:\?date=\d{4}-\d{2}-\d{2}(?:&plan=\d+)?|\?plan=\d+)?$/.test(route.query.back))
 const returning = computed(() => {
-  if (typeof route.query.back === 'string' && (fromRecent.value || fromFavorites.value || fromCorpus.value || fromPlans.value || /^\/library(?:\/|\?|$)/.test(route.query.back))) return route.query.back
+  if (typeof route.query.back === 'string' && (fromLessons.value || fromRecent.value || fromFavorites.value || fromCorpus.value || fromPlans.value || /^\/library(?:\/|\?|$)/.test(route.query.back))) return route.query.back
   const folder = video.value?.folderId
   return folder && folder !== library.tree.rootId ? '/library/' + folder : '/library'
 })
-const returnLabel = computed(() => fromPlans.value ? '返回学习计划' : fromRecent.value ? '返回最近学习' : fromFavorites.value ? '返回收藏夹'
+const returnLabel = computed(() => fromLessons.value ? '返回字幕讲解' : fromPlans.value ? '返回学习计划' : fromRecent.value ? '返回最近学习' : fromFavorites.value ? '返回收藏夹'
   : route.query.back ? '返回字幕检索' : '返回资料库')
 const player = ref<HTMLMediaElement>()
 const playerFrame = ref<HTMLElement>()
@@ -212,6 +218,49 @@ function selectCue(row: StudyCue) {
   expandedCue.value = row.resourceId
 }
 const selectedText = () => window.getSelection()?.toString().trim()
+const canAskSubtitle=!lite && import.meta.env.MODE!=='apple'
+const lessonLine=ref<LessonLine>()
+const selectionText=ref('')
+const selectionPosition=ref(0)
+const agentScene=computed<StudyScene>(() => {
+  const selected=context.value
+  const focused=selected?.videoId===videoId.value && Math.abs(current.value-selectionPosition.value)<5000
+  const row=focused ? rows.value.find(r=>r.id===selected.segmentId && r.ownerTrackId===selected.trackId) : sidebarCue.value
+  const index=row ? rows.value.indexOf(row) : -1
+  return {id:videoId.value,title:video.value?.title ?? '',time:timestamp(current.value),
+    caption:[row?.learningText,row?.nativeText].filter(Boolean).join('\n'),selection:focused && row ? selectionText.value : '',
+    before:index>0 ? rows.value[index-1].learningText : '',after:index>=0 ? rows.value[index+1]?.learningText : '',
+    playback:(playing.value?'播放中':'暂停')+' '+rate.value+'×'}
+})
+function shareScene(){
+  if (session.user && video.value?.id===videoId.value) rememberScene(session.user.id,agentScene.value)
+}
+function applyPlayback(action:string,value:number) {
+  const el=player.value
+  if(!el || !Number.isFinite(value) || value<0)return false
+  if(action==='speed' && [.5,.75,1,1.25,1.5,1.75,2].includes(value)){
+    rate.value=value
+    setRate()
+    return el.playbackRate===value
+  }
+  if(action==='seek' && value<=totalTime.value && el.readyState>0) {
+    seek(value)
+    return Math.abs(el.currentTime*1000-value)<300
+  }
+  return false
+}
+function changeAgentRate(step:number) {
+  if(!player.value) return ''
+  rate.value=Math.max(.5,Math.min(2,rate.value+step*.25))
+  setRate()
+  return '当前播放速度为 '+player.value.playbackRate+'×。'
+}
+function askSubtitle(){
+  if(!context.value)return
+  player.value?.pause()
+  lookupOpen.value=false
+  lessonLine.value={...context.value,focus:selectionText.value}
+}
 const lookupText = ref('')
 const entry = ref<Entry>()
 const context = ref<Context>()
@@ -402,6 +451,7 @@ async function initialize() {
   openingError.value = false
   stream?.close(); stream = undefined; streamTaskId.value = ''; activeTask.value = undefined
   recognitionStatus.value = ''; recognitionStage.value = ''; stopRequestedId.value = ''; percent.value = null; progressOpen.value = false
+  lessonLine.value=undefined
   lookupGeneration++
   timelineOpen.value = false; importOpen.value = false; editOpen.value = false
   emptyTrackOpen.value = false; toolsOpen.value = false; exportOpen.value = false; aiOpen.value = false
@@ -804,8 +854,11 @@ onMounted(() => {
   window.addEventListener('pointerdown', dismissLookup)
   window.addEventListener('resize', positionLookup)
   window.addEventListener('pagehide', leave)
+  window.addEventListener('blur',shareScene)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('blur',shareScene)
+  if(document.hasFocus()) shareScene()
   if (!savedForPlan) leave()
   clearInterval(saveTimer); stream?.close()
   ++generation; ++capabilityRequest; ++segmentGeneration
@@ -815,7 +868,10 @@ onBeforeUnmount(() => {
 })
 async function lookup(raw: string, row: StudyCue, event: MouseEvent) {
   const word = raw.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
-  if (!word || word.length > 120) return
+  if (!word) return
+  if(raw.trim().length>4000){notices.show('请选择不超过 4000 字的字幕。',true);return}
+  selectionPosition.value=current.value
+  selectionText.value=raw.trim()
   lookupLanguageOverride.value = ''
   context.value = { videoId: videoId.value, trackId: row.ownerTrackId, segmentId: row.id, startMs: row.startMs, learningText: row.learningText, nativeText: row.nativeText }
   lookupAnchor = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
@@ -823,6 +879,13 @@ async function lookup(raw: string, row: StudyCue, event: MouseEvent) {
   lookupPoint.value = { x:event.detail ? event.clientX : rect?.left ?? event.clientX, y:event.detail ? event.clientY : rect?.bottom ?? event.clientY }
   lookupOpen.value = true
   void nextTick(() => { positionLookup(); lookupPanel.value?.focus({ preventScroll:true }) })
+  if(word.length>120) {
+    lookupGeneration++
+    lookupText.value=selectionText.value
+    loadingWord.value=false
+    entry.value=undefined
+    return
+  }
   await fetchLookup(word)
 }
 async function fetchLookup(word: string) {
@@ -859,6 +922,7 @@ function dismissLookup(event: PointerEvent) {
   const target = event.target instanceof Element ? event.target : undefined
   if (lookupOpen.value && !target?.closest('.word-popover,.word-token')) closeLookup()
 }
+useForeground(() => { void loadFavoriteTerms(generation).catch(notices.failed) })
 async function loadFavoriteTerms(expectedGeneration: number) {
   const request = ++favoriteTermsRequest
   const terms = await api<Record<string,string[]>>('/wordbook/highlights')
@@ -1480,7 +1544,7 @@ function highlight(text: string) {
             <TabsTrigger v-if="!lite && !isAudio" value="agent">智能体</TabsTrigger>
           </TabsList>
           <TabsContent v-if="!lite && agentVisited && !isAudio && video" value="agent" force-mount v-show="sideTab==='agent'" class="study-sidebar-page">
-            <AgentPage :key="videoId" :visible="sideTab==='agent'" :video-context="{ id:videoId, title:video.title, time:timestamp(current), caption:[active?.learningText,active?.nativeText].filter(Boolean).join('\n') }" />
+            <AgentPage :key="videoId" :visible="sideTab==='agent'" :video-context="agentScene" :adjust-rate="changeAgentRate" :apply-playback="applyPlayback" @words-changed="loadFavoriteTerms(generation).catch(notices.failed)" />
           </TabsContent>
           <TabsContent value="overview" force-mount v-show="sideTab==='overview'" class="study-sidebar-page overview-page">
             <StudyOverview :video="video" :download-url="media?.downloadUrl" @favorite-change="video.favorited=$event" @note-change="video.note=$event">
@@ -1570,12 +1634,21 @@ function highlight(text: string) {
         </TabsRoot>
       </div>
     </template>
+    <AskSubtitle v-if="lessonLine" :line="lessonLine" @close="lessonLine=undefined"/>
     <div v-if="lookupOpen" ref="lookupPanel" class="word-popover" tabindex="-1" :style="{left:lookupPoint.x+'px',top:lookupPoint.y+'px'}" role="region" aria-label="划词结果" @keydown.esc.stop="closeLookup(true)">
       <div class="word-popover-heading"><h3>{{ entry?.lemma || lookupText }}</h3><UiButton variant="icon" :title="pronunciationBusy ? '正在发音' : '发音'" :aria-label="pronunciationBusy ? '正在发音' : '发音'" :disabled="pronunciationBusy" @click="audioWord" ><Volume2 :size="17" /></UiButton><UiButton variant="icon" title="关闭查词" aria-label="关闭查词" @click="closeLookup(true)"><X :size="16" /></UiButton></div>
-      <p v-if="loadingWord" class="muted">正在查询…</p><template v-else-if="entry"><small v-if="entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified">{{ entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified }}</small><p v-for="(sense,index) in entry.senses.slice(0,2)" :key="index" class="word-sense-preview">{{ formatPartOfSpeech(sense.partOfSpeech) }} {{ sense.definitionNative || sense.definitionLearning }}</p></template><p v-else class="muted">词库暂未收录</p>
+      <template v-if="lookupText.length<=120">
+      <p v-if="loadingWord" class="muted">正在查询…</p><template v-else-if="entry"><small v-if="entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified">{{ entry.phoneticUs || entry.phoneticUk || entry.phoneticUnspecified }}</small><p v-for="(sense,index) in entry.senses.slice(0,2)" :key="index" class="word-sense-preview">{{ formatPartOfSpeech(sense.partOfSpeech) }} {{ sense.definitionNative || sense.definitionLearning }}</p></template><template v-else>
+        <p class="muted">词库暂未收录</p>
+        <GenerateWord :word="lookupText" :language="lookupLanguage" @saved="entry=$event; nextTick(positionLookup)" />
+      </template>
+      </template>
       <div class="word-popover-actions">
+        <button v-if="canAskSubtitle && context" class="ask-selection" type="button" title="将选段和当前台词发给文本模型讲解" @click="askSubtitle"><Sparkles :size="14"/>问问 AI</button>
+        <template v-if="lookupText.length<=120">
         <WordStar :active="!!savedWordId" :busy="loadingWord || savingWord" @toggle="toggleWord()" />
         <button class="bare-link word-detail-link" type="button" :disabled="loadingWord" @click="showDictionary">详情</button>
+        </template>
       </div>
     </div>
     <UiDialog v-model="timelineOpen" title="字幕时间轴" wide :busy="timelineSaving">
@@ -1621,6 +1694,7 @@ function highlight(text: string) {
           <WordStar :active="!!savedWordId" :busy="savingWord || loadingWord" @toggle="toggleWord()" />
         </div>
         <p class="muted">{{ loadingWord ? '正在查询…' : '词库暂未收录。' }}</p>
+        <GenerateWord :word="lookupText" :language="lookupLanguage" @saved="entry=$event" />
         <CorpusWordLink :term="lookupText" />
       </template>
       <RouterLink class="bare-link word-dictionary-link" :to="{ path:'/dictionary', query:{ q:entry?.lemma || lookupText || undefined } }">
@@ -1895,6 +1969,8 @@ function highlight(text: string) {
 .caption-row.collapsed .native-line { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .native-line { white-space:pre-wrap; overflow-wrap:anywhere; }
 .word-popover { z-index:38; max-height:calc(100dvh - 16px); overflow:auto; }
+.ask-selection { display:inline-flex; align-items:center; gap:5px; padding:7px 10px; background:var(--text); color:var(--surface); border-radius:7px; font-weight:550; font-size:.86rem }
+.word-popover-heading h3 { max-height:7em;overflow:auto }
 .word-popover-actions { display:flex; gap:9px; align-items:center; }
 .word-detail-link { padding:5px 3px; }
 .word-detail-link:disabled { opacity:.5; }

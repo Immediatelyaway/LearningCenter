@@ -101,8 +101,9 @@ public class RecognitionService {
         }
         var media = library.requireVideo(user, video);
         boolean linked = media.get("localFileKey") != null;
-        boolean direct = linked && !excerpt && linkedMedia != null && "VIDEO".equals(media.get("mediaKind"))
-                && AgentRecognitionEngine.ENGINE.equals(request.options().get("engine"));
+        boolean direct = linked && !excerpt && linkedMedia != null
+                && (WhisperAsrAdapter.ENGINE.equals(request.options().get("engine"))
+                || "VIDEO".equals(media.get("mediaKind")) && AgentRecognitionEngine.ENGINE.equals(request.options().get("engine")));
         if (direct) linkedSource(user, video);
         if (linked && !excerpt && !direct) {
             throw ApiException.badRequest("LOCAL_MEDIA_RECOGNITION","请用桌面版提供所选时段的音轨。");

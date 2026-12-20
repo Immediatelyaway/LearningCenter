@@ -322,6 +322,21 @@ public class SubtitleService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void saveTranslations(long user, long id, long revision, String target, Map<Long,String> lines) {
+        var track=lockTrack(user,id);
+        requireEditable(track);
+        requireNoActiveRecognition(id);
+        verifyRevision(revision,track.revision());
+        for (var line:lines.entrySet()) {
+            if (line.getValue().isBlank() || line.getValue().length()>12000) throw invalid("字幕译文长度无效");
+            int changed=jdbc.sql("UPDATE subtitle_segment SET native_text=?,revision=revision+1 WHERE track_id=? AND id=?")
+                    .params(line.getValue(),id,line.getKey()).update();
+            if (changed!=1) throw conflict("字幕已更新，译文未保存");
+        }
+        jdbc.sql("UPDATE subtitle_track SET native_language=?,revision=revision+1 WHERE id=?").params(target,id).update();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TrackView batchEdit(long user, long id, BatchEdit input) {
         TrackView track = lockTrack(user, id);
         requireEditable(track);

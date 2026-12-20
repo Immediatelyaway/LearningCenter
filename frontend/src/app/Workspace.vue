@@ -3,6 +3,7 @@ import { lite, embedded } from './edition'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { Activity, Bot, BookOpen, BookOpenCheck, CalendarDays, Captions, ChevronDown, ChevronRight, ClipboardCheck, Clock3, Film, FileText, FolderOpen, House, LogOut, PanelLeft, Settings2, Star, Trash2, Upload, UserRound, Monitor, Palette, Sparkles } from 'lucide-vue-next'
+import DesktopTabs from './DesktopTabs.vue'
 import DesktopNavigation from './DesktopNavigation.vue'
 import { windowsDesktop } from './windowsDesktop'
 import { desktopGuestAvailable } from './desktopGuest'
@@ -289,6 +290,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
     <button v-if="!collapsed && !focusedPage" class="mobile-sidebar-backdrop" aria-label="关闭资源导航" @click="dismissSidebar" />
 
     <div class="workspace-main" :class="{ 'workspace-main-agent':agent, 'workspace-main-collapsed':collapsed && !focusedPage }">
+      <DesktopTabs v-if="windowsDesktop" />
       <button v-if="collapsed && !focusedPage" ref="expandToggle" class="rail-link sidebar-expand" type="button" title="展开侧栏"
         aria-label="展开侧栏" :aria-expanded="false" aria-controls="resource-sidebar" @click="toggleSidebar">
         <PanelLeft :size="19" :stroke-width="1.75" />
@@ -306,4 +308,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
 .sidebar-expand { margin:10px 0 0 12px; }
 .workspace-main-agent .sidebar-expand { position:absolute; inset:16px auto auto 12px; z-index:2; margin:0; }
 .workspace-main-agent.workspace-main-collapsed { --agent-heading-start:60px; }
+.workspace-main:has(.desktop-tabs) .sidebar-expand { position:absolute; left:5px; top:2px; margin:0; width:30px; height:30px; z-index:3 }
+.workspace-main-collapsed :deep(.desktop-tabs) { padding-left:40px }
+.workspace-main-agent:has(.desktop-tabs) { --agent-heading-start:0px }
 </style>

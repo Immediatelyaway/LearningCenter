@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openInTab, windowsDesktop } from '../../app/windowsDesktop'
 import { lite } from '../../app/edition'
 import { useForeground } from '../../app/useForeground'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
@@ -290,6 +291,11 @@ function clearFilters() {
   tagIds.value = []; tagMatch.value = 'ANY'; mediaState.value = ''; subtitleState.value = ''; studyState.value = ''; minTime.value = undefined; maxTime.value = undefined; allLibrary.value = false; language.value = 'BOTH'
   dateFilters.forEach(date => { date.value = '' })
 }
+function openResourceTab(item:LibraryItem) {
+  context.value=undefined
+  const prefix=item.type==='folder'?'/library/':item.type==='video'?'/study/':'/documents/'
+  void openInTab(prefix+item.id,item.type==='video'?item.title:item.name)?.catch(notices.failed)
+}
 function actOn(item: LibraryItem) {
   if (trash.value) { selected.value = [item]; return }
   if (item.type === 'folder') void router.push('/library/' + item.id)
@@ -343,7 +349,7 @@ function menu(item: LibraryItem, event: MouseEvent | KeyboardEvent) {
   const pointer = event instanceof MouseEvent && (event.clientX || event.clientY)
   const x = pointer ? event.clientX : rect.left
   const y = pointer ? event.clientY : rect.bottom
-  context.value = { item, x: Math.min(innerWidth - 184, x), y: Math.min(innerHeight - 252, y) }
+  context.value = { item, x: Math.min(innerWidth - 184, x), y: Math.max(4,Math.min(innerHeight - 300, y)) }
   void nextTick(() => resourceMenu.value?.querySelector('button')?.focus({preventScroll:true}))
 }
 function editFolder(item?: Folder, mode: 'create'|'rename'|'appearance' = 'create') {
@@ -555,6 +561,7 @@ function openFilePicker(event: KeyboardEvent) {
     <button v-if="context" class="context-dismiss" aria-label="关闭菜单" @click="context=undefined" />
     <div v-if="context" ref="resourceMenu" class="context-menu" @keydown.esc.stop="context=undefined; menuTrigger?.focus({preventScroll:true})" :style="{left:context.x+'px',top:context.y+'px'}">
       <button v-if="!trash" @click="actOn(context.item); context=undefined">打开</button>
+      <button v-if="windowsDesktop && !trash && (context.item.type!=='video' || context.item.mediaStatus==='READY')" @click="openResourceTab(context.item)">在新标签页中打开</button>
       <button v-if="!trash && context.item.type==='folder'" @click="editFolder(context.item,'rename'); context=undefined">重命名</button>
       <button v-if="!trash && context.item.type==='folder'" @click="editFolder(context.item,'appearance'); context=undefined">自定义外观…</button>
       <button v-if="!trash && context.item.type==='folder'" @click="toggleQuickAccess(context.item)">{{ library.isPinned(context.item.id) ? '从快捷访问移除' : '添加到快捷访问' }}</button>

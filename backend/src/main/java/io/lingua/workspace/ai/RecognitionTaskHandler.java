@@ -218,6 +218,10 @@ class RecognitionTaskHandler implements TaskHandler {
                     var row = result.get(i);
                     var value = SubtitleDocument.Segment.recognized(taskSegmentId(execution, row.id()), row.startMs(), row.endMs(), row.text(),
                             "", List.of(row.source()), "final", 1);
+                    if (!remote && row.evidence()!=null && row.evidence().isNumber()) {
+                        double confidence=row.evidence().asDouble();
+                        if(confidence>=0 && confidence<=1) value=value.withConfidence(confidence);
+                    }
                     publish(execution, user, track, stage, progress, row.endMs() - context.startMs(), total,
                             previousCount + i + 1, value);
                 }
@@ -254,7 +258,7 @@ class RecognitionTaskHandler implements TaskHandler {
                     String spoken = SpeechText.dialogue(processed.get(i));
                     var value = SubtitleDocument.Segment.recognized(row.id(), row.startMs(), row.endMs(),
                             proofread && !spoken.isEmpty() ? spoken : row.learningText(), proofread ? row.nativeText() : spoken,
-                            row.sources(), "final", row.revision() + 1);
+                            row.sources(), "final", row.revision() + 1).withConfidence(row.confidence());
                     publish(execution, user, track, stage, progress, total, total, count, value);
                 }
             });

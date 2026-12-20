@@ -7,6 +7,7 @@ import PlanBranches from './PlanBranches.vue'
 import { planStatus, type LearningPlan, type VideoDrag } from './plans'
 
 const props=defineProps<{
+  draft?:LearningPlan
   plan:LearningPlan
   children:LearningPlan[]
   branches:Record<string, LearningPlan[]>
@@ -18,6 +19,7 @@ const props=defineProps<{
   canAddChild?:boolean
 }>()
 const emit=defineEmits<{
+  edges:[edges:NonNullable<LearningPlan["dependencies"]>]
   add:[plan:LearningPlan]
   edit:[plan:LearningPlan]
   delete:[plan:LearningPlan]
@@ -41,7 +43,8 @@ function drag(source:VideoDrag) {
 
 <template>
   <div class="plan-split"><div class="plan-details">
-    <div class="plan-overview">
+    <slot v-if="draft" />
+    <div v-else class="plan-overview">
       <button v-if="parent" type="button" class="plan-parent-link bare-link" :disabled="busy"
         :aria-label="'查看父计划：'+parent.title" @click="emit('inspect',parent)">
         <ArrowLeft :size="15" aria-hidden="true" /> <span>父计划 · {{ parent.title }}</span>
@@ -75,7 +78,7 @@ function drag(source:VideoDrag) {
     </div>
 
 
-    <section class="plan-details-section" aria-label="子计划">
+    <section v-if="!draft" class="plan-details-section" aria-label="子计划">
       <header class="section-heading">
         <h3>
           <button type="button" class="tree-heading" :aria-expanded="treeOpen" @click="treeOpen=!treeOpen">
@@ -93,13 +96,13 @@ function drag(source:VideoDrag) {
       </div>
     </section>
   </div>
-  <RouteCanvas ref="canvas" @hover="dropTarget=$event" @group="(target,ids)=>emit('group',target,ids)" :plan="plan" :branches="tree" :back="back" :busy="busy||!!isCancelled" @refresh="emit('refresh')"/></div>
+  <RouteCanvas ref="canvas" @hover="dropTarget=$event" @group="(target,ids)=>emit('group',target,ids)" :plan="draft || plan" :editing="!!draft" @edges="emit('edges',$event)" :branches="draft ? {} : tree" :back="back" :busy="busy||!!isCancelled" @refresh="emit('refresh')"/></div>
 </template>
 
 <style scoped>
 .plan-split{height:100%;display:grid;grid-template-columns:minmax(290px,30%) minmax(0,1fr);min-height:0}.plan-split>.plan-details{overflow:auto;align-content:start;padding-right:12px}
 :global(.dialog-card.wide:has(.plan-split)){width:min(1500px,96vw);max-width:96vw;height:90dvh;max-height:94dvh;display:flex;flex-direction:column}
-:global(.dialog-card:has(.plan-split) .dialog-body){flex:1;min-height:0;overflow:hidden}
+:global(.dialog-card:has(.plan-split) > .dialog-body){flex:1;min-height:0;overflow:hidden}
 :global(.plan-dialog-view:has(.plan-split)){height:100%}
 @media(max-width:750px){.plan-split{grid-template-columns:1fr;grid-template-rows:minmax(105px,40%) minmax(0,1fr)}}
 

@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 
-// Only values returned by OpenFileDialog may introduce a path. Browser messages reference UUIDs.
+// Paths enter via the picker or a native, single-file confirmation. Subsequent calls use UUIDs.
 sealed class LocalMedia : IDisposable {
     public const string Filter = "视频和音频|*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus";
     readonly string links, runtime;
@@ -27,6 +27,38 @@ sealed class LocalMedia : IDisposable {
             (file.Attributes & FileAttributes.ReparsePoint)!=0 ||
             !Regex.IsMatch(file.Extension,@"^\.(mp4|mov|mkv|webm|m4v|mp3|m4a|wav|ogg|flac|aac|opus)$",RegexOptions.IgnoreCase))
             throw new IOException();
+    }
+    public static string LocalPath(string value) {
+        if (String.IsNullOrWhiteSpace(value) || !Regex.IsMatch(value,@"\A[A-Za-z]:\\[^:\x00-\x1f""<>|?*]+\z")
+                || !Regex.IsMatch(Path.GetExtension(value),@"^\.(mp4|mov|mkv|webm|m4v|mp3|m4a|wav|ogg|flac|aac|opus|srt|vtt)$",RegexOptions.IgnoreCase))
+            throw new IOException();
+        return Path.GetFullPath(value);
+    }
+    public object ImportConfirmed(string account,string path) {
+        path=LocalPath(path);
+        Id(account,Guid.NewGuid().ToString());
+        var file=new FileInfo(path);
+        var drive=new DriveInfo(Path.GetPathRoot(path));
+        if(drive.DriveType!=DriveType.Fixed && drive.DriveType!=DriveType.Removable) throw new IOException();
+        for (var directory=file.Directory;directory!=null;directory=directory.Parent)
+            if ((directory.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException();
+        if (!file.Exists || file.Length==0 || (file.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException();
+        if(Regex.IsMatch(file.Extension,@"^\.(srt|vtt)$",RegexOptions.IgnoreCase)) {
+            if(file.Length>4*1024*1024) throw new IOException();
+            return new {filename=file.Name, subtitle=File.ReadAllText(path,new System.Text.UTF8Encoding(false,true))};
+        }
+        Validate(path,file.Length);
+        using (File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)) {}
+        var key=Guid.NewGuid().ToString();
+        foreach(var entry in Directory.EnumerateFiles(links,account+"-*")) {
+            Guid previous;
+            if(!Guid.TryParseExact(Path.GetFileName(entry).Substring(account.Length+1),"D",out previous)) continue;
+            if(!String.Equals(File.ReadAllText(entry),path,StringComparison.OrdinalIgnoreCase)) continue;
+            key=previous.ToString();
+            break;
+        }
+        Save(account,key,path,file.Length);
+        return new {key,filename=file.Name,sizeBytes=file.Length,durationMs=Duration(path)};
     }
     public void Save(string account,string key,string path,long size,string original=null) {
         Validate(path,size);

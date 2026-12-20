@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findActiveCue, isWord, tokenize } from '../../src/features/study/timeline'
+import { findActiveCue, isWord, tokenize, savedTokenIndices } from '../../src/features/study/timeline'
 
 describe('subtitle timeline', () => {
   const rows = [{startMs:1000,endMs:4000},{startMs:2000,endMs:3000},{startMs:5000,endMs:6000}]
@@ -21,4 +21,14 @@ describe('subtitle timeline', () => {
     expect(result.filter(isWord)).toEqual(["You'll","see","real-time","results"])
     expect(result.join('')).toBe("You'll see real-time results.")
   })
+})
+
+it('marks only complete saved phrases, retaining overlapping favorites after removal', () => {
+  const parts = tokenize("Steer  clear of trouble, steer clear often. Don’t panic!")
+  const marked = (...terms:string[]) => Array.from(savedTokenIndices(parts,new Set(terms)),i=>parts[i])
+  expect(marked('steer CLEAR of', 'clear of trouble', "don't panic")).toEqual(['Steer','clear','of','trouble','Don’t','panic'])
+  expect(marked('clear of trouble')).toEqual(['clear','of','trouble'])
+  expect(marked('clear')).toEqual(['clear','clear'])
+  expect(marked('trouble steer')).toEqual([])
+  expect(marked()).toEqual([])
 })

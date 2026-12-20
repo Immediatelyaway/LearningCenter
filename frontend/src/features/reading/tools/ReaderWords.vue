@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GenerateWord from "../../vocabulary/GenerateWord.vue"
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ArrowUpRight, BookOpen, LocateFixed, Search, Volume2, X } from 'lucide-vue-next'
 import { api, errorText, query } from '../../../api/http'
@@ -258,6 +259,7 @@ defineExpose({lookup,dismiss})
               <UiButton variant="icon" :disabled="pronunciationBusy" aria-label="发音" title="发音" @click="pronounce"><Volume2 :size="17" /></UiButton>
               <WordStar :active="!!result.savedId" :busy="saving" @toggle="toggle" />
             </header>
+            <GenerateWord :word="result.word" :language="result.language" @saved="result.entry=$event; nextTick(position)" />
             <p v-if="result.savedId && definition">{{ definition }}</p>
             <template v-else>
               <p class="muted">词库暂未收录。{{ result.savedId ? '已保存到收藏夹。' : '仍可点击星标收藏。' }}</p>

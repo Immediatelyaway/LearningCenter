@@ -57,7 +57,7 @@ def run(service, runtime, home, verify_media=False):
             yield call
         finally:
             proc.stdin.close()
-            proc.wait(timeout=15)
+            proc.wait(timeout=60)
 
 def completed(call, task):
     for _ in range(60):
@@ -78,6 +78,16 @@ def check(service, sample):
                 call(path,status=404 if lite else None)
             assert call('/ai/recognition-capabilities')['whisperEnabled']
             call('/agent/models')
+            if not lite:
+                chat = call('/agent/chats', dict(title='hello', approval='CHANGES', strength='BALANCED'))
+                path = '/agent/chats/' + chat['id']
+                turn = call(path + '/turns', dict(text='hello', attachments=[]))
+                assert turn['chat']['busy'] and turn['activeTaskId']
+                completed(call, turn['activeTaskId'])
+                result = call(path)
+                assert not result['chat']['busy'] and result['activeTaskId'] is None
+                assert result['messages'][0]['text'] == 'hello'
+                assert any(m['role'] == 'ASSISTANT' and m['text'] for m in result['messages'])
             call('/folders/tree')
             call('/library/local-files',dict(key=str(uuid.uuid4()),filename='test.mkv',sizeBytes=1000,durationMs=9000))
             assert call('/library/search',dict(keyword='test',recursive=True))['total']==1

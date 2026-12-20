@@ -1,0 +1,97 @@
+import {test,expect} from '@playwright/test'
+
+test('Windows path is handled by the native bridge and the chat only gets an authorized ID',async({page})=>{
+  test.skip(!process.env.TEST_DESKTOP,'Requires packaged full edition')
+  const chat={id:'8',title:'test',approval:'CHANGES',strength:'BALANCED',modelId:'7',busy:false}
+  const media={key:'ad89808d-2a03-468f-ab7e-7a3757f1cd0a',filename:'Test video.mp4',sizeBytes:2500,durationMs:10000}
+  await page.addInitScript(file=>{
+    const events=new EventTarget()
+    Object.defineProperty(window,'chrome',{value:{webview:{
+      addEventListener:events.addEventListener.bind(events),
+      postMessage:(req:{id:string;action:string;filename?:string})=>{
+        sessionStorage.setItem(req.action,JSON.stringify(req))
+        events.dispatchEvent(new MessageEvent('message',{data:{id:req.id,result:req.action==='linkPath' ? file : true}}))
+      },
+    }},configurable:true})
+  },media)
+  let sent:Record<string,unknown>|undefined
+  await page.route('**/api/v1/**',async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname.slice(7)
+    let data:unknown=[]
+    switch(path){
+      case '/users/me':data={id:'1',username:'test'};break
+      case '/users/me/preferences':data={preferences:{quickSetupPending:false,agentModelId:'7'}};break
+      case '/auth/csrf':data={token:'test',headerName:'X-CSRF'};break
+      case '/folders/tree':data={rootId:'1',items:[]};break
+      case '/agent/models':data={items:[{id:'7',name:'mock'}]};break
+      case '/agent/chats':data=req.method()==='POST'?chat:[];break
+      case '/library/local-files':data={...media,id:'4',title:media.filename,localFileKey:media.key};break
+      case '/agent/chats/8/turns':sent=req.postDataJSON();data={chat,messages:[]};break
+      case '/agent/chats/8':data={chat,messages:[]};break
+    }
+    await r.fulfill({json:{data}})
+  })
+  await page.goto('/agent')
+  await page.locator('.chat-strength-trigger').click()
+  await page.getByText('模型参数',{exact:true}).click()
+  await page.getByLabel('温度',{exact:true}).fill('0.3')
+  await page.getByRole('button',{name:'保存参数'}).click()
+  await expect(page.getByText('已保存，下次提问生效')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.locator('.agent-composer textarea').fill('D:\\Videos\\Test video.mp4，帮我生成字幕')
+  await page.locator('.composer-send').click()
+  await expect.poll(()=>sent,{timeout:6000}).toMatchObject({text:'帮我生成字幕',contextVideoId:'4',scene:{id:'4'}})
+  expect(sent).toMatchObject({options:{temperature:0.3}})
+  expect(JSON.stringify(sent)).not.toContain('Videos')
+  const requests=await page.evaluate(()=>[sessionStorage.linkPath,sessionStorage.authorizeRecognition])
+  expect(JSON.parse(requests[0]).filename).toBe('D:\\Videos\\Test video.mp4')
+  expect(JSON.parse(requests[1]).key).toBe(media.key)
+})
+
+test('selected phrase and neighboring lines reach the embedded agent',async({page})=>{
+  const chat={id:'3',title:'test',modelId:'7',busy:false,approval:'CHANGES',strength:'BALANCED'}
+  let sent:Record<string,unknown>|undefined
+  const line={id:'5',resourceId:'5',startMs:2300,endMs:5200,learningText:'Please steer clear of trouble.',nativeText:'请远离麻烦。'}
+  await page.route('**/api/v1/**',async r=>{
+    const req=r.request()
+    const path=new URL(req.url()).pathname.slice(7)
+    let data:unknown={items:[],total:0}
+    switch(path){
+      case '/wordbook/highlights':data={en:['STEER   clear of']};break
+      case '/users/me':data={id:'1',username:'test'};break
+      case '/users/me/preferences':data={preferences:{quickSetupPending:false}};break
+      case '/auth/csrf':data={token:'test',headerName:'X-CSRF'};break
+      case '/folders/tree':data={rootId:'1',items:[]};break
+      case '/videos/1':data={id:'1',title:'Test',mediaKind:'VIDEO',durationMs:6000};break
+      case '/videos/1/study-progress':data={positionMs:0};break
+      case '/videos/1/notes':case '/agent/groups':case '/ai/providers':data=[];break
+      case '/videos/1/subtitle-tracks':data=[{id:'2',learningLanguage:'en',nativeLanguage:'zh'}];break
+      case '/subtitle-tracks/2/segments':data={items:[line,{...line,id:'6',resourceId:'6',startMs:5200,endMs:6000,learningText:'Thank you.'}],total:2};break
+      case '/agent/models':data={items:[{id:'7',name:'mock'}]};break
+      case '/agent/chats':data=req.method()==='POST'?chat:[];break
+      case '/agent/chats/3/turns':sent=req.postDataJSON();data={chat,messages:[]};break
+      case '/agent/chats/3':data={chat,messages:[]};break
+    }
+    await r.fulfill({json:{data}})
+  })
+  await page.goto('/study/1')
+  const row=page.locator('.study-word-line:visible').first()
+  await expect(row).toContainText('steer clear of')
+  await expect(row.locator('.saved-token')).toHaveText(['steer','clear','of'])
+  await expect(row.locator('.saved-token').first()).toHaveCSS('font-weight','750')
+  await row.evaluate(el=>{
+    const tokens=el.querySelectorAll('.word-token')
+    const range=document.createRange()
+    range.setStartBefore(tokens[1])
+    range.setEndAfter(tokens[3])
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+  })
+  await page.getByRole('tab',{name:'智能体'}).click()
+  await page.locator('.agent-composer textarea').fill('这句话是什么意思')
+  await page.locator('.composer-send').click()
+  await expect.poll(()=>sent,{timeout:5000}).toMatchObject({contextVideoId:'1',scene:{
+    caption:line.learningText+'\n'+line.nativeText,selection:'steer clear of',after:'Thank you.',
+  }})
+})

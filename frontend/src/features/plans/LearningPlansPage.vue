@@ -7,12 +7,10 @@ import { errorText } from '../../api/http'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import { useNotices } from '../../stores/notices'
-import LibraryVideoPicker from '../library/LibraryVideoPicker.vue'
-import PlanMap from './PlanMap.vue'
 import PlanActivity from './PlanActivity.vue'
+import PlanEditor from './PlanEditor.vue'
 import PlanDetails from './PlanDetails.vue'
 import PlanMonthCalendar from './PlanMonthCalendar.vue'
-import PlanVideoPicker from './PlanVideoPicker.vue'
 import { isPlanDate, longDateLabel, monthRange, shiftMonths, todayKey } from './planDates'
 import { appendToChild, coversPlanDate, createPlan, deletePlan, editPlan, groupPlansByParent, planStatus, readActivity, readPlanDetail, readPlans, setVideoCompletion, withoutPlanBranch, type LearningActivity, type LearningPlan, type PlanDetail, type PlanInput } from './plans'
 
@@ -51,6 +49,14 @@ watch(()=>draft.value.videoIds,ids=>{
   const keep=new Set(ids)
   draft.value.dependencies=(draft.value.dependencies||[]).filter(e=>keep.has(e.from)&&keep.has(e.to))
 })
+const draftPlan=computed(()=>{
+  if(!open.value || !editing.value) return
+  const plan=editing.value
+  const known=new Map([...(parent.value?.videos||[]),...plan.videos].map(v=>[v.id,v]))
+  return {...plan,...draft.value,videos:mapVideos.value.map(v=>known.get(v.id)??{
+    ...v,available:true,durationMs:null,positionMs:0,completed:false,playbackCompleted:false
+  })}
+})
 const datesOutOfOrder=computed(()=>!!draft.value.startDate && !!draft.value.dueDate && draft.value.startDate>draft.value.dueDate)
 const editorTitle=computed(()=>editing.value ? '编辑计划' : parent.value ? '新增子计划' : '新增计划')
 const detail=ref<PlanDetail>()
@@ -61,7 +67,7 @@ const groups=computed(()=>groupPlansByParent(plans.value))
 const dayPlans=computed(()=>groups.value.filter(({schedule})=>schedule.some(item=>coversPlanDate(item,date.value))).map(group=>group.plan))
 const detailBack=computed(()=>router.resolve({path:'/plans',query:{date:date.value,plan:selectedPlanId.value}}).fullPath)
 const dialogScreen=computed(()=>{
-  if (open.value) return 'editor'
+  if (open.value && !editing.value) return 'editor'
   if (deleteItem.value) return 'delete'
   if (selectedPlanId.value) return 'plan:'+selectedPlanId.value
   return dayListOpen.value ? 'day' : ''
@@ -72,7 +78,7 @@ watch(dialogScreen,(screen,previous)=>{
   dialogView.value?.focus({preventScroll:true})
 },{flush:'post'})
 const dialogTitle=computed(()=>{
-  if (open.value) return editorTitle.value
+  if (open.value && !editing.value) return editorTitle.value
   if (deleteItem.value) return '删除计划'
   if (selectedPlanId.value) return detail.value?.plan.title || '计划详情'
   return longDateLabel(date.value)+'的计划'
@@ -182,7 +188,7 @@ watch(year,()=>{
   activity.value=undefined
   void loadActivity()
 },{ immediate:true })
-watch(selectedPlanId,id=>void loadDetail(id),{ immediate:true })
+watch(selectedPlanId,id=>{ if(editing.value) open.value=false; void loadDetail(id) },{ immediate:true })
 onUnmounted(()=>{
   window.removeEventListener('offline-activity',reloadPlayback)
   pageActive=false
@@ -304,30 +310,10 @@ async function updateVideo(videoId:string, completed:boolean) {
         @month="selectDate(shiftMonths(date,$event))" @today="goToday" @retry="loadPlans" />
     </div>
 
-    <UiDialog v-model="dialogOpen" :title="dialogTitle" :busy="saving" :fallback-focus="calendarRegion" :stable="open" wide>
+    <UiDialog v-model="dialogOpen" :title="dialogTitle" :busy="saving" :fallback-focus="calendarRegion" :stable="open && !editing" wide>
       <div ref="dialogView" class="plan-dialog-view" tabindex="-1">
-        <form v-if="open" class="form-stack" @submit.prevent="save">
-          <p v-if="parent" class="muted plan-context">父计划 · {{ parent.title }}</p>
-          <label>计划名称<input v-model="draft.title" maxlength="160" required :disabled="saving" /></label>
-          <div class="plan-date-fields">
-            <label>开始日期<input v-model="draft.startDate" type="date" min="1000-01-01" max="9999-12-31" required :disabled="saving" /></label>
-            <label>截止日期<input v-model="draft.dueDate" type="date" :min="draft.startDate || '1000-01-01'" max="9999-12-31" required :disabled="saving" /></label>
-          </div>
-          <p v-if="datesOutOfOrder" class="error-text" role="alert">开始日期须早于或等于截止日期。</p>
-          <label>备注<textarea v-model="draft.notes" maxlength="4000" rows="3" :disabled="saving" /></label>
-          <div class="plan-picker">
-            <PlanVideoPicker v-if="parent" v-model="draft.videoIds" :videos="parent.videos" :disabled="saving" />
-            <LibraryVideoPicker v-else @named="(id,title)=>names[id]=title" v-model="draft.videoIds" :disabled="saving" description="可以跨文件夹多选视频。" apply-label="确认选择" />
-            <small v-if="draft.videoIds.length>300" class="error-text" role="alert">一个计划最多可关联 300 个视频。</small>
-            <small v-else class="muted">{{ draft.videoIds.length ? '已选 '+draft.videoIds.length+' 个视频' : '可选' }}</small>
-          </div>
-          <PlanMap :videos="mapVideos" :edges="draft.dependencies||[]" editable :disabled="saving" @change="draft.dependencies=$event"/>
-          <p v-if="editError" class="error-text" role="alert">{{ editError }}</p>
-          <div class="dialog-footer">
-            <UiButton :disabled="saving" @click="open=false">取消</UiButton>
-            <UiButton type="submit" variant="primary" :disabled="saving || datesOutOfOrder || draft.videoIds.length>300 || !draft.title.trim()">{{ saving ? '正在保存…' : '保存计划' }}</UiButton>
-          </div>
-        </form>
+        <PlanEditor v-if="open && !editing" v-model="draft" :parent="parent" :saving="saving" :dates-out-of-order="datesOutOfOrder"
+            :edit-error="editError" :map-videos="mapVideos" @named="(id,title)=>names[id]=title" @cancel="open=false" @save="save" />
         <div v-else-if="deleteItem" class="plan-delete-dialog">
           <p>永久删除「{{ deleteItem.title }}」{{ detail?.children.length ? '及其所有子计划' : '' }}？</p>
           <p v-if="deleteError" class="error-text" role="alert">{{ deleteError }}</p>
@@ -337,15 +323,18 @@ async function updateVideo(videoId:string, completed:boolean) {
           </div>
         </div>
         <template v-else-if="selectedPlanId">
-          <UiButton v-if="dayListOpen" variant="ghost" size="small" @click="setCalendarLocation(date)"><ArrowLeft :size="15" /> 返回当天计划</UiButton>
+          <UiButton v-if="dayListOpen && !draftPlan" variant="ghost" size="small" @click="setCalendarLocation(date)"><ArrowLeft :size="15" /> 返回当天计划</UiButton>
           <p v-if="detailError" class="error-text plan-dialog-feedback" role="alert">
             {{ detailError }}
             <UiButton variant="ghost" size="small" @click="loadDetail()">重试</UiButton>
           </p>
-          <PlanDetails v-else-if="detail" :key="selectedPlanId" :plan="detail.plan" :children="detail.children" :branches="detail.branches"
+          <PlanDetails v-else-if="detail" :key="selectedPlanId" :plan="detail.plan" :draft="draftPlan" @edges="draft.dependencies=$event" :children="detail.children" :branches="detail.branches"
             :parent="detail.parent ?? undefined" :cancelled-ancestor="detail.cancelledAncestor" :can-add-child="detail.canAddChild" :back="detailBack"
             :busy="saving || detailLoading" :today="today"
-            @group="groupVideos" @refresh="loadDetail()" @inspect="inspectCalendarPlan($event.id,date)" @add="add" @edit="edit" @delete="askDelete" @completion="updateVideo" />
+            @group="groupVideos" @refresh="loadDetail()" @inspect="inspectCalendarPlan($event.id,date)" @add="add" @edit="edit" @delete="askDelete" @completion="updateVideo">
+            <PlanEditor v-if="draftPlan" inline v-model="draft" :parent="parent" :saving="saving" :dates-out-of-order="datesOutOfOrder"
+            :edit-error="editError" :map-videos="mapVideos" @named="(id,title)=>names[id]=title" @cancel="open=false" @save="save" />
+          </PlanDetails>
           <p v-else class="muted plan-dialog-feedback" role="status">正在读取计划详情…</p>
         </template>
         <template v-else-if="dayListOpen">
@@ -390,9 +379,6 @@ async function updateVideo(videoId:string, completed:boolean) {
 .plan-overflow-list button:hover { background:var(--hover); }
 .plan-overflow-list span { flex:1; overflow-wrap:anywhere; }
 .plan-overflow-list :is(small,svg) { flex:none; }
-.plan-date-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-.plan-date-fields :is(label,input) { min-width:0; width:100%; }
-.plan-picker { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .plan-context,.plan-delete-dialog { overflow-wrap:anywhere; }
 .plan-delete-dialog .dialog-footer { margin-top:14px; }
 </style>

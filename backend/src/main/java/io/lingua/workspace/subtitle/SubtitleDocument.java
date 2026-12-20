@@ -32,6 +32,11 @@ public record SubtitleDocument(String schemaVersion, Track track, List<Segment> 
                     List.of(), List.of(), Map.of(), null);
         }
 
+        public Segment withConfidence(Double score) {
+            return new Segment(id, startMs, endMs, learningText, nativeText, sources, speaker, score,
+                    status, revision, wordTimings, evidenceRefs, metadata, resourceId);
+        }
+
         public Segment exchange() {
             return new Segment(id, startMs, endMs, learningText, nativeText, sources, speaker, confidence,
                     status, revision, wordTimings, evidenceRefs, metadata, null);

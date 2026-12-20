@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { Hand, SquareDashedMousePointer, Minus, Plus, Type } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { Hand, SquareDashedMousePointer, Minus, Plus, Type, StickyNote, Link2 } from 'lucide-vue-next'
 import { api,errorText } from '../../api/http'
 import { useSession } from '../../stores/session'
-import { directVideos, type LearningPlan,type VideoDrag } from './plans'
+import UiDialog from "../../components/UiDialog.vue"
+import UiButton from "../../components/UiButton.vue"
+import { timestamp } from "../../app/format"
+import type { Video } from "../../types/model"
+import { createsCycle, type Edge, directVideos, type LearningPlan,type VideoDrag } from './plans'
 import RouteNotes from './RouteNotes.vue'
 import { moveSelection, routeSelection, arrow, placement, placedPositions, routeLanes, zoomOrigin,
   type Box, type Lane, type Point, type RouteNode } from './routeLayout'
 
-const props=defineProps<{plan:LearningPlan;branches:Record<string,LearningPlan[]>;back:string;busy:boolean}>()
-const emit=defineEmits<{refresh:[]; hover:[id?:string]; group:[child:LearningPlan,ids:string[]]}>()
+const props=defineProps<{plan:LearningPlan;branches:Record<string,LearningPlan[]>;back:string;busy:boolean;editing?:boolean}>()
+const emit=defineEmits<{edges:[edges:Edge[]]; refresh:[]; hover:[id?:string]; group:[child:LearningPlan,ids:string[]]}>()
 const storage='plan-layout-v1/'+useSession().user?.id+'/'+props.plan.id
 function read():Record<string,Box> {
   try { return JSON.parse(localStorage.getItem(storage)||'{}')||{} } catch { return {} }
@@ -63,6 +67,10 @@ async function commit(drop:ReturnType<typeof placement>) {
   savePositions(placedPositions(drop))
   const edges=lane.plan.dependencies||[]
   if(!anchor || edges.some(e=>e.from===anchor.id && e.to===node.id)) return
+  if(props.editing) {
+    emit('edges',[...edges,{from:anchor.id,to:node.id}])
+    return
+  }
   saving.value=true
   try {
     await api('/learning-plans/'+lane.plan.id,{method:'PATCH',body:{dependencies:[...edges,{from:anchor.id,to:node.id}]}})
@@ -114,14 +122,45 @@ async function showTitle(e:Event,title:string) {
   tip.value.x=Math.max(5,Math.min(box.left-view.left,view.width-w-5))
   tip.value.y=Math.max(4,Math.min(view.height-h-4,box.top-view.top>h+8 ? box.top-view.top-h-6 : box.bottom-view.top+6))
 }
-function addNote(e?:MouseEvent) {
+const info=shallowRef<RouteNode>()
+const video=shallowRef<Video>()
+const infoError=ref('')
+const infoOpen=computed({get:()=>!!info.value,set:visible=>{if(!visible) info.value=undefined}})
+const linking=ref(false)
+const first=ref('')
+watch(()=>props.editing,()=>{linking.value=false; first.value=''; selected.value=new Set()})
+watch(()=>props.plan.videos,items=>{if(!items.some(v=>v.id===first.value)) first.value=''})
+async function activate(n:RouteNode) {
+  tip.value=undefined
+  if(props.editing && linking.value) {
+    if(props.busy) return
+    const from=first.value,to=n.id
+    first.value=from?'':to
+    if(!from || from===to) return
+    const edges=props.plan.dependencies||[]
+    const remaining=edges.filter(e=>e.from!==from||e.to!==to)
+    if(remaining.length!==edges.length) emit('edges',remaining)
+    else if(createsCycle(edges,from,to)) notify('这条关系会形成循环，请选择其他视频。')
+    else emit('edges',[...edges,{from,to}])
+    return
+  }
+  info.value=n
+  video.value=undefined
+  infoError.value=''
+  if(!n.available) return
+  try {
+    const data=await api<Video>('/videos/'+n.id)
+    if(info.value===n) video.value=data
+  } catch(e) { if(info.value===n) infoError.value=errorText(e) }
+}
+function addNote(e?:MouseEvent,plain=true) {
   if(e && (e.target as Element).closest('.card,.route-note')) return
   const view=viewport.value!
   const pt=e?local(e):{x:view.clientWidth/2,y:view.clientHeight/2}
   const z=scale.value
   const x=Math.max(0,Math.min(view.clientWidth-202*z,pt.x-101*z))
   const y=Math.max(0,Math.min(view.clientHeight-106*z,pt.y-26*z))
-  notes.value?.add({x:(x-origin.value.x)/z,y:(y-origin.value.y)/z})
+  notes.value?.add({x:(x-origin.value.x)/z,y:(y-origin.value.y)/z},plain)
 }
 function wheel(e:WheelEvent) {
   tip.value=undefined
@@ -262,14 +301,14 @@ function move(e:PointerEvent) {
 }
 let suppressClick=false
 function blockClick(e:MouseEvent) {
-  if(!suppressClick || !e.detail) return
+  if(!suppressClick || !e.detail || !(e.target as Element).closest('.card,.plan-video-row')) return
   e.preventDefault()
   e.stopImmediatePropagation()
 }
 function end(e:PointerEvent) {
   touches.delete(e.pointerId)
   const g=gesture
-  if(pinch || (g?.id===e.pointerId && g.moved) || (!g && e.pointerType==='touch' && viewport.value?.contains(e.target as Node))) {
+  if(pinch || (g?.id===e.pointerId && g.moved) || (!g && e.pointerType==='touch' && viewport.value?.contains(e.target as Node) && !(e.target as Element).closest('.card'))) {
     suppressClick=true
     setTimeout(()=>suppressClick=false,0)
   }
@@ -328,9 +367,9 @@ onBeforeUnmount(()=>{
             <path v-for="path in paths" :key="path.key" class="wire" :d="path.d" :marker-end="'url(#tip'+lane.plan.id+')'"/>
             <path v-if="drag?.anchor" class="wire snap-preview" :d="arrow(drag.anchor,drag)" :marker-end="'url(#tip'+lane.plan.id+')'"/>
           </svg>
-          <component v-for="n in nodes" :key="n.key" :id="'route-'+lane.plan.id+'-'+n.id"
-            :is="n.available?'RouterLink':'div'" :to="{path:'/study/'+n.id,query:{back}}" draggable="false"
-            class="card" :class="{selected:selected.has(n.key),ready:n.ready&&!n.completed,done:n.completed,target:drag?.anchor?.id===n.id,moving:drag?.node.id===n.id}"
+          <button v-for="n in nodes" :key="n.key" :id="'route-'+lane.plan.id+'-'+n.id"
+            type="button" @click="activate(n)" draggable="false"
+            class="card" :class="{selected:selected.has(n.key)||first===n.id,ready:n.ready&&!n.completed,done:n.completed,target:drag?.anchor?.id===n.id,moving:drag?.node.id===n.id}"
             :style="{left:n.x+'px',top:n.y+'px',width:n.width+'px',height:n.height+'px','--lines':Math.max(1,Math.floor((n.height-28)/17))}"
             @mouseenter="showTitle($event,n.title)" @mouseleave="tip=undefined" @focus="showTitle($event,n.title)" @blur="tip=undefined"
             :aria-label="n.title+' · '+n.percent+'% · '+(n.completed?'已完成':!n.available?'资源不可用':n.ready?'下一步可学':'等待前置视频')"
@@ -338,7 +377,7 @@ onBeforeUnmount(()=>{
             <strong>{{ n.title }}</strong>
             <progress :aria-label="n.title+'节点进度'" :value="n.percent" max="100" />
             <span v-if="!lane.locked && !busy" class="resize" title="调整节点大小" @pointerdown.stop.prevent="down($event,lane,n.id,false,true)" @click.stop.prevent></span>
-          </component>
+          </button>
         </div>
         <RouteNotes ref="notes" :storage="storage" :scale="scale" :locked="busy" @error="notify"/>
       </div>
@@ -346,16 +385,38 @@ onBeforeUnmount(()=>{
     <div v-if="marquee" class="marquee" :style="{left:marquee.left+'px',top:marquee.top+'px',width:marquee.width+'px',height:marquee.height+'px'}"/>
     <div v-if="tip" ref="tooltip" role="tooltip" :style="{left:tip.x+'px',top:tip.y+'px'}">{{ tip.text }}</div>
     <span v-if="ghost" class="drag-label" :style="{left:ghost.point.x+'px',top:ghost.point.y+'px'}">{{ ghost.title }}</span>
-    <div class="zoom" role="group" aria-label="路线缩放">
+    <div class="zoom" role="group" aria-label="路线工具">
       <span v-if="selected.size" role="status">已选 {{ selected.size }}</span>
       <button type="button" aria-label="框选节点" title="拖动框选节点" :aria-pressed="mode==='select'" @click="mode='select'"><SquareDashedMousePointer :size="16"/></button>
       <button type="button" aria-label="平移画布" title="拖动平移画布" :aria-pressed="mode==='pan'" @click="mode='pan'"><Hand :size="16"/></button>
+      <button v-if="editing" type="button" title="依次点击两个视频连线，再次连接可移除" :disabled="busy"
+        aria-label="编辑连线" :aria-pressed="linking" @click="linking=!linking;first=''"><Link2 :size="16"/>连线</button>
+      <button type="button" aria-label="添加便利贴" title="添加便利贴" :disabled="busy" @click="addNote(undefined,false)"><StickyNote :size="16"/></button>
       <button type="button" aria-label="添加文本标注" title="添加文本标注，也可双击画布空白处" :disabled="busy" @click="addNote()"><Type :size="16"/></button>
       <button type="button" aria-label="缩小路线" :disabled="scale<=minZoom" @click="zoom(scale/1.2)"><Minus :size="16"/></button>
       <button type="button" aria-label="重置路线视图" title="重置路线视图" @click="reset">{{ Math.round(scale*100) }}%</button>
       <button type="button" aria-label="放大路线" :disabled="scale>=maxZoom" @click="zoom(scale*1.2)"><Plus :size="16"/></button>
     </div>
     <small v-if="status" role="status">{{ status }}</small>
+    <small v-else-if="linking" class="hint">{{ first?'点击后学的视频，重复连线可移除':'点击先学的视频，再点击后学的视频' }}</small>
+    <UiDialog v-model="infoOpen" :title="info?.mediaKind==='AUDIO'?'音频简介':'视频简介'">
+      <section v-if="info" class="video-summary">
+        <h3>{{ info.title }}</h3>
+        <p class="muted">{{ info.completed?'已完成':info.ready?'可开始学习':'等待前置视频' }} · {{ info.percent }}% · {{ timestamp(info.positionMs) }} / {{ info.durationMs ? timestamp(info.durationMs) : '时长未知' }}</p>
+        <progress :value="info.percent" max="100" aria-label="学习进度"/>
+        <p v-if="!info.available" class="muted">资源不可用</p>
+        <p v-else-if="infoError" class="error-text">{{ infoError }}</p>
+        <template v-else-if="video">
+          <p v-if="video.tags?.length" class="muted">{{ video.tags.map(t=>t.name).join(' · ') }}</p>
+          <p :class="{muted:!video.note?.trim()}">{{ video.note?.trim() || '暂无简介' }}</p>
+        </template>
+        <p v-else class="muted">正在读取简介…</p>
+      </section>
+      <template #footer>
+        <UiButton @click="infoOpen=false">关闭</UiButton>
+        <RouterLink v-if="info?.available" :to="{path:'/study/'+info.id,query:{back}}" class="summary-link" @click="infoOpen=false">前往详情</RouterLink>
+      </template>
+    </UiDialog>
   </div>
 </template>
 
@@ -373,7 +434,12 @@ onBeforeUnmount(()=>{
 @keyframes travel { to { stroke-dashoffset:-16 } }
 @media(prefers-reduced-motion:reduce) { .wire { animation:none } }
 .card,.drag-label { position:absolute; padding:0 9px; background:var(--surface); border:1px solid var(--border); border-radius:8px; color:var(--text); font-size:13px; }
-.card { box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr); gap:7px; align-content:center; text-decoration:none; cursor:grab; }
+.video-summary { display:grid; gap:12px; overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.6; }
+.video-summary progress { width:100%; height:6px; }
+.summary-link { padding:8px 14px; border-radius:8px; background:var(--text); color:var(--surface); text-decoration:none; }
+.route-work small.hint { color:var(--text); pointer-events:none; }
+.zoom button[aria-label="编辑连线"] { display:flex; gap:4px; }
+.card { text-align:start; box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1fr); gap:7px; align-content:center; text-decoration:none; cursor:grab; }
 .card strong,.drag-label { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .card progress { height:4px; pointer-events:none; }
 .card.ready,.card.target { border-color:var(--accent); }

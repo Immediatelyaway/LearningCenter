@@ -22,6 +22,9 @@ public class DesktopSql {
             pool.setJdbcUrl("jdbc:h2:./library;MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE,KEY,DAY,MONTH,YEAR,USER,ROLE,POSITION;TRACE_LEVEL_FILE=0");
             pool.setMaximumPoolSize(6);
             try (var c = pool.getConnection(); var st = c.createStatement()) {
+                // The desktop database does not run Flyway. Apply the same idempotent DDL on upgrades.
+                var lessons = new org.springframework.core.io.ClassPathResource("db/migration/V33__subtitle_lessons.sql");
+                org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, lessons);
                 for (String name : List.of("extractValue","containsJson","quoteJson","arraySize","removeKey","setKey","answerCount"))
                     st.execute("CREATE ALIAS IF NOT EXISTS " + name + " FOR 'io.lingua.embedded.DesktopSql." + name + "'");
             }
@@ -46,6 +49,9 @@ public class DesktopSql {
     }
 
     static String rewrite(String sql) {
+        // MySQL's ->> shorthand on a column (optionally qualified) and a top-level JSON key.
+        if (sql.contains("->>"))
+            sql = sql.replaceAll("\\b((?:\\w+\\.)?\\w+)\\s*->>\\s*('\\$\\.\\w+')", "extractValue($1,$2)");
         if (sql.contains("ON DUPLICATE KEY"))
             sql = sql.replaceAll(" AS (incoming|updated)\\s+ON DUPLICATE", " ON DUPLICATE")
                     .replaceAll("(incoming|updated)\\.(\\w+)","VALUES($2)");

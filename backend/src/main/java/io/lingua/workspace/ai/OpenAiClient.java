@@ -151,7 +151,7 @@ class OpenAiClient {
 
     private String chat(ProviderService.Connection config, String model, Object content, UsageContext measure,
                         Runnable checkCancelled, boolean jsonMode) {
-        var body = chatBody(model, content);
+        var body = chatBody(model, content, measure);
         if (jsonMode) body.putObject("response_format").put("type","json_object");
         var response = measured(measure, model, checkCancelled, () -> http.request(config, "/chat/completions",
                 new StringEntity(body.toString(), ContentType.APPLICATION_JSON), checkCancelled));
@@ -160,7 +160,7 @@ class OpenAiClient {
 
     String streamChat(ProviderService.Connection config, String model, String prompt, List<ChatImage> images,
                       UsageContext measure, Runnable checkCancelled, Consumer<String> delta) {
-        var body = chatBody(model, images.isEmpty() ? prompt : imageContent(prompt, images)).put("stream", true);
+        var body = chatBody(model, images.isEmpty() ? prompt : imageContent(prompt, images), measure).put("stream", true);
         if ("api.openai.com".equalsIgnoreCase(URI.create(config.baseUrl()).getHost())) {
             body.putObject("stream_options").put("include_usage", true);
         }
@@ -169,7 +169,42 @@ class OpenAiClient {
         return chatText(response);
     }
 
-    private com.fasterxml.jackson.databind.node.ObjectNode chatBody(String model, Object content) {
+    record GraphReply(String text, int tokens) {}
+    GraphReply graph(ProviderService.Connection config,String model,JsonNode step,List<ChatImage> images,
+                     UsageContext usage,Runnable cancel,Consumer<String> delta) {
+        String prompt=step.path("messages").path(1).path("content").asText();
+        var body=chatBody(model,images.isEmpty()?prompt:imageContent(prompt,images),usage);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)body.path("messages").path(0))
+                .put("content",TutorPolicy.SYSTEM+"\n"+step.path("messages").path(0).path("content").asText());
+        body.put("stream",true).put("max_tokens",Math.clamp(step.path("maxOutput").asInt(),64,16000));
+        if (step.hasNonNull("temperature")) body.put("temperature",step.path("temperature").asDouble());
+        if (step.path("tools").isArray()) {
+            body.set("tools",step.path("tools"));
+            body.put("stream",false).put("parallel_tool_calls",false);
+            var result=measured(usage,model,cancel,()->http.request(config, "/chat/completions",
+                    new StringEntity(body.toString(),ContentType.APPLICATION_JSON),cancel));
+            var calls=result.path("choices").path(0).path("message").path("tool_calls");
+            int tokens=result.path("usage").path("total_tokens").asInt();
+            if(calls.isEmpty())return new GraphReply(chatText(result),tokens);
+            if(calls.size()!=1)return new GraphReply("{}",tokens);
+            var function=calls.path(0).path("function");
+            var action=json.createObjectNode().put("tool",function.path("name").asText());
+            try {
+                action.set("args",json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(function.path("arguments").asText()));
+            } catch (java.io.IOException invalid) {return new GraphReply("{}",tokens);}
+            return new GraphReply(action.toString(),tokens);
+        }
+        var response=measured(usage,model,cancel,()->http.chatStream(config,
+                new StringEntity(body.toString(), ContentType.APPLICATION_JSON),cancel,delta));
+        return new GraphReply(chatText(response),response.path("usage").path("total_tokens").asInt());
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode chatBody(String model, Object content, UsageContext usage) {
+        if (usage != null && usage.purpose() != null && usage.purpose().startsWith("WORKSPACE_")) {
+            return json.valueToTree(Map.of("model",model,"messages",List.of(
+                    Map.of("role","system","content",TutorPolicy.SYSTEM), Map.of("role","user","content",content))));
+        }
         return json.valueToTree(Map.of("model", model, "messages", List.of(Map.of("role", "user", "content", content))));
     }
 

@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
+.venv/
+build/
+agent-state/
+*.sqlite3*
+metrics.jsonl
+metrics.old

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Pin, PinOff } from 'lucide-vue-next'
+import { openInTab, windowsDesktop } from '../../app/windowsDesktop'
+import { Pin, PinOff, SquareArrowOutUpRight } from 'lucide-vue-next'
 import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { useLibrary } from '../../stores/library'
 import { useNotices } from '../../stores/notices'
@@ -30,6 +31,9 @@ function togglePin() {
     </ContextMenuTrigger>
     <ContextMenuPortal>
       <ContextMenuContent class="sidebar-folder-menu" :collision-padding="8" :aria-label="item.name + '操作'">
+        <ContextMenuItem v-if="windowsDesktop" class="sidebar-folder-action" @select="openInTab('/library/'+item.id,item.name)?.catch(notices.failed)">
+          <SquareArrowOutUpRight :size="15" /> 在新标签页中打开
+        </ContextMenuItem>
         <ContextMenuItem class="sidebar-folder-action" @select="togglePin">
           <component :is="library.isPinned(item.id) ? PinOff : Pin" :size="15" />
           {{ library.isPinned(item.id) ? '从快捷访问移除' : '添加到快捷访问' }}

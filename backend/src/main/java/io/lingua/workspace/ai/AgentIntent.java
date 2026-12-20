@@ -81,6 +81,7 @@ final class AgentIntent {
             case FAVORITE_VIDEO -> localWrite(text,"收藏") && !text.contains("取消收藏") && text.matches("(?s).*(?:^|请|请把|帮我|并|再|然后|并将其|把它|将其|加入)收藏(?!的|夹中|夹里).*");
             case UNFAVORITE_VIDEO -> localWrite(text,"取消收藏");
             case UPLOAD_VIDEO -> text.contains("上传") && !negates(text,"上传");
+            case TRANSLATE_SUBTITLES -> text.contains("字幕") && localWrite(text,"翻译|翻成|译成|译为");
             case RECOGNIZE_VIDEO, BATCH_RECOGNIZE -> recognitionCommand(text);
             default -> false;
         };
@@ -139,6 +140,8 @@ final class AgentIntent {
         String sourceFallback = intent.matches("(?is).*(源语言|原声|原文|source language|\\bfrom\\b).*")
                 ? language(plannedSource,preferredSource) : preferredSource;
         String source = language(languageIn(text,SOURCE_LANGUAGE),sourceFallback);
+        if (intent.matches("(?s).*(?:生成|识别|转写)(?:英文|英语)字幕.*")) source="en";
+        if (intent.matches("(?s).*(?:生成|识别|转写)中文字幕.*")) source="zh-CN";
         boolean translates = !negates(intent,"翻译|翻成|译成|双语")
                 && !intent.matches("(?is).*(不翻译|不译|无需翻译|不生成译文|仅原文|do not translate|don't translate|without translation).*")
                 && intent.matches("(?is).*(翻译|翻成|翻为|译成|译为|译文|双语|目标语言|\\btranslate\\b|\\bbilingual\\b).*");

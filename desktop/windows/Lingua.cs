@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Diagnostics;
@@ -10,7 +12,103 @@ using Microsoft.Web.WebView2.Core;
 [assembly:System.Reflection.AssemblyVersion(Release.Version)]
 
 class Workspace : Form {
-    readonly WebView2 view = new WebView2 { Dock=DockStyle.Fill };
+    sealed class Tab {
+        public readonly string id=Guid.NewGuid().ToString();
+        public string title="资料库";
+        public readonly WebView2 page=new WebView2 { Dock=DockStyle.Fill };
+    }
+    readonly List<Tab> tabs=new List<Tab>();
+    Tab active;
+    CoreWebView2Environment environment;
+    bool tabBusy;
+    void PublishTabs() {
+        var items=tabs.Select(t=>new {t.id,t.title}).ToArray();
+        var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+        foreach(var t in tabs) {
+            var core=t.page.CoreWebView2;
+            if(core!=null && OwnPage(core.Source))
+                core.PostWebMessageAsJson(json.Serialize(new {type="workspace-tabs",current=t.id,active=active.id,items}));
+        }
+    }
+    void Activate(Tab tab) {
+        if(active!=tab) {
+            var previous=active;
+            active=tab;
+            active.page.Visible=true;
+            active.page.BringToFront();
+            if(previous!=null) previous.page.Visible=false;
+            active.page.Focus();
+        }
+        PublishTabs();
+    }
+    async Task OpenTab(string url,string title) {
+        if(!OwnPage(url)) throw new ArgumentException();
+        var tab=new Tab { title=String.IsNullOrWhiteSpace(title)?"新标签页":title };
+        tab.page.Visible=false;
+        Controls.Add(tab.page);
+        try {
+            await tab.page.EnsureCoreWebView2Async(environment);
+            if(IsDisposed || Disposing) return;
+            Configure(tab.page);
+            tab.page.CoreWebView2.Navigate(url);
+            tabs.Add(tab);
+            Activate(tab);
+        } catch {
+            tabs.Remove(tab);
+            tab.page.Dispose();
+            throw;
+        }
+    }
+    async Task CloseTabs(List<Tab> targets) {
+        if(targets.Count==0) return;
+        foreach(var t in targets) {
+            if(!OwnPage(t.page.CoreWebView2.Source)) continue;
+            var safe=await t.page.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('beforeunload',{cancelable:true}))");
+            if(safe!="true") {
+                Activate(t);
+                MessageBox.Show("此标签页有未保存的内容，请保存后再关闭。","映语");
+                return;
+            }
+        }
+        if(targets.Count==tabs.Count) await OpenTab(new Uri(origin,"/library").AbsoluteUri,"资料库");
+        if(targets.Contains(active)) {
+            int i=tabs.IndexOf(active);
+            Activate(tabs.Skip(i+1).Concat(tabs.Take(i).Reverse()).First(t=>!targets.Contains(t)));
+        }
+        foreach(var t in targets) {
+            tabs.Remove(t);
+            t.page.Dispose();
+        }
+        PublishTabs();
+    }
+    async Task TabCommand(WebView2 view,Request r) {
+        var owner=tabs.Find(t=>t.page==view);
+        if(owner==null) return;
+        if(r.action=="tabTitle") {
+            if(!String.IsNullOrWhiteSpace(r.filename) && r.filename.Length<=160) owner.title=r.filename;
+            PublishTabs();
+            return;
+        }
+        if(owner!=active || tabBusy) return;
+        tabBusy=true;
+        try {
+            if(r.action=="tabOpen") {
+                await OpenTab(r.url,r.filename);
+                return;
+            }
+            var target=tabs.Find(t=>t.id==r.key);
+            if(target==null) return;
+            switch(r.action) {
+                case "tabSelect": Activate(target); break;
+                case "tabReload": target.page.Reload(); break;
+                case "tabDuplicate": await OpenTab(target.page.CoreWebView2.Source,target.title); break;
+                case "tabClose": await CloseTabs(new List<Tab>{target}); break;
+                case "tabOthers": await CloseTabs(tabs.Where(t=>t!=target).ToList()); break;
+                case "tabRight": await CloseTabs(tabs.Skip(tabs.IndexOf(target)+1).ToList()); break;
+            }
+        } finally { tabBusy=false; }
+    }
+
     static readonly Uri deployed = String.IsNullOrEmpty(Release.Origin) ? null : new Uri(Release.Origin);
     readonly string service = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Service");
     readonly string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -39,8 +137,9 @@ class Workspace : Form {
         if(parts.Length!=2 || !ushort.TryParse(parts[0],out port) || parts[1].Length!=44)
             throw new IOException("无法打开资料库，请确认没有重复启动映语且磁盘有可用空间。");
         origin=new Uri("http://127.0.0.1:"+port);
-        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"WebView2"));
-        await view.EnsureCoreWebView2Async(env);
+        var view=active.page;
+        environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(home,"WebView2"));
+        await view.EnsureCoreWebView2Async(environment);
         var cookies=view.CoreWebView2.CookieManager;
         var cookie=cookies.CreateCookie("LINGUA_APP",parts[1],"127.0.0.1","/");
         cookie.IsHttpOnly=true;
@@ -115,8 +214,8 @@ class Workspace : Form {
             return results;
         });
     }
-    async void HandleMessage(string source,string message) {
-        if (IsDisposed || Disposing || !OwnPage(source) || !OwnPage(view.CoreWebView2.Source)) return;
+    async void HandleMessage(WebView2 view,string source,string message) {
+        if (IsDisposed || Disposing || view.IsDisposed || !OwnPage(source) || !OwnPage(view.CoreWebView2.Source)) return;
         var json=new System.Web.Script.Serialization.JavaScriptSerializer();
         Request r;
         try { r=json.Deserialize<Request>(message); } catch { return; }
@@ -125,7 +224,22 @@ class Workspace : Form {
         object result=null;
         string error=null;
         try {
-            switch(r.action) {
+            if(r.action!=null && r.action.StartsWith("tab",StringComparison.Ordinal))
+                await TabCommand(view,r);
+            else switch(r.action) {
+                case "linkPath":
+                    if (picking || !view.Visible || active==null || active.page!=view) throw new IOException();
+                    var path=LocalMedia.LocalPath(r.filename);
+                    picking=true;
+                    try {
+                        var subtitle=System.Text.RegularExpressions.Regex.IsMatch(path,@"\.(srt|vtt)$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        var note=subtitle ? "将这份字幕作为附件交给智能体？字幕内容可能发送给所选模型。" :
+                            "允许映语读取并在资料库链接这个文件？仅保存本地链接。";
+                        if (MessageBox.Show(this,note+"\n\n"+path,"授权访问文件",MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) break;
+                        result=await Task.Run<object>(()=>media.ImportConfirmed(r.account,path));
+                    } finally { picking=false; }
+                    break;
                 case "pick": case "relink": result=await Pick(r); break;
                 case "version": result=deployed!=null; break;
                 case "update": await CheckVersion(true); break;
@@ -143,7 +257,9 @@ class Workspace : Form {
                     break;
             }
         } catch {
-            error=r.action=="relink" ? "名称或大小不一致，请选择原文件。" :
+            error=r.action!=null && r.action.StartsWith("tab",StringComparison.Ordinal) ? "无法操作标签页，请重试。" :
+                r.action=="linkPath" ? "本地路径不可读。请检查文件和读取权限。仅支持本机媒体及 4 MiB 以内的 UTF-8 SRT、VTT 字幕，不支持网络路径或重定向目录。" :
+                r.action=="relink" ? "名称或大小不一致，请选择原文件。" :
                 r.action=="extractAudio" ? "无法提取音轨，请确认原文件可读且含有音频。" :
                 "无法读取本地文件，请检查文件位置和权限，或手动重新定位。";
         }
@@ -151,45 +267,59 @@ class Workspace : Form {
             view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=r.id,result,error}));
     }
 
+    void Configure(WebView2 view) {
+        view.CoreWebView2.NavigationStarting += (sender,e)=>{
+            Uri url;
+            e.Cancel=!Uri.TryCreate(e.Uri,UriKind.Absolute,out url) || url.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority);
+        };
+        view.CoreWebView2.NewWindowRequested += (sender,e)=>{
+            e.Handled=true;
+            Uri url;
+            if(e.IsUserInitiated && OwnPage(e.Uri)) {
+                var urlToOpen=e.Uri;
+                BeginInvoke(new Action(async ()=>{
+                    try { await TabCommand(view,new Request {action="tabOpen",url=urlToOpen}); }
+                    catch { MessageBox.Show("无法打开标签页。","映语"); }
+                }));
+                return;
+            }
+            if(e.IsUserInitiated && Uri.TryCreate(e.Uri,UriKind.Absolute,out url) && (url.Scheme=="https" || url.Scheme=="http"))
+                Process.Start(new ProcessStartInfo(url.AbsoluteUri){UseShellExecute=true});
+        };
+        view.CoreWebView2.ProcessFailed += (sender,e)=>{
+            if (e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited && (DateTime.UtcNow-lastRecovery).TotalSeconds>30) {
+                lastRecovery=DateTime.UtcNow;
+                view.Reload();
+            } else if (e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited ||
+                       e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited) {
+                MessageBox.Show("网页进程已退出，请重新打开映语。","映语");
+            }
+        };
+        view.CoreWebView2.NavigationCompleted += (sender,e)=>{
+            if (!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled && e.HttpStatusCode==0) {
+                MessageBox.Show("加载失败，请刷新或重新打开映语。","映语");
+            }
+        };
+        view.CoreWebView2.WebMessageReceived += (sender,e)=>{
+            var source=e.Source;
+            if(!OwnPage(source)) return;
+            var message=e.WebMessageAsJson;
+            // Open native dialogs after the WebView2 callback has returned.
+            if(message.Length<=4096) BeginInvoke(new Action(()=>HandleMessage(view,source,message)));
+        };
+    }
+
     Workspace() {
         Text="映语"; Width=1250; Height=840;
-        Controls.Add(view);
+        active=new Tab();
+        tabs.Add(active);
+        Controls.Add(active.page);
         Shown += async delegate {
             try {
                 Text="映语 · 正在打开资料库…";
                 await Boot();
-                view.CoreWebView2.NavigationStarting += (sender,e)=>{
-                    Uri url;
-                    e.Cancel=!Uri.TryCreate(e.Uri,UriKind.Absolute,out url) || url.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority);
-                };
-                view.CoreWebView2.NewWindowRequested += (sender,e)=>{
-                    e.Handled=true;
-                    Uri url;
-                    if(e.IsUserInitiated && Uri.TryCreate(e.Uri,UriKind.Absolute,out url) && (url.Scheme=="https" || url.Scheme=="http"))
-                        Process.Start(new ProcessStartInfo(url.AbsoluteUri){UseShellExecute=true});
-                };
-                view.CoreWebView2.ProcessFailed += (sender,e)=>{
-                    if (e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited && (DateTime.UtcNow-lastRecovery).TotalSeconds>30) {
-                        lastRecovery=DateTime.UtcNow;
-                        view.Reload();
-                    } else if (e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited ||
-                               e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited) {
-                        MessageBox.Show("网页进程已退出，请重新打开映语。","映语");
-                    }
-                };
-                view.CoreWebView2.NavigationCompleted += (sender,e)=>{
-                    if (!e.IsSuccess && e.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled && e.HttpStatusCode==0) {
-                        MessageBox.Show("加载失败，请刷新或重新打开映语。","映语");
-                    }
-                };
-                view.CoreWebView2.WebMessageReceived += (sender,e)=>{
-                    var source=e.Source;
-                    if(!OwnPage(source)) return;
-                    var message=e.WebMessageAsJson;
-                    // Open native dialogs after the WebView2 callback has returned.
-                    if(message.Length<=4096) BeginInvoke(new Action(()=>HandleMessage(source,message)));
-                };
-                view.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
+                Configure(active.page);
+                active.page.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
                 if(deployed!=null) await CheckVersion(false);
             } catch(Exception ex) {
                 MessageBox.Show("映语启动失败，请确认已完整解压安装包并安装 Edge WebView2。\\n"+ex.Message,"映语");

@@ -1,0 +1,116 @@
+{
+  "summary": {
+    "model": "scripted",
+    "completion": 1,
+    "unexpected_question_rate": 0,
+    "median_ms": 89.7,
+    "total_tokens_or_estimate": 67332
+  },
+  "results": [
+    {
+      "case": "word",
+      "passed": true,
+      "tools": [],
+      "unexpected_question": false,
+      "latency_ms": 61.3,
+      "remaining": 8,
+      "tokens": 3153,
+      "calls": 1,
+      "failures": 0
+    },
+    {
+      "case": "phrase",
+      "passed": true,
+      "tools": [],
+      "unexpected_question": false,
+      "latency_ms": 45.0,
+      "remaining": 8,
+      "tokens": 3155,
+      "calls": 1,
+      "failures": 0
+    },
+    {
+      "case": "scene",
+      "passed": true,
+      "tools": [],
+      "unexpected_question": false,
+      "latency_ms": 75.1,
+      "remaining": 7,
+      "tokens": 6354,
+      "calls": 2,
+      "failures": 0
+    },
+    {
+      "case": "follow-up",
+      "passed": true,
+      "tools": [
+        "SAVE_WORD"
+      ],
+      "unexpected_question": false,
+      "latency_ms": 88.5,
+      "remaining": 7,
+      "tokens": 6368,
+      "calls": 2,
+      "failures": 0
+    },
+    {
+      "case": "authorized-path",
+      "passed": true,
+      "tools": [
+        "VIDEO_DETAILS",
+        "RECOGNIZE_VIDEO"
+      ],
+      "unexpected_question": false,
+      "latency_ms": 137.5,
+      "remaining": 6,
+      "tokens": 9616,
+      "calls": 3,
+      "failures": 0
+    },
+    {
+      "case": "recover",
+      "passed": true,
+      "tools": [
+        "LAST_RECOGNITION",
+        "VIDEO_VOCABULARY",
+        "READ_SUBTITLES"
+      ],
+      "unexpected_question": false,
+      "latency_ms": 179.8,
+      "remaining": 5,
+      "tokens": 12812,
+      "calls": 4,
+      "failures": 1
+    },
+    {
+      "case": "review",
+      "passed": true,
+      "tools": [
+        "VIDEO_DETAILS",
+        "RECOGNIZE_VIDEO",
+        "WAIT_RECOGNITION",
+        "REVIEW_CUES",
+        "VIDEO_VOCABULARY"
+      ],
+      "unexpected_question": false,
+      "latency_ms": 275.5,
+      "remaining": 3,
+      "tokens": 19524,
+      "calls": 6,
+      "failures": 0
+    },
+    {
+      "case": "clarify",
+      "passed": true,
+      "tools": [
+        "ASK"
+      ],
+      "unexpected_question": false,
+      "latency_ms": 90.8,
+      "remaining": 7,
+      "tokens": 6350,
+      "calls": 2,
+      "failures": 0
+    }
+  ]
+}

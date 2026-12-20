@@ -443,6 +443,10 @@ public class AgentChatStore {
                             if (item.isTextual()) names.add(item.asText());
                         }
                     }
+                    if ("PLAYER".equals(payload.path("step").asText())) {
+                        data=json.createObjectNode().put("videoId",payload.path("videoId").asText())
+                                .put("action",payload.path("action").asText()).put("value",payload.path("value").asDouble());
+                    }
                     if ("CHANGES".equals(payload.path("step").asText())) {
                         data=json.createObjectNode().put("preview",payload.path("batch").path("preview").asText());
                     }

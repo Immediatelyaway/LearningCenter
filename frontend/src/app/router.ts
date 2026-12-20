@@ -19,6 +19,7 @@ export const router = createRouter({
     { path: '/documents/:documentId(\\d+)', component: () => import('../features/reading/ReaderPage.vue') },
     { path: '/study/:videoId', component: () => import('../features/study/StudyPage.vue') },
     { path: '/recent', component: () => import('../features/study/RecentPage.vue') },
+    { path: '/agent/lessons', component: () => import('../features/agent/SubtitleLessons.vue') },
     { path: '/agent/:chatId?', component: () => import('../features/agent/AgentPage.vue') },
     { path: '/tasks', component: () => import('../features/tasks/TasksPage.vue') },
     { path: '/corpus', redirect: to => ({ path:'/library',query:{ search:'subtitle',q:typeof to.query.q==='string' ? to.query.q : undefined } }) },

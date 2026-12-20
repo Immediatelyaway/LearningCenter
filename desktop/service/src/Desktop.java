@@ -57,6 +57,9 @@ public class Desktop implements WebMvcConfigurer {
         whisper = service.resolve(args[1]).resolve("whisper-cli" + args[2]);
         model = service.resolve("ggml-base-q5_1.bin");
         lite = Files.exists(service.resolve("lite"));
+        Path agent = service.resolve("agent/python/python.exe");
+        if (!lite && Files.isRegularFile(agent) && !"off".equals(System.getenv("LINGUA_AGENT_RUNTIME")))
+            System.setProperty("lingua.agent.python",agent.toString());
         Path key = Path.of("model.key");
         Path db = Path.of("library.mv.db");
         if (!Files.exists(db)) {

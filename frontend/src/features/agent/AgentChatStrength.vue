@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { Check, ChevronLeft, ChevronRight, RotateCcw, Zap } from 'lucide-vue-next'
+import AgentOptions from './AgentOptions.vue'
 import type { AgentModel, ChatStrength } from './agentChat'
 
 const props = defineProps<{ models: AgentModel[]; disabled?: boolean; clearable?: boolean; modal?: boolean }>()
@@ -86,6 +87,7 @@ function move(event: KeyboardEvent) {
             <input type="range" min="0" max="2" step="1" :value="index" aria-label="思考强度" :disabled="disabled"
               :aria-valuetext="current.label" @input="strength=levels[($event.target as HTMLInputElement).valueAsNumber].value" />
           </div>
+          <AgentOptions v-if="model && clearable" :key="modelId" :model="modelId" />
         </template>
         <template v-else>
           <div class="chat-model-heading">
@@ -114,7 +116,7 @@ function move(event: KeyboardEvent) {
 .model-pill { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .strength-pill,.strength-icon { color:var(--accent-ink); }
 .strength-icon { margin:6px 0 0 2px; }
-:global(.chat-strength-panel) { z-index:70; pointer-events:auto; width:min(320px,calc(100vw - 24px)); color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:10px 14px 14px; box-shadow:0 8px 30px #0003; }
+:global(.chat-strength-panel) { z-index:70; max-height:min(88dvh,var(--reka-popover-content-available-height,88dvh)); overflow-y:auto; pointer-events:auto; width:min(320px,calc(100vw - 24px)); color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:10px 14px 14px; box-shadow:0 8px 30px #0003; }
 .chat-strength-heading { display:grid; grid-template-columns:32px minmax(0,1fr) 32px; gap:2px; justify-items:center; align-items:start; }
 .chat-model-button { display:grid; justify-items:center; width:max-content; max-width:100%; min-width:0; gap:2px; padding:5px 11px; border-radius:11px; }
 .chat-model-button:is(:hover,:focus-visible) { background:var(--hover); }

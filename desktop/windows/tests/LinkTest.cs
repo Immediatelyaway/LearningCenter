@@ -18,6 +18,15 @@ class LinkTest {
             grants=media.Grants;
             media.Save("1",key,source.FullName,length);
             Check(media.Duration(source.FullName)>1000);
+            Denied(()=>LocalMedia.LocalPath(@"\\host\share\video.mp4"));
+            Denied(()=>LocalMedia.LocalPath(@"C:\notes.txt"));
+            Denied(()=>LocalMedia.LocalPath(@"C:\test.mp4:extra.mp4"));
+            var linked=media.ImportConfirmed("1",source.FullName);
+            Check((string)linked.GetType().GetProperty("key").GetValue(linked,null)==key);
+            var captions=Path.Combine(args[0],"test.srt");
+            File.WriteAllText(captions,"test");
+            var imported=media.ImportConfirmed("1",captions);
+            Check((string)imported.GetType().GetProperty("subtitle").GetValue(imported,null)=="test");
             Denied(()=>media.Resolve("2",key,length));
             Denied(()=>media.Resolve("1","../"+key,length));
             Denied(()=>media.Playback("1",key,length+1));

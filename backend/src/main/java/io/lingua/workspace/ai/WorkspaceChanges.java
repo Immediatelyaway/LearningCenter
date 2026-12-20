@@ -25,7 +25,7 @@ class WorkspaceChanges {
             APPLY_CHANGES is a final action, only for explicit user instructions to modify the workspace.
             First look up existing targets. Use only ids from matching typed references. Resolve ambiguity before writing.
             For multiple related changes send ONE batch in order. Never assume the batch succeeded.
-            {"tool":"APPLY_CHANGES","business":{"actions":[{"op":"CREATE_FOLDER","name":"Review"},{"op":"MOVE_VIDEO","videoId":"1","folderId":"$new"}]}}
+            Example business value for APPLY_CHANGES: {"actions":[{"op":"CREATE_FOLDER","name":"Review"},{"op":"MOVE_VIDEO","videoId":"1","folderId":"$new"}]}
             Allowed op and parameters:
             CREATE_FOLDER(name,folderId optional parent), CREATE_DOCUMENT(name,text,folderId optional) saves editable plain paragraphs,
             MOVE_VIDEO(videoId,folderId), MOVE_DOCUMENT(documentId,folderId), MOVE_FOLDER(sourceFolderId,folderId),

@@ -4,6 +4,8 @@ import java.util.List;
 
 /** Stable names are persisted in tasks and pending approvals. Keep read and write capabilities explicit. */
 enum AgentTool {
+    SEARCH_LESSONS("检索字幕讲解", Kind.RESOURCE, Target.NONE),
+    LOOKUP_WORD("查询本地词库", Kind.RESOURCE, Target.NONE),
     LIST_DOCUMENTS("查找文档", Kind.RESOURCE, Target.NONE),
     READ_DOCUMENT("阅读文档", Kind.RESOURCE, Target.NONE),
     LIST_PLANS("查找计划", Kind.RESOURCE, Target.NONE),
@@ -33,6 +35,7 @@ enum AgentTool {
     VIDEO_VOCABULARY("查看视频词汇", Kind.LOOKUP, Target.VIDEO),
     SUMMARIZE_VIDEO("总结视频", Kind.OTHER, Target.VIDEO),
     SUMMARIZE_ATTACHMENT("总结附件", Kind.OTHER, Target.NONE),
+    TRANSLATE_SUBTITLES("翻译现有字幕", Kind.WRITE, Target.VIDEO),
     RECOGNIZE_VIDEO("识别字幕", Kind.WRITE, Target.VIDEO),
     BATCH_RECOGNIZE("批量识别字幕", Kind.WRITE, Target.NONE),
     UPLOAD_VIDEO("上传视频", Kind.WRITE, Target.NONE),

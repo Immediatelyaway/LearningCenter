@@ -23,6 +23,17 @@ const items=computed(()=>props.branches[props.plan.id] || [])
 const videos=computed(()=>directVideos(props.plan,items.value))
 const isCancelled=computed(()=>props.cancelled || props.plan.status==='CANCELLED')
 const expanded=ref(new Set<string>())
+// After a canvas drag, WebView may deliver a tap without a synthesized click.
+let tap:Touch | undefined
+function finishTap(event:TouchEvent,id:string) {
+  const start=tap
+  tap=undefined
+  const end=event.changedTouches[0]
+  if(!start || !end || event.touches.length || start.identifier!==end.identifier || !event.cancelable) return
+  if(Math.hypot(start.clientX-end.clientX,start.clientY-end.clientY)>8) return
+  event.preventDefault()
+  toggle(id)
+}
 function toggle(id:string) {
   if (!expanded.value.delete(id)) expanded.value.add(id)
 }
@@ -35,7 +46,8 @@ function toggle(id:string) {
         :data-drop-plan="!isCancelled && child.status!=='CANCELLED' && !busy ? child.id : undefined">
         <button v-if="child.videos.length || branches[child.id]?.length" class="branch-toggle" type="button"
           :aria-label="(expanded.has(child.id) ? '收起' : '展开')+child.title" :aria-expanded="expanded.has(child.id)"
-          @click="toggle(child.id)">
+          @touchstart="tap=$event.touches.length===1?$event.touches[0]:undefined" @touchcancel="tap=undefined"
+          @touchend="finishTap($event,child.id)" @click="toggle(child.id)">
           <ChevronDown v-if="expanded.has(child.id)" :size="15" /><ChevronRight v-else :size="15" />
         </button>
         <button type="button" class="plan-child-link" :aria-label="'查看子计划：'+child.title" :disabled="busy"

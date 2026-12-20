@@ -33,3 +33,38 @@ export function scrollCueToTop(container: HTMLElement, row: HTMLElement) {
 export const tokenize = (text: string) => text.match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*|[^\p{L}\p{N}]+/gu) ?? []
 export const isWord = (text: string) => /^[\p{L}\p{N}]/u.test(text)
 export const wordKey = (text: string) => text.normalize('NFKC').replaceAll('’', "'").trim().replace(/\s+/gu, ' ').toLowerCase()
+
+// Each highlights response replaces the set. Share its phrase prefixes across all cues.
+const termIndexes = new WeakMap<ReadonlySet<string>, { terms:Set<string>; prefixes:Set<string> }>()
+export function savedTokenIndices(parts: string[], saved?: ReadonlySet<string>) {
+  const hits = new Set<number>()
+  if (!saved?.size) return hits
+  let index = termIndexes.get(saved)
+  if (!index) {
+    index = { terms:new Set(), prefixes:new Set() }
+    for (const value of saved) {
+      const term = wordKey(value)
+      index.terms.add(term)
+      let prefix = ''
+      for (const part of tokenize(term)) {
+        prefix += part
+        if (isWord(part) && prefix.length < term.length) index.prefixes.add(prefix)
+      }
+    }
+    termIndexes.set(saved, index)
+  }
+  for (let start = 0; start < parts.length; start++) {
+    if (!isWord(parts[start])) continue
+    let text = ''
+    for (let end = start; end < parts.length; end++) {
+      text += parts[end]
+      if (!isWord(parts[end])) continue
+      const key = wordKey(text)
+      if (index.terms.has(key)) {
+        for (let i = start; i <= end; i++) if (isWord(parts[i])) hits.add(i)
+      }
+      if (!index.prefixes.has(key)) break
+    }
+  }
+  return hits
+}

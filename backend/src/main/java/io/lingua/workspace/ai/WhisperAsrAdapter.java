@@ -209,7 +209,7 @@ class WhisperAsrAdapter {
             long end = Math.clamp(milliseconds(row.path("end")), 0, max);
             if (end <= start) continue;
             output.add(new RecognitionEngine.RawSegment("whisper-" + from + "-" + index, from + start,
-                    from + end, text, "ASR", null));
+                    from + end, text, "ASR", row.get("tokenMean")));
         }
         return output;
     }

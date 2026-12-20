@@ -10,8 +10,11 @@ record WhisperCli(Path executable, Path model, ObjectMapper json) implements io.
     public JsonNode transcribe(Path audio, String language, Duration timeout, Runnable checkCancelled)
             throws IOException, InterruptedException {
         Path output = Path.of(audio + ".json");
-        Process process = new ProcessBuilder(executable.toString(), "-m", model.toString(), "-ng", "-t", "4",
-            "-l", language.isBlank() ? "auto" : language, "-oj", "-of", audio.toString(), "-f", audio.toString())
+        // Windows whisper-cli can fail to open a model under a non-ASCII installation path.
+        Path absoluteModel=model.toAbsolutePath();
+        Process process = new ProcessBuilder(executable.toAbsolutePath().toString(), "-m", absoluteModel.getFileName().toString(), "-ng", "-t", "4",
+            "-l", language.isBlank() ? "auto" : language, "-oj", "-ojf", "-of", audio.toString(), "-f", audio.toString())
+            .directory(absoluteModel.getParent().toFile())
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             long deadline = System.nanoTime() + timeout.toNanos();
@@ -24,8 +27,20 @@ record WhisperCli(Path executable, Path model, ObjectMapper json) implements io.
             var segments = result.putArray("segments");
             for (var row : json.readTree(output.toFile()).required("transcription")) {
                 var offsets = row.required("offsets");
-                segments.addObject().put("start",offsets.required("from").asLong()/1000.0)
+                var segment=segments.addObject().put("start",offsets.required("from").asLong()/1000.0)
                     .put("end",offsets.required("to").asLong()/1000.0).put("text",row.required("text").asText());
+                // Mean probability of spoken tokens, for relative review priority only.
+                int count=0;
+                double sum=0;
+                for (var token:row.path("tokens")) {
+                    String text=token.path("text").asText("").strip();
+                    double probability=token.path("p").asDouble(-1);
+                    if (text.isEmpty() || text.startsWith("[_") || text.startsWith("<|")
+                            || !(probability>=0 && probability<=1)) continue;
+                    sum+=probability;
+                    count++;
+                }
+                if(count>0)segment.put("tokenMean",sum/count);
             }
             return result;
         } finally {
