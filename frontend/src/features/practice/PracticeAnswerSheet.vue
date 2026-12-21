@@ -19,7 +19,7 @@ function submitResponse() {
 
 <template>
   <form class="answer-sheet" @submit.prevent="submitResponse">
-    <div class="answer-sheet-heading">
+    <div v-if="!showAnswer" class="answer-sheet-heading">
       <h4>答题卡</h4>
       <div class="answer-sheet-actions">
         <slot />
@@ -47,8 +47,8 @@ function submitResponse() {
         @keydown.ctrl.enter.prevent="submitResponse" @keydown.meta.enter.prevent="submitResponse" />
     </label>
     <label v-else-if="question.mode==='listen-word'" class="answer-dictation">
-      <span>听写单词</span>
-      <input :key="question.id" v-model="response" lang="en" placeholder="输入听到的英文单词" maxlength="100"
+      <span>{{ question.item.english.includes(' ') ? '听写短语' : '听写单词' }}</span>
+      <input :key="question.id" v-model="response" lang="en" placeholder="输入听到的英文" maxlength="200"
         autocomplete="off" autocapitalize="off" :spellcheck="false" :disabled="disabled" />
     </label>
     <label v-else-if="question.mode === 'fill'" class="answer-fill">
@@ -59,7 +59,7 @@ function submitResponse() {
       <span v-if="question.hint" :id="hintId" class="answer-hint" lang="en">{{ question.hint }}</span>
     </label>
 
-    <div v-else-if="question.mode === 'self'" class="answer-judgment">
+    <div v-else-if="question.mode === 'self' && !showAnswer" class="answer-judgment">
       <UiButton :aria-pressed="status === 'known'" :disabled="disabled" @click="emit('submit', 'known')">
         <Check :size="16" aria-hidden="true" />认识
       </UiButton>

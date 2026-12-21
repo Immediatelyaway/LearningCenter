@@ -93,9 +93,14 @@ public class DictionaryService {
 
     @Transactional(readOnly = true)
     public List<PracticeWord> practiceSample(List<String> topics, List<String> levels, int size) {
+        return practiceSample(topics, levels, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PracticeWord> practiceSample(List<String> topics, List<String> levels, int size, Boolean phrases) {
         var parameters = new LinkedHashMap<String, Object>();
         parameters.put("han", "\\p{Han}");
-        String scoped = "";
+        String scoped = phrases == null ? "" : " AND LOCATE(' ', e.normalized_lemma)" + (phrases ? ">0" : "=0");
         if (!topics.isEmpty()) {
             scoped += CATEGORY_FILTER;
             parameters.put("categories", topics);
@@ -103,6 +108,22 @@ public class DictionaryService {
         if (!levels.isEmpty()) {
             scoped += CATEGORY_FILTER.replace(":categories", ":levels");
             parameters.put("levels", levels);
+        }
+        if (phrases != null) {
+            // Select a small random pool before reading definitions from the full phrase dictionary.
+            record Candidate(String id, String lemma, String key, String audioUs, String audioUk) {}
+            parameters.remove("han");
+            var pool = jdbc.sql("""
+                    SELECT e.id,e.lemma,e.normalized_lemma,e.audio_us,e.audio_uk
+                    FROM dictionary_entry e WHERE e.language='en'
+                    """ + scoped + " ORDER BY RAND() LIMIT :pool")
+                    .params(parameters).param("pool", size * 3)
+                    .query((rs, row) -> new Candidate(rs.getString("id"),rs.getString("lemma"),
+                            rs.getString("normalized_lemma"),rs.getString("audio_us"),rs.getString("audio_uk"))).list();
+            var definitions = chineseDefinitionsForLemmas(pool.stream().map(Candidate::key).toList(), "en");
+            return pool.stream().filter(word -> definitions.containsKey(word.key())).limit(size)
+                    .map(word -> new PracticeWord(word.id(), word.lemma(), definitions.get(word.key()),
+                            word.audioUs(), word.audioUk())).toList();
         }
         return jdbc.sql("""
                 SELECT e.id,e.lemma,e.audio_us,e.audio_uk,

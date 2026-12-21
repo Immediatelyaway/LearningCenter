@@ -48,9 +48,19 @@ class PracticeRoundIntegrationTest {
         var id = Long.parseLong(created.summary().id());
         assertThat(created.state().get("finished").isBoolean()).isTrue();
         assertThat(created.questions()).isEqualTo(questions);
-        assertThat(rounds.list(owner, 1, null).items()).containsExactly(created.summary());
-        assertThat(rounds.list(other, 1, null).items()).isEmpty();
+        assertThat(rounds.list(owner, 1, null, false).items()).containsExactly(created.summary());
+        assertThat(rounds.list(other, 1, null, false).items()).isEmpty();
         assertThatThrownBy(() -> rounds.get(other, id)).isInstanceOf(ApiException.class);
+
+        var mark = new PracticeRoundController.Bookmark(true);
+        assertThatThrownBy(() -> rounds.bookmark(other, id, 1, mark)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> rounds.bookmark(owner, id, 2, mark)).isInstanceOf(ApiException.class);
+        rounds.bookmark(owner, id, 1, mark);
+        rounds.bookmark(owner, id, 1, mark);
+        assertThat(rounds.list(owner, 1, null, true).items()).isEmpty();
+        rounds.bookmark(owner, id, 0, mark);
+        assertThat(rounds.list(owner, 1, null, true).items()).hasSize(1);
+        assertThat(rounds.list(other, 1, null, true).items()).isEmpty();
 
         var inProgress = json.readTree("""
                 {"position":0,"responses":{"self:word:orbit":"known"},"statuses":{"self:word:orbit":"submitted"},"finished":false}
@@ -66,9 +76,18 @@ class PracticeRoundIntegrationTest {
                 """);
         var submitted = rounds.save(owner, id, new PracticeRoundController.Save(saved.revision(), submittedState));
         assertThat(submitted.summary().submitted()).isTrue();
+        assertThat(submitted.summary().favorite()).isTrue();
+        assertThat(submitted.favoriteQuestions()).containsExactly(1);
+        rounds.bookmark(owner, id, 1, new PracticeRoundController.Bookmark(false));
+        assertThat(rounds.get(owner, id).favoriteQuestions()).isEmpty();
         assertThat(rounds.get(owner, id).state()).isEqualTo(submittedState);
         assertThatThrownBy(() -> rounds.save(owner, id, new PracticeRoundController.Save(submitted.revision(), inProgress)))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("PRACTICE_CHANGED"));
+        assertThatThrownBy(() -> rounds.delete(other, id)).isInstanceOf(ApiException.class);
+        rounds.delete(owner, id);
+        assertThatThrownBy(() -> rounds.get(owner, id)).isInstanceOf(ApiException.class);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM practice_bookmark WHERE round_id=?").param(id)
+                .query(Integer.class).single()).isZero();
     }
 
     @Test

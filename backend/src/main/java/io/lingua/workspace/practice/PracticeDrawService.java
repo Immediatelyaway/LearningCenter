@@ -29,7 +29,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PracticeDrawService {
-    private static final Set<String> SOURCES = Set.of("DICTIONARY", "VIDEO_WORDS", "FAVORITE_WORDS", "FAVORITE_LINES", "VIDEO_LINES");
+    private static final Set<String> SOURCES = Set.of("WORDS", "PHRASES", "LINES", "DICTIONARY", "VIDEO_WORDS", "FAVORITE_WORDS", "FAVORITE_LINES", "VIDEO_LINES");
     static final Set<String> MODES = Set.of("en-zh", "zh-en", "fill", "self", "listen-word", "listen-line");
     private static final String WORD_PROMPT = "听发音，写出单词";
     private static final String LINE_PROMPT = "听原声，写出英文台词";
@@ -51,7 +51,7 @@ public class PracticeDrawService {
         }
 
         boolean wordAudio() {
-            return kind.equals("word") && english.strip().matches("[A-Za-z]+(?:['’\\-][A-Za-z]+)*");
+            return kind.equals("word") && english.strip().matches("[A-Za-z]+(?:['’ -][A-Za-z]+)*");
         }
 
         boolean lineAudio() {
@@ -104,23 +104,65 @@ public class PracticeDrawService {
             throw invalid("每种题型的题量总和应与请求的题数一致。");
         }
         var cards = new ArrayList<Card>();
+        if (settings.sources().stream().anyMatch(Set.of("WORDS", "PHRASES", "LINES")::contains)) {
+            if (settings.sources().size() != 1 || settings.modes().size() != 1 || settings.quotas() != null) {
+                throw invalid("请选择一种题型和一种题目来源。");
+            }
+            boolean sentences = settings.sources().contains("LINES");
+            boolean listening = settings.modes().contains("listen-line");
+            if (sentences && settings.modes().contains("listen-word") || !sentences && listening) {
+                throw invalid("请选择与题目来源对应的听写题型。");
+            }
+            int pool = Math.max(60, input.requested() * 3);
+            boolean phrases = settings.sources().contains("PHRASES");
+            if (sentences) {
+                if (settings.favoritesOnly()) addFavoriteLines(user, settings, cards);
+                else cards.addAll(sampleVideoLines(user, settings, pool, listening));
+            } else if (settings.favoritesOnly()) {
+                addFavoriteWords(user, settings, cards);
+                // Include words saved outside the selected videos when they occur in those subtitles.
+                if (!settings.videoIds().isEmpty()) {
+                    if (phrases) addVideoPhrases(user, settings, cards);
+                    else addVideoWords(user, settings, cards);
+                }
+                cards.removeIf(card -> card.english().strip().contains(" ") != phrases);
+            } else if (settings.videoIds().isEmpty()) {
+                dictionary.practiceSample(settings.topicCodes(), settings.levelCodes(), pool, phrases)
+                        .forEach(word -> cards.add(new Card("dictionary:" + word.id(), "word", word.lemma(),
+                                word.definition(), List.of(), null, word.audioUs(), word.audioUk(), false)));
+            } else if (phrases) {
+                addVideoPhrases(user, settings, cards);
+            } else {
+                addVideoWords(user, settings, cards);
+            }
+            return buildRound(input, cards);
+        }
+        // Older saved rounds and agent requests may still combine multiple sources and modes.
         boolean needsWords = settings.modes().stream().anyMatch(mode -> !mode.equals("listen-line"));
         boolean needsLines = settings.modes().stream().anyMatch(mode -> !mode.equals("listen-word"));
         if (needsWords && settings.sources().contains("VIDEO_WORDS")) addVideoWords(user, settings, cards);
         if (needsWords && settings.sources().contains("FAVORITE_WORDS")) addFavoriteWords(user, settings, cards);
         if (needsLines && settings.sources().contains("FAVORITE_LINES")) addFavoriteLines(user, settings, cards);
         if (settings.sources().contains("VIDEO_LINES") && settings.modes().contains("listen-line")) {
-            cards.addAll(sampleVideoLines(user, settings, Math.max(60, input.requested() * 5)));
+            cards.addAll(sampleVideoLines(user, settings, Math.max(60, input.requested() * 5), true));
         }
         if (needsWords && settings.sources().contains("DICTIONARY")) {
             dictionary.practiceSample(settings.topicCodes(), settings.levelCodes(), Math.max(60, input.requested() * 3))
                     .forEach(word -> cards.add(new Card("dictionary:" + word.id(), "word", word.lemma(), word.definition(),
                             List.of(), null, word.audioUs(), word.audioUk(), false)));
         }
+        return buildRound(input, cards);
+    }
+
+    private PracticeRoundController.Create buildRound(Draw input, List<Card> cards) {
+        var settings = input.settings();
         var questions = questions(cards, settings, input.requested());
         if (questions.isEmpty()) {
             if (settings.modes().contains("listen-line")) {
                 throw invalid("当前范围没有可听写的英文台词。请选择带英文字幕和原声的资源，或更换题目来源。");
+            }
+            if (!cards.isEmpty() && settings.modes().stream().allMatch(mode -> mode.equals("zh-en") || mode.equals("en-zh"))) {
+                throw invalid("选择题至少需要两条释义不同的材料。请扩大抽题范围，或改用认识判断。");
             }
             throw invalid("当前范围没有符合所选题型的材料。请调整题目来源、筛选条件或题型。");
         }
@@ -128,11 +170,70 @@ public class PracticeDrawService {
                 json.valueToTree(settings), json.valueToTree(questions));
     }
 
+    private static final java.util.regex.Pattern ENGLISH_RUN = java.util.regex.Pattern.compile(
+            "[a-z]+(?:['-][a-z]+)*(?:\\s+[a-z]+(?:['-][a-z]+)*)+");
+
+    private void addVideoPhrases(long user, Settings settings, List<Card> cards) {
+        // Resolve the user's selected subtitle tracks, and never combine text across captions or punctuation.
+        var occurrences = new LinkedHashMap<String, Origin>();
+        Set<String> dictionaryPhrases = settings.favoritesOnly() ? favoriteLemmas(user) : new HashSet<>(jdbc.sql("""
+                SELECT normalized_lemma FROM dictionary_entry
+                WHERE language='en' AND LOCATE(' ',normalized_lemma)>0
+                """).query(String.class).list());
+        int longest = dictionaryPhrases.stream().mapToInt(key -> 1 + (int) key.chars().filter(c -> c == ' ').count()).max().orElse(0);
+        if (longest < 2) return;
+        Map<String,List<String>> verbs = new LinkedHashMap<>();
+        jdbc.sql("""
+                SELECT DISTINCT f.normalized_form,e.normalized_lemma FROM dictionary_form f
+                JOIN dictionary_entry e ON e.id=f.entry_id WHERE e.language='en'
+                  AND f.form_type IN ('p','d','i','3','past','participle','present',
+                      '过去式','过去分词','现在分词','第三人称单数')
+                """).query((org.springframework.jdbc.core.RowCallbackHandler) rs ->
+                verbs.computeIfAbsent(rs.getString(1), key -> new ArrayList<>()).add(rs.getString(2)));
+        jdbc.sql("""
+                SELECT s.learning_text, s.start_ms, v.id AS video_id, v.title, t.id AS track_id
+                FROM video v JOIN subtitle_track t ON t.id=v.corpus_track_id AND t.user_id=v.user_id AND t.video_id=v.id
+                JOIN subtitle_segment s ON s.track_id=t.id AND s.status='final'
+                WHERE v.user_id=:user AND v.id IN (:videos) AND v.deleted_at IS NULL AND t.status IN ('READY','PARTIAL')
+                  AND (t.learning_language='en' OR t.learning_language LIKE 'en-%') ORDER BY s.start_ms
+                """).param("user", user).param("videos", settings.videoIds().stream().map(Long::parseLong).toList())
+                .query((org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                    var origin = new Origin(rs.getString("video_id"), rs.getString("title"), rs.getLong("start_ms"),
+                            rs.getString("track_id"), null);
+                    var runs = ENGLISH_RUN.matcher(normalize(rs.getString("learning_text")));
+                    while (runs.find()) {
+                        String[] tokens = runs.group().split("\\s+");
+                        for (int i = 0; i < tokens.length - 1; i++) {
+                            String tail = "";
+                            for (int j = i + 1; j < tokens.length && j - i < longest; j++) {
+                                tail += " " + tokens[j];
+                                String exact = tokens[i] + tail;
+                                if (exact.length() > 200) break;
+                                if (dictionaryPhrases.contains(exact)) occurrences.putIfAbsent(exact, origin);
+                                else for (var base : verbs.getOrDefault(tokens[i], List.of())) {
+                                    if (dictionaryPhrases.contains(base + tail)) occurrences.putIfAbsent(base + tail, origin);
+                                }
+                            }
+                        }
+                    }
+                });
+        var meanings = dictionary.chineseDefinitionsForLemmas(occurrences.keySet(), "en");
+        var tags = dictionary.categoriesForLemmas(meanings.keySet(), "en");
+        meanings.forEach((phrase, meaning) -> {
+            var codes = tags.getOrDefault(phrase, List.of()).stream().map(DictionaryService.Category::code).toList();
+            if (matches(codes, settings)) cards.add(new Card("video-phrase:" + phrase, "word", phrase, meaning,
+                    List.of(), occurrences.get(phrase)));
+        });
+    }
+
+    private Set<String> favoriteLemmas(long user) {
+        return words.highlights(user).entrySet().stream().filter(entry -> english(entry.getKey()))
+                .flatMap(entry -> entry.getValue().stream()).map(PracticeDrawService::normalize)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
     private void addVideoWords(long user, Settings settings, List<Card> cards) {
-        Set<String> favorites = settings.favoritesOnly()
-                ? words.highlights(user).entrySet().stream().filter(entry -> english(entry.getKey()))
-                        .flatMap(entry -> entry.getValue().stream()).map(PracticeDrawService::normalize)
-                        .collect(java.util.stream.Collectors.toSet()) : Set.of();
+        Set<String> favorites = settings.favoritesOnly() ? favoriteLemmas(user) : Set.of();
         for (var video : videos(user, settings.videoIds())) {
             var deck = videoWords.practiceWords(user, Long.parseLong(video.id()));
             for (var word : deck.words()) {
@@ -214,10 +315,10 @@ public class PracticeDrawService {
                 .param("user", user).param("id", Long.parseLong(id)).param("local", local).query(Boolean.class).single();
     }
 
-    private List<Card> sampleVideoLines(long user, Settings settings, int limit) {
+    private List<Card> sampleVideoLines(long user, Settings settings, int limit, boolean listening) {
         var parameters = new LinkedHashMap<String, Object>();
         parameters.put("user", user);
-        parameters.put("local", settings.includeLocalMedia());
+        if (listening) parameters.put("local", settings.includeLocalMedia());
         parameters.put("limit", limit);
         String scope = "";
         if (!settings.videoIds().isEmpty()) {
@@ -231,13 +332,14 @@ public class PracticeDrawService {
                 JOIN video v ON v.id=t.video_id AND v.user_id=t.user_id
                 WHERE v.user_id=:user AND t.status IN ('READY','PARTIAL') AND s.status='final'
                     AND (t.learning_language='en' OR t.learning_language LIKE 'en-%')
-                    AND s.start_ms>=0 AND s.end_ms-s.start_ms BETWEEN 350 AND 30000
-                    AND (v.duration_ms IS NULL OR s.start_ms<v.duration_ms)
-                    AND CHAR_LENGTH(s.learning_text)<=450 AND REGEXP_LIKE(s.learning_text,'[a-zA-Z]') AND
-                """ + PLAYABLE + scope + " ORDER BY RAND() LIMIT :limit")
+                    AND v.deleted_at IS NULL AND REGEXP_LIKE(s.learning_text,'[a-zA-Z]') AND
+                """ + (listening ? """
+                    s.start_ms>=0 AND s.end_ms-s.start_ms BETWEEN 350 AND 30000
+                    AND (v.duration_ms IS NULL OR s.start_ms<v.duration_ms) AND CHAR_LENGTH(s.learning_text)<=450 AND
+                    """ + PLAYABLE : "REGEXP_LIKE(s.native_text,'[一-鿿]')") + scope + " ORDER BY RAND() LIMIT :limit")
                 .params(parameters).query((rs, row) -> new Card("video-line:" + rs.getString("id"), "sentence",
                         rs.getString("learning_text"), rs.getString("native_text"), List.of(), new Origin(rs.getString("video_id"),
-                        rs.getString("title"), rs.getLong("start_ms"), rs.getString("track_id"), rs.getLong("end_ms")), null, null, true)).list();
+                        rs.getString("title"), rs.getLong("start_ms"), rs.getString("track_id"), rs.getLong("end_ms")), null, null, listening)).list();
     }
 
     private static List<Question> questions(List<Card> cards, Settings settings, int requested) {
@@ -285,7 +387,7 @@ public class PracticeDrawService {
                 if (!listening && (card.listeningOnly() || !hasChinese(card.chinese()))) continue;
                 boolean englishPrompt = "en-zh".equals(mode) || "self".equals(mode);
                 String prompt = switch (mode) {
-                    case "listen-word" -> WORD_PROMPT;
+                    case "listen-word" -> card.english().contains(" ") ? "听发音，写出短语" : WORD_PROMPT;
                     case "listen-line" -> LINE_PROMPT;
                     default -> (englishPrompt ? card.english() : card.chinese()).strip();
                 };

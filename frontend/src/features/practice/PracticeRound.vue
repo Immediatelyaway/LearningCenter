@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ArrowLeft, ArrowRight, ChartNoAxesColumn, CircleCheck, ClipboardCheck, Eye, FileText, LayoutList, RotateCcw, Settings2, SquarePen, Square, Volume2 } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { ChartNoAxesColumn, ChevronLeft, ChevronRight, Columns2, Columns3, Eye, Maximize, Minimize, PanelsTopLeft, Rows2, Square, Star, Volume2 } from 'lucide-vue-next'
+import { useNotices } from '../../stores/notices'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
-import TableHead from '../../components/TableHead.vue'
-import { sortTableRows, tableWidth } from '../../components/tableSorting'
 import { timestamp } from '../../app/format'
 import { api, errorText } from '../../api/http'
 import { desktopLocalMedia, openLocalMedia } from '../../app/localMedia'
@@ -16,49 +15,75 @@ import { isListeningMode, isPracticeAnswer, type PracticeQuestion } from './prac
 import PracticeAnswerSheet from './PracticeAnswerSheet.vue'
 import PracticeQuestionNavigator from './PracticeQuestionNavigator.vue'
 import PracticeLearningDialog from './PracticeLearningDialog.vue'
-import { answerLabels, questionLabels, saveRound, type AnswerStatus, type RoundState, type SavedRound } from './practiceRounds'
+import { answerLabels, bookmark, questionLabels, saveRound, type AnswerStatus, type RoundState, type SavedRound } from './practiceRounds'
 import type { PracticeCard } from './practiceSources'
 
-const props=defineProps<{ round: SavedRound; retrying?: boolean }>()
-const emit=defineEmits<{ settings: [records?: boolean]; again: [] }>()
+const props=defineProps<{ round: SavedRound }>()
+const emit=defineEmits<{ settings: [records?: boolean] }>()
 const session=useSession()
 const position=ref(props.round.state.position)
 const finished=ref(props.round.summary.submitted)
 const responses=ref({...props.round.state.responses})
 const statuses=ref({...props.round.state.statuses})
-type Panel = 'instructions' | 'answer' | 'overview' | 'analysis' | 'results'
-const panel=ref<Panel>(finished.value ? 'results' : 'answer')
-const showNavigator=ref(true)
 const showLayout=ref(false)
+const showSummary=ref(false)
+const focusMode=ref(false)
+const compact=window.matchMedia('(max-width: 760px)')
+const narrow=ref(compact.matches)
+const preferenceKey='practice-layout:'+session.user?.id
 const display=ref<'single'|'multiple'>('single')
-const questionList=ref<HTMLElement>()
 const layout=ref<'horizontal'|'vertical'>('horizontal')
-const split=ref(51)
-const examNav = [
-  { key:'instructions', label:'考生须知', icon:FileText },
-  { key:'answer', label:'答题页面', icon:SquarePen },
-  { key:'overview', label:'题目总览', icon:LayoutList },
-] as const
-const resultNav = [
-  { key:'analysis', label:'整体分析', icon:ChartNoAxesColumn },
-  { key:'results', label:'练习结果', icon:ClipboardCheck },
-] as const
-const panelHeadings: Record<Panel,string> = {
-  instructions:'practice-instructions-title', answer:'practice-question-title', overview:'practice-overview-round',
-  analysis:'practice-analysis-title', results:'practice-results-title',
+const columns=ref(2)
+const showNavigator=ref(!narrow.value)
+try {
+  const saved=JSON.parse(localStorage.getItem(preferenceKey)||'{}')
+  if (saved.display==='multiple') display.value='multiple'
+  if (saved.layout==='vertical') layout.value='vertical'
+  if ([1,2,3].includes(saved.columns)) columns.value=saved.columns
+  if (!narrow.value && typeof saved.navigator==='boolean') showNavigator.value=saved.navigator
+} catch { /* Defaults work when storage is unavailable. */ }
+watch([display,layout,columns,showNavigator],()=>{
+  try {
+    localStorage.setItem(preferenceKey,JSON.stringify({display:display.value,layout:layout.value,columns:columns.value,
+      navigator:narrow.value ? undefined : showNavigator.value}))
+  } catch { /* Layout remains usable for this session. */ }
+})
+function resize() {
+  narrow.value=compact.matches
+  showNavigator.value=!narrow.value
 }
-const overviewColumns = [
-  { key:'number', label:'序号' }, { key:'type', label:'题型' },
-  { key:'prompt', label:'题干' }, { key:'status', label:'作答状态' },
-]
-const overviewOrder=ref('number,asc')
-const overviewWidths=ref([76,126,270,108])
-const analysisColumns = [
-  { key:'label', label:'题型' }, { key:'total', label:'总题数' }, { key:'correct', label:'答对 / 认识' },
-  { key:'incorrect', label:'答错 / 不认识' }, { key:'revealed', label:'看过答案' }, { key:'unanswered', label:'未作答' },
-] as const
-const analysisOrder=ref('')
-const analysisWidths=ref([138,90,114,126,100,90])
+function escape(event:KeyboardEvent) {
+  if (event.key!=='Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return
+  if (narrow.value && showNavigator.value) showNavigator.value=false
+  else focusMode.value=false
+}
+onMounted(()=>{
+  compact.addEventListener('change',resize)
+  window.addEventListener('keydown',escape)
+  if (!finished.value && processed.value===questions.length) remember()
+  if (display.value==='multiple') scrollToCurrentQuestion()
+})
+onBeforeUnmount(()=>{
+  compact.removeEventListener('change',resize)
+  window.removeEventListener('keydown',escape)
+  flushDraft()
+})
+const questionList=ref<HTMLElement>()
+const split=ref(51)
+const notices=useNotices()
+const favorites=ref(new Set(props.round.favoriteQuestions ?? []))
+const marking=ref(new Set<number>())
+async function star(number:number) {
+  if (marking.value.has(number)) return
+  const active=favorites.value.has(number)
+  marking.value.add(number)
+  try {
+    await bookmark(props.round.summary.id,number,!active)
+    if (active) favorites.value.delete(number)
+    else favorites.value.add(number)
+  } catch(error) { notices.failed(error) }
+  finally { marking.value.delete(number) }
+}
 const learning=shallowRef<PracticeQuestion>()
 const learningFocus=shallowRef<HTMLElement>()
 const showLearning=ref(false)
@@ -68,7 +93,6 @@ const saveError=ref('')
 let revision=props.round.revision
 let pending: RoundState | undefined
 const questions=props.round.questions
-const immediate=props.round.summary.judgeMode==='IMMEDIATE'
 const listeningId=ref('')
 const listeningError=ref('')
 const speechRequest=shallowRef<AbortController>()
@@ -127,45 +151,65 @@ async function playQuestion(question:PracticeQuestion<PracticeCard>) {
   finally { if (speechRequest.value===request) speechRequest.value=undefined }
 }
 
-watch([position,panel,display],stopListening)
+watch([position,showSummary,display],stopListening)
 onBeforeUnmount(stopListening)
 const displayedQuestions=computed(() => display.value==='single' ? [{ question:questions[position.value], index:position.value }]
   : questions.map((question,index)=>({question,index})))
-const overviewRows=computed(() => sortTableRows(questions.map((question,index)=>({
-  question, index, number:index+1, type:questionLabels[question.mode], prompt:question.prompt,
-  status:answerLabels[statuses.value[question.id]] ?? '未作答',
-})),overviewOrder.value,(row,key)=>row[key as 'number'|'type'|'prompt'|'status']))
-const processed=computed(() => Object.keys(statuses.value).length)
-const unanswered=computed(() => questions.length-processed.value)
-const analysis=computed(() => Object.entries(questionLabels).map(([mode,label]) => {
-  const items=questions.filter(item=>item.mode===mode)
-  return {
-    label, total:items.length,
-    correct:items.filter(item=>['correct','known'].includes(statuses.value[item.id])).length,
-    incorrect:items.filter(item=>['incorrect','unknown'].includes(statuses.value[item.id])).length,
-    revealed:items.filter(item=>statuses.value[item.id]==='revealed').length,
-    unanswered:items.filter(item=>!statuses.value[item.id]).length,
+// Older rounds may have pending grades from the previous deferred mode.
+for (const question of questions) {
+  if (statuses.value[question.id]==='submitted') {
+    const answer=responses.value[question.id]
+    if (answer) statuses.value[question.id]=outcome(question,answer)
+    else delete statuses.value[question.id]
   }
-}).filter(item=>item.total))
-const analysisRows=computed(() => sortTableRows(analysis.value,analysisOrder.value,
-  (row,key)=>row[key as (typeof analysisColumns)[number]['key']]))
-const summary=computed(() => {
-  const totals = new Map<AnswerStatus,number>()
-  for (const state of Object.values(statuses.value)) totals.set(state,(totals.get(state) ?? 0)+1)
-  return [...Object.entries(answerLabels).filter(([key])=>key!=='submitted')
-    .map(([key,label])=>({label,count:totals.get(key as AnswerStatus) ?? 0})),
-  {label:'未作答',count:unanswered.value}].filter(item=>item.count>0)
+}
+const processed=computed(()=>questions.filter(q=>statuses.value[q.id]).length)
+const results=computed(()=>questions.map((q,index)=>({index,status:statuses.value[q.id]})))
+const stats=computed(()=>[
+  {label:'答对 / 认识',color:'var(--success)',items:results.value.filter(q=>q.status==='correct' || q.status==='known')},
+  {label:'答错 / 不认识',color:'var(--danger)',items:results.value.filter(q=>q.status==='incorrect' || q.status==='unknown')},
+  {label:'看过答案',color:'#c68a25',items:results.value.filter(q=>q.status==='revealed')},
+  {label:'未作答',color:'var(--border)',items:results.value.filter(q=>!q.status)},
+])
+const accuracy=computed(()=>{
+  const [right,wrong]=stats.value
+  const graded=right.items.length+wrong.items.length
+  return graded ? Math.round(right.items.length*100/graded)+'%' : '—'
 })
+const chart=computed(()=>{
+  let offset=0
+  return 'conic-gradient('+stats.value.map(part=>{
+    const start=offset
+    offset+=part.items.length*100/questions.length
+    return part.color+' '+start+'% '+offset+'%'
+  }).join(',')+')'
+})
+const types=computed(()=>[...new Set(questions.map(q=>labelFor(q)))].join('、'))
+function labelFor(question:PracticeQuestion) {
+  return question.mode==='listen-word' && question.item.english.includes(' ') ? '听短语写短语' : questionLabels[question.mode]
+}
 const instructions = {
   'en-zh':'选择最匹配的中文意思。',
   'zh-en':'选择最匹配的英文。',
   fill:'根据中文和首字母，输入完整英文。',
   self:'先回想这段英文的意思，再判断自己是否认识。',
-  'listen-word':'播放发音后，输入听到的英文单词。',
+  'listen-word':'播放发音后，输入听到的英文。',
   'listen-line':'播放字幕对应的原声，按听到的顺序写出台词。大小写和句末标点不影响判题。',
 }
 
-function remember(complete = false) {
+let draftTimer=0
+function flushDraft() {
+  if(!draftTimer) return
+  clearTimeout(draftTimer)
+  draftTimer=0
+  if (!finished.value && !finishing.value) remember()
+}
+function remember() {
+  clearTimeout(draftTimer)
+  draftTimer=0
+  if (finished.value || finishing.value) return
+  const complete=processed.value===questions.length
+  finishing.value=complete
   pending={position:position.value,responses:{...responses.value},statuses:{...statuses.value},finished:complete}
   void persist()
 }
@@ -182,22 +226,12 @@ async function persist() {
       if (saved.summary.submitted) {
         finished.value=true
         finishing.value=false
-        openPanel('results')
+        stopListening()
       }
     }
   } catch(error) {
     saveError.value=errorText(error)
   } finally { writing.value=false }
-}
-function openPanel(target: Panel) {
-  panel.value=target
-  void nextTick(()=>{
-    const heading=document.getElementById(panelHeadings[target])
-    if (target==='answer' && display.value==='multiple') {
-      heading?.focus({preventScroll:true})
-      scrollToCurrentQuestion()
-    } else heading?.focus()
-  })
 }
 function scrollToCurrentQuestion() {
   const list=questionList.value
@@ -205,15 +239,20 @@ function scrollToCurrentQuestion() {
   if (!list || !current) return
   list.scrollTop+=current.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientTop
 }
-watch(display, mode=>{
-  if (mode==='multiple') scrollToCurrentQuestion()
+watch([display,columns], ()=>{
+  if (display.value==='multiple') scrollToCurrentQuestion()
 }, {flush:'post'})
-function goTo(index: number) {
+function goTo(index:number) {
   if (finishing.value || index<0 || index>=questions.length) return
+  if (narrow.value) showNavigator.value=false
+  showSummary.value=false
   const changed=position.value!==index
   position.value=index
-  openPanel('answer')
-  if (changed && !finished.value) remember()
+  void nextTick(()=>{
+    document.getElementById('practice-question-title')?.focus({preventScroll:true})
+    if(display.value==='multiple') scrollToCurrentQuestion()
+  })
+  if(changed && !finished.value) remember()
 }
 function outcome(item: PracticeQuestion, value: string): AnswerStatus {
   if (item.mode==='self') return value==='known' ? 'known' : 'unknown'
@@ -225,24 +264,24 @@ function showAnswer(item: PracticeQuestion) {
 }
 function draft(item: PracticeQuestion, value: string) {
   if (responses.value[item.id]===value) return
-  if (statuses.value[item.id]==='submitted') delete statuses.value[item.id]
   responses.value[item.id]=value
+  clearTimeout(draftTimer)
+  draftTimer=window.setTimeout(flushDraft,500)
 }
 function grade(index: number, answer: string) {
   const item=questions[index]
   if (finishing.value || showAnswer(item) || !answer.trim()) return
   position.value=index
   responses.value[item.id]=answer
-  const result=immediate ? outcome(item,answer) : 'submitted'
+  const result=outcome(item,answer)
   statuses.value[item.id]=result
   if (isListeningMode(item.mode)) stopListening()
   remember()
-  if (result==='unknown' || result==='incorrect' && !isListeningMode(item.mode)) openLearning(item)
 }
 function openLearning(item: PracticeQuestion) {
   learning.value=item
   void nextTick(()=>{
-    learningFocus.value=document.getElementById(panelHeadings.answer) ?? undefined
+    learningFocus.value=document.getElementById('practice-question-title') ?? undefined
   })
   showLearning.value=true
 }
@@ -252,14 +291,6 @@ function reveal(index: number) {
   position.value=index
   statuses.value[item.id]='revealed'
   remember()
-}
-function finish() {
-  if (writing.value || saveError.value || finished.value) return
-  finishing.value=true
-  for (const item of questions) {
-    if (statuses.value[item.id]==='submitted') statuses.value[item.id]=outcome(item,responses.value[item.id])
-  }
-  remember(true)
 }
 function updateSplit(value: number) {
   split.value=Math.min(70,Math.max(30,Math.round(value)))
@@ -280,185 +311,98 @@ function splitKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section class="practice-exam" :class="{'has-question-list':panel==='answer' && display==='multiple'}" aria-label="正式答题">
-    <nav class="exam-navigation" aria-label="自我检测导航">
-      <button v-for="item in examNav" :key="item.key" type="button" :aria-current="panel===item.key ? 'page' : undefined"
-        :disabled="finishing" @click="item.key==='answer' ? goTo(position) : openPanel(item.key)">
-        <component :is="item.icon" :size="17" aria-hidden="true" /> {{ item.label }}
+  <section class="practice-exam" :class="{'is-focus':focusMode}" aria-label="正式答题">
+    <header class="exam-toolbar">
+      <div class="tools">
+        <UiButton variant="icon" :title="focusMode ? '退出专注模式' : '全屏专注'" :aria-label="focusMode ? '退出专注模式' : '全屏专注'"
+          :aria-pressed="focusMode" @click="focusMode=!focusMode"><component :is="focusMode ? Minimize : Maximize" :size="17"/></UiButton>
+        <UiButton variant="icon" title="答题布局" aria-label="答题布局" @click="showLayout=true"><PanelsTopLeft :size="18"/></UiButton>
+      </div>
+      <div class="exam-label">
+        <h1 :title="round.summary.title">{{ round.summary.title }}</h1>
+        <span class="muted">{{ finished ? '已完成' : '已作答' }} {{ processed }} / {{ questions.length }}</span>
+      </div>
+      <UiButton class="summary-trigger" variant="icon" title="自测概要" aria-label="自测概要" @click="showSummary=true"><ChartNoAxesColumn :size="19"/></UiButton>
+      <div class="completion-bar" aria-hidden="true"><div :style="{width:(processed/questions.length*100)+'%'}"/></div>
+    </header>
+    <div v-if="saveError" class="exam-notice error-text" role="alert">{{ saveError }}
+      <UiButton variant="ghost" size="small" @click="persist">重试保存</UiButton>
+      <UiButton variant="ghost" size="small" @click="emit('settings',true)">返回抽题记录</UiButton>
+    </div>
+    <span v-if="writing" role="status" class="sr-only">正在保存作答…</span>
+    <div class="exam-content" :class="{expanded:showNavigator}">
+      <button v-if="narrow && showNavigator" class="shade" aria-label="关闭题号面板" @click="showNavigator=false"/>
+      <PracticeQuestionNavigator v-show="showNavigator" id="practice-numbers" :questions="questions" :position="position"
+        :statuses="statuses" :favorites="favorites" @navigate="goTo" />
+      <button class="fold" :aria-label="showNavigator ? '收起题号栏' : '展开题号栏'" :title="showNavigator ? '收起题号栏' : '展开题号栏'"
+        :aria-expanded="showNavigator" aria-controls="practice-numbers" @click="showNavigator=!showNavigator">
+        <component :is="showNavigator ? ChevronLeft : ChevronRight" :size="15"/>
       </button>
-      <template v-if="finished">
-        <button v-for="item in resultNav" :key="item.key" type="button" :aria-current="panel===item.key ? 'page' : undefined"
-          @click="openPanel(item.key)">
-          <component :is="item.icon" :size="17" aria-hidden="true" /> {{ item.label }}
-        </button>
-      </template>
-    </nav>
-
-    <div class="exam-main">
-      <header class="exam-toolbar">
-        <div class="exam-toolbar-left">
-          <UiButton :disabled="writing || finishing || !!saveError" @click="emit('settings')"><ArrowLeft :size="16" /> 返回设置</UiButton>
-          <UiButton v-if="panel==='answer'" title="设置答题布局" @click="showLayout=true"><Settings2 :size="16" /> 答题布局</UiButton>
-        </div>
-        <div class="exam-label">
-          <h1>{{ round.summary.title }}</h1>
-          <span class="muted">{{ finished ? '已完成' : immediate ? '边做边判题' : '提交后判题' }} · 已处理 {{ processed }} / {{ questions.length }} 题</span>
-        </div>
-        <div class="exam-toolbar-actions">
-          <template v-if="panel==='answer'">
-            <UiButton :disabled="position===0 || finishing" @click="goTo(position-1)">上一题</UiButton>
-            <UiButton :variant="position+1<questions.length ? 'primary' : 'default'" :disabled="position+1===questions.length || finishing"
-              @click="goTo(position+1)">下一题</UiButton>
-            <UiButton v-if="!finished" :variant="position+1===questions.length ? 'primary' : 'default'" :disabled="finishing"
-              @click="openPanel('overview')">结束练习</UiButton>
-          </template>
-          <template v-else-if="panel==='overview' && !finished">
-            <UiButton :disabled="finishing" @click="goTo(position)">继续答题</UiButton>
-            <UiButton variant="primary" :disabled="writing || finishing || !!saveError" @click="finish">提交练习</UiButton>
-          </template>
-          <UiButton v-else-if="panel==='instructions'" variant="primary" :disabled="finishing" @click="goTo(position)">
-            {{ finished ? '回顾答题' : '继续答题' }} <ArrowRight :size="15" />
-          </UiButton>
-        </div>
-      </header>
-
-      <div v-if="saveError" class="exam-notice error-text" role="alert">{{ saveError }}
-        <UiButton variant="ghost" size="small" @click="persist">重试保存</UiButton>
-        <UiButton variant="ghost" size="small" @click="emit('settings',true)">返回抽题记录</UiButton>
-      </div>
-      <span v-if="writing" class="sr-only" role="status">正在保存作答…</span>
-
-      <section v-if="panel==='instructions'" class="exam-document" aria-labelledby="practice-instructions-title">
-        <h2 id="practice-instructions-title" tabindex="-1">考生须知</h2>
-        <dl class="exam-rules">
-          <div><dt>本轮题量</dt><dd>{{ questions.length }} 题<span v-if="questions.length<round.summary.requested" class="muted">（设定 {{ round.summary.requested }} 题）</span></dd></div>
-          <div><dt>题型</dt><dd>{{ analysis.map(item=>item.label+' '+item.total+' 题').join('、') }}</dd></div>
-          <div><dt>判题方式</dt><dd>{{ immediate ? '边做边判题。答错或选「不认识」时会打开学习提升。' : '提交练习后统一判题，提交前可返回修改已确认的答案。' }}</dd></div>
-          <div><dt>查看答案</dt><dd>提前查看答案的题目会记为「看过答案」。</dd></div>
-          <div><dt>作答记录</dt><dd>可以从自我检测的抽题记录继续未完成的练习。</dd></div>
-        </dl>
-      </section>
-
-      <section v-else-if="panel==='overview'" class="exam-overview fill-table-stack" aria-labelledby="practice-overview-round">
-        <div class="exam-section-heading">
-          <h2 id="practice-overview-round" tabindex="-1">题目总览</h2>
-          <p class="muted">共 {{ questions.length }} 题，{{ unanswered }} 题未作答。</p>
-        </div>
-        <div class="table-wrap fill-table-region" tabindex="0" role="region" aria-label="题目总览表格">
-          <table class="data-table workspace-table" :style="tableWidth(overviewWidths)">
-            <colgroup><col v-for="(width,index) in overviewWidths" :key="index" :style="{width:width+'px'}" /></colgroup>
-            <thead><tr>
-              <TableHead v-for="(column,index) in overviewColumns" :key="column.key" :label="column.label" :column="column.key"
-                :order="overviewOrder" :width="overviewWidths[index]" @sort="overviewOrder=$event" @resize="overviewWidths[index]=$event" />
-            </tr></thead>
-            <tbody><tr v-for="row in overviewRows" :key="row.question.id">
-              <td>{{ row.number }}</td>
-              <td>{{ row.type }}</td>
-              <td><button type="button" class="bare-link exam-table-question" :disabled="finishing" @click="goTo(row.index)">{{ row.prompt }}</button></td>
-              <td><span class="exam-table-status" :data-status="statuses[row.question.id]">{{ row.status }}</span></td>
-            </tr></tbody>
-          </table>
-        </div>
-      </section>
-
-      <div v-else-if="panel==='answer'" class="exam-content" :class="{'with-navigator':showNavigator}">
-        <PracticeQuestionNavigator v-if="showNavigator" :questions="questions" :position="position" :statuses="statuses" @navigate="goTo" />
-        <div ref="questionList" class="exam-questions" :class="{'exam-multiple':display==='multiple'}"
-          :role="display==='multiple' ? 'region' : undefined" :aria-label="display==='multiple' ? '题目列表' : undefined">
-          <section v-for="{question,index} in displayedQuestions" :key="question.id" class="exam-split"
-            :class="display==='multiple' ? 'exam-inline' : 'exam-'+layout"
-            :style="display==='single' ? { '--exam-split':split+'%' } : undefined"
-            :data-current-question="index===position ? '' : undefined"
-            :aria-labelledby="index===position ? 'practice-question-title' : 'practice-question-'+index">
-            <div class="exam-question-pane">
-              <div v-if="display==='single'" class="exam-pane-title"><h2>题目描述</h2><span class="muted">第 {{ index+1 }} / {{ questions.length }} 题 · {{ questionLabels[question.mode] }}</span></div>
-              <h3 :id="index===position ? 'practice-question-title' : 'practice-question-'+index" class="practice-prompt" tabindex="-1">
-                <span v-if="display==='multiple'" class="exam-question-number">{{ index+1 }}.</span>
-                {{ display==='multiple' ? ' ' : '' }}<span :lang="question.mode==='en-zh' || question.mode==='self' ? 'en' : 'zh-CN'">{{ question.prompt }}</span>
-              </h3>
-              <p class="exam-question-instruction muted">{{ instructions[question.mode] }}</p>
-              <div v-if="isListeningMode(question.mode)" class="practice-listening">
-                <UiButton :disabled="question.mode==='listen-word' && pronunciationBusy && !playingQuestion(question.id)"
-                  @click="playQuestion(question)">
-                  <Square v-if="playingQuestion(question.id)" :size="16" aria-hidden="true" />
-                  <Volume2 v-else :size="17" aria-hidden="true" />
-                  {{ playingQuestion(question.id) ? '停止播放' : question.mode==='listen-word' ? '播放发音' : '播放原声' }}
-                </UiButton>
-                <p v-if="listeningId===question.id && listeningError" class="error-text" role="alert">{{ listeningError }}</p>
-              </div>
-              <p v-if="index===0 && questions.length<round.summary.requested" class="exam-question-instruction muted">本轮共抽到 {{ questions.length }} 题，设定 {{ round.summary.requested }} 题。</p>
-            </div>
-
-            <div v-if="display==='single'" class="exam-splitter" role="separator" tabindex="0"
-              :aria-orientation="layout==='horizontal' ? 'vertical' : 'horizontal'" aria-label="调整题目和答题卡的比例"
-              :aria-valuenow="split" aria-valuemin="30" aria-valuemax="70"
-              @pointerdown.left.prevent="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
-              @pointermove="moveSplit" @keydown="splitKey" @dblclick="split=51" />
-
-            <div class="exam-answer-pane">
-              <PracticeAnswerSheet :model-value="responses[question.id] ?? ''" :question="question" :status="statuses[question.id]" :show-answer="showAnswer(question)"
-                :disabled="showAnswer(question) || finishing" @update:model-value="draft(question,$event)" @submit="grade(index,$event)">
-                <UiButton v-if="!finished" variant="ghost" :disabled="showAnswer(question) || finishing" @click="reveal(index)"><Eye :size="16" /> 查看答案</UiButton>
-              </PracticeAnswerSheet>
-              <p v-if="statuses[question.id]==='submitted'" class="exam-question-instruction muted">已记录本题答案，提交练习后查看判题结果。</p>
-              <div v-if="showAnswer(question)" class="practice-answer" role="status" :data-status="statuses[question.id]">
-                <strong class="practice-answer-status">{{ statuses[question.id] && statuses[question.id]!=='revealed' ? answerLabels[statuses[question.id]] : '参考答案' }}</strong>
-                <template v-if="isListeningMode(question.mode)">
-                  <p v-if="responses[question.id] && statuses[question.id]==='incorrect'">你的答案 <span lang="en" class="listening-incorrect">{{ responses[question.id] }}</span></p>
-                  <p>参考答案 <strong lang="en" class="listening-reference">{{ question.item.english }}</strong></p>
-                </template>
-                <div v-else lang="en">{{ question.item.english }}</div>
-                <p v-if="question.item.chinese" lang="zh-CN">{{ question.item.chinese }}</p>
-                <div class="practice-answer-actions">
-                  <RouterLink v-if="question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
-                    {{ question.item.origin.videoTitle }}<template v-if="question.item.origin.startMs != null"> · {{ timestamp(question.item.origin.startMs) }}</template>
-                  </RouterLink>
-                  <UiButton v-if="statuses[question.id]==='incorrect' || statuses[question.id]==='unknown'" variant="ghost" size="small" @click="openLearning(question)">学习提升</UiButton>
-                </div>
+      <div ref="questionList" class="exam-questions" :class="{'exam-multiple':display==='multiple'}"
+        :style="{'--columns':columns}" role="region" :aria-label="display==='multiple' ? '题目列表' : '当前试题'">
+        <section v-for="{question,index} in displayedQuestions" :key="question.id" class="exam-split"
+          :class="display==='multiple' ? 'exam-inline' : 'exam-'+layout"
+          :style="display==='single' ? { '--exam-split':split+'%' } : undefined"
+          :data-current-question="index===position ? '' : undefined"
+          :aria-labelledby="index===position ? 'practice-question-title' : 'practice-question-'+index">
+          <div class="exam-question-pane">
+            <div class="question-head">
+              <span>第 {{index+1}} 题 · {{labelFor(question)}}</span>
+              <UiButton variant="icon" :aria-pressed="favorites.has(index+1)" :disabled="marking.has(index+1)"
+                :aria-label="(favorites.has(index+1) ? '取消收藏第 ' : '收藏第 ')+(index+1)+' 题'"
+                :title="favorites.has(index+1) ? '取消收藏试题' : '收藏试题'" @click="star(index+1)">
+                <Star :size="16" :class="{gold:favorites.has(index+1)}" :fill="favorites.has(index+1)?'currentColor':'none'"/>
+              </UiButton>
+              <div v-if="display==='single'" class="arrows">
+                <UiButton variant="icon" aria-label="上一题" title="上一题" :disabled="position===0 || finishing" @click="goTo(position-1)"><ChevronLeft :size="18"/></UiButton>
+                <UiButton variant="icon" aria-label="下一题" title="下一题" :disabled="position===questions.length-1 || finishing" @click="goTo(position+1)"><ChevronRight :size="18"/></UiButton>
               </div>
             </div>
-          </section>
-        </div>
-      </div>
-
-      <section v-else-if="panel==='analysis'" class="exam-overview fill-table-stack" aria-labelledby="practice-analysis-title">
-        <div class="exam-section-heading"><h2 id="practice-analysis-title" tabindex="-1">整体分析</h2></div>
-        <div class="table-wrap fill-table-region" tabindex="0" role="region" aria-label="题型作答统计">
-          <table class="data-table workspace-table" :style="tableWidth(analysisWidths)">
-            <colgroup><col v-for="(width,index) in analysisWidths" :key="index" :style="{width:width+'px'}" /></colgroup>
-            <thead><tr>
-              <TableHead v-for="(column,index) in analysisColumns" :key="column.key" :label="column.label" :column="column.key"
-                :order="analysisOrder" :width="analysisWidths[index]" @sort="analysisOrder=$event" @resize="analysisWidths[index]=$event" />
-            </tr></thead>
-            <tbody><tr v-for="item in analysisRows" :key="item.label">
-              <th scope="row">{{ item.label }}</th><td>{{ item.total }}</td><td>{{ item.correct }}</td>
-              <td>{{ item.incorrect }}</td><td>{{ item.revealed }}</td><td>{{ item.unanswered }}</td>
-            </tr></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section v-else class="exam-document practice-results" aria-labelledby="practice-results-title">
-        <div class="practice-completion">
-          <CircleCheck :size="44" :stroke-width="1.5" aria-hidden="true" />
-          <h2 id="practice-results-title" tabindex="-1">练习小结</h2>
-          <p class="muted">本轮 {{ questions.length }} 题</p>
-          <dl class="practice-totals">
-            <div v-for="item in summary" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.count }}</dd></div>
-          </dl>
-          <UiButton variant="primary" :disabled="retrying" @click="emit('again')"><RotateCcw :size="16" /> 再练一次</UiButton>
-        </div>
-        <div class="practice-review-list">
-          <h3>回顾答案</h3>
-          <details v-for="(item,index) in questions" :key="item.id" class="practice-review">
-            <summary><span>{{ index+1 }}. {{ item.prompt }}</span><small class="exam-table-status" :data-status="statuses[item.id]">{{ answerLabels[statuses[item.id]] || '未作答' }}</small></summary>
-            <div><strong lang="en">{{ item.item.english }}</strong><p lang="zh-CN">{{ item.item.chinese }}</p>
-              <p v-if="responses[item.id] && statuses[item.id]==='incorrect'" class="muted">你的答案 · {{ responses[item.id] }}</p>
-              <RouterLink v-if="item.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+item.item.origin.videoId,query:{at:item.item.origin.startMs,track:item.item.origin.trackId}}">{{ item.item.origin.videoTitle }}</RouterLink>
+            <h3 :id="index===position ? 'practice-question-title' : 'practice-question-'+index" class="practice-prompt" tabindex="-1">
+              <span :lang="question.mode==='en-zh' || question.mode==='self' ? 'en' : 'zh-CN'">{{ question.prompt }}</span>
+            </h3>
+            <p class="exam-question-instruction muted">{{ instructions[question.mode] }}</p>
+            <div v-if="isListeningMode(question.mode)" class="practice-listening">
+              <UiButton :disabled="question.mode==='listen-word' && pronunciationBusy && !playingQuestion(question.id)"
+                @click="playQuestion(question)">
+                <Square v-if="playingQuestion(question.id)" :size="16" aria-hidden="true" />
+                <Volume2 v-else :size="17" aria-hidden="true" />
+                {{ playingQuestion(question.id) ? '停止播放' : question.mode==='listen-word' ? '播放发音' : '播放原声' }}
+              </UiButton>
+              <p v-if="listeningId===question.id && listeningError" class="error-text" role="alert">{{ listeningError }}</p>
             </div>
-          </details>
-        </div>
-      </section>
+            <p v-if="index===0 && questions.length<round.summary.requested" class="exam-question-instruction muted">本轮共抽到 {{ questions.length }} 题，设定 {{ round.summary.requested }} 题。</p>
+          </div>
+
+          <div v-if="display==='single'" class="exam-splitter" role="separator" tabindex="0"
+            :aria-orientation="layout==='horizontal' ? 'vertical' : 'horizontal'" aria-label="调整题目和答题卡的比例"
+            :aria-valuenow="split" aria-valuemin="30" aria-valuemax="70"
+            @pointerdown.left.prevent="($event.currentTarget as HTMLElement).setPointerCapture($event.pointerId)"
+            @pointermove="moveSplit" @keydown="splitKey" @dblclick="split=51" />
+
+          <div class="exam-answer-pane">
+            <PracticeAnswerSheet :model-value="responses[question.id] ?? ''" :question="question" :status="statuses[question.id]" :show-answer="showAnswer(question)"
+              :disabled="showAnswer(question) || finishing" @update:model-value="draft(question,$event)" @submit="grade(index,$event)">
+              <UiButton v-if="!showAnswer(question)" variant="ghost" :disabled="finishing" @click="reveal(index)"><Eye :size="16" /> 查看答案</UiButton>
+            </PracticeAnswerSheet>
+            <div v-if="showAnswer(question)" class="practice-answer" role="status" :data-status="statuses[question.id]">
+              <strong class="practice-answer-status">{{ statuses[question.id] && statuses[question.id]!=='revealed' ? answerLabels[statuses[question.id]] : '参考答案' }}</strong>
+              <template v-if="isListeningMode(question.mode)">
+                <p v-if="responses[question.id] && statuses[question.id]==='incorrect'">你的答案 <span lang="en" class="listening-incorrect">{{ responses[question.id] }}</span></p>
+                <p>参考答案 <strong lang="en" class="listening-reference">{{ question.item.english }}</strong></p>
+              </template>
+              <div v-else lang="en">{{ question.item.english }}</div>
+              <p v-if="question.item.chinese" lang="zh-CN">{{ question.item.chinese }}</p>
+              <div class="practice-answer-actions">
+                <RouterLink v-if="question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
+                  {{ question.item.origin.videoTitle }}<template v-if="question.item.origin.startMs != null"> · {{ timestamp(question.item.origin.startMs) }}</template>
+                </RouterLink>
+                <UiButton v-if="statuses[question.id]==='incorrect' || statuses[question.id]==='unknown'" variant="ghost" size="small" @click="openLearning(question)">学习提升</UiButton>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
   </section>
 
@@ -467,131 +411,144 @@ function splitKey(event: KeyboardEvent) {
     @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
 
   <UiDialog v-model="showLayout" title="答题布局">
-    <div class="exam-layout-options">
-      <div class="exam-layout-row"><span>题目展示</span><div class="segmented" role="group" aria-label="题目展示">
-        <button type="button" :class="{ selected:display==='single' }" :aria-pressed="display==='single'" @click="display='single'">单题</button>
-        <button type="button" :class="{ selected:display==='multiple' }" :aria-pressed="display==='multiple'" @click="display='multiple'">多题</button>
-      </div></div>
-      <div class="exam-layout-row"><span>布局方式</span><div class="segmented" role="group" aria-label="布局方式">
-        <button type="button" :class="{ selected:layout==='horizontal' }" :aria-pressed="layout==='horizontal'" :disabled="display!=='single'" @click="layout='horizontal'">横向</button>
-        <button type="button" :class="{ selected:layout==='vertical' }" :aria-pressed="layout==='vertical'" :disabled="display!=='single'" @click="layout='vertical'">纵向</button>
-      </div></div>
-      <label class="exam-layout-row"><span>显示题号侧栏</span><input v-model="showNavigator" type="checkbox" /></label>
+    <div class="layouts">
+      <div role="group" aria-label="题目展示" class="layout-group">
+        <button :aria-pressed="display==='single'" @click="display='single'">单题</button>
+        <button :aria-pressed="display==='multiple'" @click="display='multiple'">多题</button>
+      </div>
+      <div v-if="display==='single'" role="group" aria-label="单题布局" class="layout-group">
+        <button :aria-pressed="layout==='horizontal'" @click="layout='horizontal'"><Columns2 :size="22"/>左右</button>
+        <button :aria-pressed="layout==='vertical'" @click="layout='vertical'"><Rows2 :size="22"/>上下</button>
+      </div>
+      <div v-else role="group" aria-label="多题布局" class="layout-group">
+        <button v-for="(value,index) in ['单栏','双栏','三栏']" :key="value" :aria-pressed="columns===index+1" @click="columns=index+1">
+          <component :is="[Square,Columns2,Columns3][index]" :size="21"/>{{value}}
+        </button>
+      </div>
+      <small class="muted">窗口较窄时自动减少栏数。</small>
     </div>
+  </UiDialog>
+  <UiDialog v-model="showSummary" title="自测概要">
+    <div class="summary">
+      <h3>{{ round.summary.title }}</h3>
+      <p class="muted">{{types}} · 共 {{ questions.length }} 题<span v-if="round.summary.requested>questions.length">（计划 {{round.summary.requested}} 题）</span></p>
+      <div class="breakdown">
+        <div class="chart" :style="{background:chart}" role="img" :aria-label="'正确率 '+accuracy">
+          <div><strong>{{accuracy}}</strong><small class="muted">正确率</small></div>
+        </div>
+        <div class="totals">
+          <div v-for="part in stats" :key="part.label"><i :style="{background:part.color}"/>{{part.label}}<b>{{part.items.length}}</b></div>
+          <div><Star :size="13" class="gold" fill="currentColor"/>已收藏<b>{{ favorites.size }}</b></div>
+        </div>
+      </div>
+      <small class="muted">正确率只计算已判定的题目，认识计为答对。点击题号可以回顾。</small>
+      <div v-for="part in stats.filter(s=>s.items.length)" :key="part.label" class="review-group">
+        <span>{{part.label}}</span>
+        <div>
+          <button v-for="item in part.items" :key="item.index" :aria-label="'查看第 '+(item.index+1)+' 题'" @click="goTo(item.index)">
+            {{item.index+1}}<Star v-if="favorites.has(item.index+1)" class="gold" fill="currentColor" :size="10"/>
+          </button>
+        </div>
+      </div>
+    </div>
+    <template #footer>
+      <UiButton variant="ghost" :disabled="writing || !!saveError" @click="emit('settings',true)">抽题记录</UiButton>
+      <UiButton variant="ghost" :disabled="writing || !!saveError" @click="emit('settings')">新建自测</UiButton>
+      <UiButton variant="primary" @click="showSummary=false">{{ finished ? '回顾答题' : '继续答题' }}</UiButton>
+    </template>
   </UiDialog>
   <PracticeLearningDialog v-if="learning" v-model="showLearning" :item="learning.item" :response="responses[learning.id]" :fallback-focus="learningFocus" />
 </template>
 
 <style scoped>
-.practice-exam { width:100%; min-height:0; height:100%; display:grid; grid-template-columns:145px minmax(0,1fr); background:var(--page); }
-.exam-navigation { display:flex; flex-direction:column; gap:3px; border-right:1px solid var(--border); background:var(--sidebar); padding:12px 7px; }
-.exam-navigation button { display:flex; align-items:center; gap:9px; padding:12px 10px; text-align:left; white-space:nowrap; color:var(--muted); font-weight:550; border-radius:5px; }
-.exam-navigation button:hover { background:var(--hover); }
-.exam-navigation button[aria-current] { color:var(--accent-ink); background:var(--accent-wash); }
-.exam-main { display:flex; flex-direction:column; min-width:0; min-height:0; container-type:inline-size; }
-.exam-toolbar { display:grid; grid-template-columns:minmax(min-content,1fr) minmax(146px,auto) minmax(min-content,1fr); align-items:center; justify-items:center; gap:12px; min-height:76px; padding:12px 19px; border-bottom:1px solid var(--border); background:var(--surface); }
-.exam-toolbar-left,.exam-toolbar-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
-.exam-toolbar-left { justify-self:start; }
-.exam-toolbar-actions { justify-self:end; justify-content:flex-end; }
-.exam-toolbar :deep(button) { white-space:nowrap; }
-.exam-label { max-width:350px; text-align:center; overflow-wrap:anywhere; }
-.exam-label h1 { font-size:1.13rem; line-height:1.25; margin-bottom:2px; }
-.exam-label span { font-size:.82rem; }
-.exam-notice { padding:6px 16px; background:var(--surface); border-bottom:1px solid var(--border); }
-.exam-content { min-height:0; flex:1; display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:10px; }
-.exam-content.with-navigator { grid-template-columns:clamp(196px,23%,245px) minmax(0,1fr); }
-.exam-questions { min-height:0; min-width:0; display:grid; }
-.exam-questions.exam-multiple {
-  display:flex; flex-direction:column; overflow:auto; overscroll-behavior-y:contain;
-  background:var(--surface); border:1px solid var(--border);
-}
-.exam-split { min-height:0; min-width:0; display:grid; gap:0; }
-.exam-split.exam-horizontal { grid-template-columns:minmax(0,var(--exam-split)) 8px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
-.exam-split.exam-vertical { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,var(--exam-split)) 8px minmax(0,1fr); }
-.exam-split.exam-inline {
-  display:block; flex:none; padding:clamp(15px,2vw,26px); border-bottom:1px solid var(--border);
-}
-.exam-split.exam-inline:last-child { border-bottom:0; }
-.exam-inline[data-current-question] { box-shadow:inset 2px 0 var(--accent-fill); }
-.exam-question-pane,.exam-answer-pane { min-width:0; min-height:0; overflow:auto; background:var(--surface); border:1px solid var(--border); padding:clamp(12px,1.8vw,24px); }
-.exam-inline .exam-question-pane,.exam-inline .exam-answer-pane { overflow:visible; padding:0; border:0; background:transparent; }
+.practice-exam { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--surface); }
+.practice-exam.is-focus { position:fixed; inset:0; height:100dvh; z-index:30; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+:global(.workspace:has(.practice-exam.is-focus) .rail), :global(.workspace:has(.practice-exam.is-focus) .desktop-tabs) { visibility:hidden; }
+.exam-toolbar { position:relative; display:grid; grid-template-columns:78px minmax(0,1fr) 78px; align-items:center; padding:10px clamp(10px,2vw,26px); gap:8px; }
+.tools,.arrows,.question-head { display:flex; align-items:center; gap:4px; }
+.summary-trigger { justify-self:end; }
+.exam-label { text-align:center; min-width:0; }
+.exam-label h1 { font-size:1.03rem; line-height:1.45; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.exam-label span,.question-head { font-variant-numeric:tabular-nums; font-size:.8rem; color:var(--muted); }
+.completion-bar { position:absolute; inset:auto 0 0; height:2px; background:var(--border); }
+.completion-bar div { height:100%; background:var(--accent-fill); transition:width .18s; }
+.exam-notice { padding:8px 16px; }
+.exam-content { container-name:exam; container-type:inline-size; --nav:180px; min-height:0; flex:1; display:flex; position:relative; }
+.question-navigator { flex:0 0 var(--nav); width:var(--nav); }
+.fold { display:grid; place-items:center; position:absolute; top:50%; transform:translateY(-50%); left:0; height:56px; width:19px; border:1px solid var(--border); border-left:0; background:var(--surface); border-radius:0 9px 9px 0; z-index:3; color:var(--muted); }
+.expanded .fold { left:var(--nav); }
+.fold:hover { background:var(--soft); color:var(--text); }
+.exam-questions { flex:1; display:grid; grid-template-rows:minmax(0,1fr); min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; container-type:inline-size; padding-inline:20px 4px; }
+.exam-questions.exam-multiple { grid-template-rows:none; grid-auto-rows:max-content; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); align-content:start; padding:0 0 0 20px; }
+.exam-split { min-width:0; min-height:0; display:grid; background:var(--surface); }
+.exam-horizontal { grid-template-columns:minmax(0,var(--exam-split)) 8px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.exam-vertical { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,var(--exam-split)) 8px minmax(0,1fr); }
+.exam-inline { display:block; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:clamp(14px,1.5vw,24px); overflow-wrap:anywhere; }
+.exam-inline[data-current-question] { box-shadow:inset 0 2px var(--accent-fill); }
+.exam-question-pane,.exam-answer-pane { padding:clamp(15px,2.5vw,38px); min-height:0; min-width:0; overflow:auto; }
+.exam-inline .exam-question-pane,.exam-inline .exam-answer-pane { overflow:visible; padding:0; }
 .exam-inline .exam-answer-pane { margin-top:14px; }
-.exam-inline .practice-prompt { margin-top:0; font-size:clamp(1rem,1.45vw,1.23rem); }
-.exam-question-number { margin-inline-end:.5em; font-variant-numeric:tabular-nums; }
-.exam-pane-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding-bottom:11px; border-bottom:1px solid var(--border); }
-.exam-pane-title h2 { font-size:1.03rem; font-weight:650; }
-.exam-pane-title span { margin-left:auto; font-size:.78rem; }
-.exam-splitter { display:grid; place-items:center; border-radius:4px; touch-action:none; cursor:col-resize; }
-.exam-vertical .exam-splitter { cursor:row-resize; }
-.exam-splitter::after { content:''; width:2px; height:26px; border-radius:2px; background:var(--strong-border); }
-.exam-vertical .exam-splitter::after { width:26px; height:2px; }
-.exam-splitter:hover,.exam-splitter:focus-visible { background:var(--accent-wash); }
+.exam-inline .practice-prompt { margin-top:8px; font-size:1.1rem; }
+.question-head { min-height:36px; }
+.question-head > span { margin-right:3px; }
+.arrows { margin-left:auto; }
+.gold { color:#bc8118; }
+.exam-splitter { display:grid; place-items:center; touch-action:none; cursor:col-resize; background:linear-gradient(90deg,transparent 3px,var(--border) 3px 4px,transparent 4px); }
+.exam-vertical .exam-splitter { cursor:row-resize; background:linear-gradient(transparent 3px,var(--border) 3px 4px,transparent 4px); }
+.exam-splitter::after { content:''; width:3px; height:36px; border-radius:2px; background:var(--strong-border); }
+.exam-vertical .exam-splitter::after { width:36px; height:3px; }
 .exam-splitter:hover::after,.exam-splitter:focus-visible::after { background:var(--accent-fill); }
 .practice-prompt { font-size:clamp(1.16rem,1.65vw,1.63rem); line-height:1.55; white-space:pre-line; overflow-wrap:anywhere; margin:19px 0 7px; }
 .exam-question-instruction { font-size:.86rem; margin-top:8px; }
 .practice-answer { padding:12px; margin-top:15px; background:var(--soft); display:grid; gap:4px; white-space:pre-line; overflow-wrap:anywhere; }
-.practice-answer-status,.exam-table-status { font-size:.88rem; }
-[data-status='correct'] .practice-answer-status,[data-status='known'] .practice-answer-status,.exam-table-status:is([data-status='correct'],[data-status='known']) { color:var(--success); }
-[data-status='incorrect'] .practice-answer-status,[data-status='unknown'] .practice-answer-status,.exam-table-status:is([data-status='incorrect'],[data-status='unknown']) { color:var(--danger); }
+.practice-answer-status { font-size:.88rem; }
+[data-status='correct'] .practice-answer-status,[data-status='known'] .practice-answer-status { color:var(--success); }
+[data-status='incorrect'] .practice-answer-status,[data-status='unknown'] .practice-answer-status { color:var(--danger); }
 .practice-answer-actions { display:flex; flex-wrap:wrap; gap:7px; align-items:center; }
 .practice-listening { display:grid; justify-items:start; gap:7px; margin-top:14px; }
 .listening-incorrect { color:var(--danger); }
 .listening-reference { color:var(--success); }
 .practice-origin { font-size:.85rem; width:fit-content; }
-.exam-document,.exam-overview { min-height:0; flex:1; margin:10px; padding:clamp(14px,2vw,24px); border:1px solid var(--border); background:var(--surface); overflow:auto; }
-.exam-document h2,.exam-section-heading h2 { font-size:1.16rem; }
-.exam-document .table-wrap { margin-top:16px; }
-.exam-section-heading { padding-bottom:13px; }
-.exam-section-heading p { font-size:.86rem; margin-top:5px; }
-.exam-table-question { text-align:start; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.exam-rules { margin-top:16px; max-width:760px; }
-.exam-rules div { display:grid; gap:9px; grid-template-columns:105px minmax(0,1fr); border-top:1px solid var(--border); padding:12px 0; }
-.exam-rules dt { font-weight:650; }
-.exam-rules dd { margin:0; }
-.practice-completion { display:grid; justify-items:center; gap:8px; text-align:center; padding:clamp(16px,4vh,38px) 0 25px; }
-.practice-completion > svg { color:var(--success); margin-bottom:4px; }
-.practice-totals { display:flex; justify-content:center; flex-wrap:wrap; gap:1px; margin:5px 0 12px; }
-.practice-totals div { display:grid; min-width:86px; gap:4px; padding:9px 13px; background:var(--soft); }
-.practice-totals dt { color:var(--muted); font-size:.82rem; }
-.practice-totals dd { margin:0; font-weight:670; font-size:1.22rem; }
-.practice-review-list { max-width:960px; margin:0 auto; }
-.practice-review-list h3 { margin:0 0 8px; font-size:1.03rem; }
-.practice-review { border-top:1px solid var(--border); padding:10px 0; overflow-wrap:anywhere; }
-.practice-review summary small { margin-inline-start:8px; }
-.practice-review div { margin-top:6px; white-space:pre-line; }
-.exam-layout-options { display:grid; gap:12px; }
-.exam-layout-row { min-height:37px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.exam-layout-row .segmented button { min-width:56px; }
-@container (max-width:950px) {
-  .exam-toolbar { grid-template-columns:minmax(0,1fr) minmax(0,1fr); min-height:0; }
-  .exam-toolbar .exam-label { grid-area:1 / 1 / 2 / -1; }
-}
-@container (max-width:810px) {
-  .exam-split.exam-horizontal { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto; gap:8px; }
-  .exam-horizontal .exam-splitter { display:none; }
-  .exam-questions { overflow:auto; align-content:start; }
-}
-@media(max-width:740px) {
-  .practice-exam { display:flex; flex-direction:column; height:auto; min-height:100%; }
-  .practice-exam.has-question-list { height:100%; }
-  .has-question-list .exam-main { flex:1; }
-  .exam-navigation { flex-direction:row; overflow:auto; gap:2px; padding:4px; border-right:0; border-bottom:1px solid var(--border); }
-  .exam-navigation button { padding:9px 7px; font-size:.84rem; }
-  .exam-toolbar { padding:8px; gap:8px; }
-  .exam-toolbar-left,.exam-toolbar-actions { gap:4px; }
-  .exam-toolbar :deep(.ui-button) { min-height:32px; padding-inline:6px; font-size:.78rem; }
-  .exam-content.with-navigator { grid-template-columns:minmax(0,1fr); }
-  .has-question-list .exam-content { grid-template-rows:minmax(0,1fr); }
-  .has-question-list .exam-content.with-navigator { grid-template-rows:auto minmax(0,1fr); }
-  .exam-content { padding:6px; }
-  .exam-content > :first-child:not(.exam-questions) { max-height:210px; }
-  .exam-split.exam-vertical { grid-template-rows:auto auto; gap:8px; }
+.layouts { display:grid; gap:16px; }
+.layout-group { display:flex; gap:6px; padding:4px; background:var(--soft); border-radius:12px; }
+.layout-group button { flex:1; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:9px; padding:12px 4px; color:var(--muted); border-radius:9px; }
+.layout-group button[aria-pressed=true] { background:var(--surface); box-shadow:0 1px 5px #0002; color:var(--accent-ink); font-weight:650; }
+.summary { overflow-wrap:anywhere; }
+.summary p { font-size:.87rem; margin-top:5px; }
+.breakdown { padding:24px 0; display:flex; align-items:center; justify-content:space-evenly; flex-wrap:wrap; gap:20px; }
+.chart { border-radius:50%; display:grid; place-items:center; width:142px; aspect-ratio:1; }
+.chart > div { width:80%; aspect-ratio:1; border-radius:50%; background:var(--surface); display:grid; align-content:center; justify-items:center; }
+.chart strong { font-size:1.65rem; }
+.totals { display:grid; gap:9px; min-width:160px; }
+.totals div { display:flex; gap:10px; align-items:center; font-size:.88rem; }
+.totals i { border-radius:3px; width:12px; height:12px; }
+.totals b { margin-left:auto; }
+.review-group { border-top:1px solid var(--border); padding-top:13px; margin-top:15px; font-size:.87rem; }
+.review-group div { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+.review-group button { display:inline-flex; align-items:center; justify-content:center; gap:3px; padding:6px; min-width:32px; background:var(--soft); border-radius:6px; }
+.review-group button:hover { background:var(--accent-wash); }
+@container (max-width:670px) {
+  .exam-split:not(.exam-inline) { display:block; overflow:auto; }
   .exam-splitter { display:none; }
-  .exam-overview .table-wrap { max-height:60vh; }
+  .exam-answer-pane,.exam-question-pane { overflow:visible; padding:14px 12px; }
 }
-@media(max-width:440px) {
-  .exam-toolbar { grid-template-columns:minmax(0,1fr); justify-items:start; }
-  .exam-toolbar .exam-label { justify-self:center; }
-  .exam-toolbar-actions { justify-self:start; justify-content:flex-start; }
+@container exam (max-width:1120px) {
+  .expanded > .exam-questions.exam-multiple { grid-template-columns:repeat(min(2,var(--columns)),minmax(0,1fr)); }
+}
+@container exam (max-width:940px) {
+  .exam-questions.exam-multiple { grid-template-columns:repeat(min(2,var(--columns)),minmax(0,1fr)); }
+}
+@container exam (max-width:820px) {
+  .expanded > .exam-questions.exam-multiple { grid-template-columns:minmax(0,1fr); }
+}
+@container exam (max-width:640px) {
+  .exam-questions.exam-multiple { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:760px) {
+  .question-navigator { position:absolute; inset:0 auto 0 0; z-index:3; box-shadow:4px 0 16px #0001; }
+  .shade { position:absolute; inset:0; z-index:2; background:#0002; }
+  .exam-toolbar { grid-template-columns:70px minmax(0,1fr) 40px; padding:6px; }
+  .exam-label h1 { font-size:.94rem; }
+  .exam-content { --nav:192px; }
 }
 </style>

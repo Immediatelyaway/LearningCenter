@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { api, query } from '../../api/http'
 import type { Page } from '../../types/model'
 import type { PracticeMode, PracticeQuestion } from './practiceQuestions'
@@ -18,10 +19,13 @@ export interface RoundSummary {
   requested: number
   questionCount: number
   submitted: boolean
+  favorite?: boolean
   createdAt: string
   updatedAt: string
 }
-export interface RoundSettings extends PracticeScope {
+export type Material = 'WORDS' | 'PHRASES' | 'LINES'
+export interface RoundSettings extends Omit<PracticeScope,'sources'> {
+  sources: (PracticeScope['sources'][number] | Material)[]
   modes: PracticeMode[]
   quotas?: Partial<Record<PracticeMode, number>>
   includeLocalMedia?: boolean
@@ -32,9 +36,20 @@ export interface SavedRound {
   questions: PracticeQuestion<PracticeCard>[]
   state: RoundState
   revision: number
+  favoriteQuestions?: number[]
 }
 const rounds = '/practice/rounds'
-export const listRounds = (page: number, signal: AbortSignal, sort?: string) => api<Page<RoundSummary>>(rounds+query({page,sort}),{signal})
+export const listRounds = (page: number, signal: AbortSignal, sort?: string, favoritesOnly=false) =>
+  api<Page<RoundSummary>>(rounds+query({page,sort,favoritesOnly:favoritesOnly || undefined}),{signal})
+export const recordsChanged=ref(0)
+export async function bookmark(id:string,number:number,favorite:boolean) {
+  await api(rounds+'/'+id+'/bookmarks/'+number,{method:'PUT',body:{favorite}})
+  if (!number) recordsChanged.value++
+}
+export async function deleteRound(id:string) {
+  await api(rounds+'/'+id,{method:'DELETE'})
+  recordsChanged.value++
+}
 export const getRound = (id: string, signal: AbortSignal) => api<SavedRound>(rounds+'/'+id,{signal})
 export const createRound = (
   body: {title:string; judgeMode:JudgeMode; requested:number; settings:RoundSettings; questions:SavedRound['questions']},

@@ -40,7 +40,7 @@ test('module rails show paired menus and the plan menu refreshes after saving',a
 
   await rail.getByRole('link',{name:'自我检测',exact:true}).click()
   const practice=sidebar.getByRole('navigation',{name:'自我检测菜单',exact:true})
-  await expect(practice.getByRole('link')).toHaveText(['新建自测'])
+  await expect(practice.getByRole('link')).toHaveText(['新建自测','收藏自测'])
   await expect(page.getByRole('heading',{name:'创建自测',exact:true})).toHaveCSS('text-align','center')
   await expect(page.getByRole('button',{name:'抽题记录',exact:true})).toHaveCount(0)
   await page.goto('/practice?view=records')

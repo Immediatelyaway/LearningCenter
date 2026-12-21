@@ -240,8 +240,16 @@ test('workspace agent creates a playable IELTS round and a calendar plan after a
   await exam.getByRole('button',{name:'确认答案',exact:true}).click()
   await expect.poll(async () => (await data<SavedRound>('/practice/rounds/'+roundId)).state.responses[round.questions[0].id])
     .toBe(round.questions[0].answer)
-  await exam.getByRole('button',{name:'返回设置',exact:true}).click()
-  await expect(page.getByRole('checkbox',{name:'公共词库',exact:true})).toBeChecked()
+  await exam.getByRole('button',{name:'自测概要',exact:true}).click()
+  await page.getByRole('dialog',{name:'自测概要'}).getByRole('button',{name:'新建自测'}).click()
+  await expect(page.getByRole('radio',{name:'词汇',exact:true})).toBeChecked()
+  await page.getByText('抽题范围',{exact:true}).click()
+  await page.getByRole('button',{name:/^选择级别/}).click()
+  const levels=page.getByRole('dialog',{name:'选择级别'})
+  const clearLevels=levels.getByRole('button',{name:'清空',exact:true})
+  if (await clearLevels.isEnabled()) await clearLevels.click()
+  await levels.getByRole('checkbox',{name:'雅思',exact:true}).check()
+  await levels.getByRole('button',{name:/应用筛选/}).click()
   await page.getByRole('button',{name:'5 题',exact:true}).click()
   const manualDraw = page.waitForResponse(response => response.url().endsWith('/practice/rounds/draw')
     && response.request().method()==='POST')
@@ -362,7 +370,7 @@ test('video vocabulary self-test draws tagged words beyond the opening subtitle 
   const round = (await (await page.request.get('/api/v1/practice/rounds/'+id)).json()).data as SavedRound
   expect(round.settings).toMatchObject({sources:['VIDEO_WORDS'],videoIds:[video.id],levelCodes:['CET6','IELTS']})
   expect(round.summary.questionCount).toBe(3)
-  expect(round.questions.every(question=>question.item.origin?.videoId===video.id && Number(question.item.origin.startMs)>=8000)).toBe(true)
+  expect(round.questions.every(question=>question.item.origin?.videoId===video.id && Number(question.item.origin?.startMs)>=8000)).toBe(true)
 })
 
 test('pasted subtitle batches match prior attachments, preserve existing tracks and show skipped files',async ({page},info)=>{

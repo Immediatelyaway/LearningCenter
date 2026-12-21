@@ -61,14 +61,14 @@ test('new accounts can save the quick setup and reuse learning preferences', asy
   await page.getByRole('checkbox',{name:'从上次位置继续播放',exact:true}).uncheck()
   await page.getByRole('button',{name:'保存学习偏好',exact:true}).click()
   await page.getByRole('spinbutton',{name:'默认题数',exact:true}).fill('18')
-  await select(page,'默认判题方式','提交后判题')
   await page.getByRole('button',{name:'保存自测默认设置',exact:true}).click()
   await expect.poll(async()=> (await accountPreferences(page)).preferences).toMatchObject({
-    playbackVolume:30, resumePlayback:false, practiceQuestionCount:18, practiceJudgeMode:'AFTER_SUBMIT',
+    playbackVolume:30, resumePlayback:false, practiceQuestionCount:18,
   })
   await page.getByRole('navigation',{ name:'主导航', exact:true }).getByRole('link',{ name:'自我检测', exact:true }).click()
   await expect(page.getByRole('spinbutton',{name:'题目数量',exact:true})).toHaveValue('18')
-  await expect(page.getByRole('radio',{name:'提交后判题',exact:true})).toBeChecked()
+  await expect(page.getByText('判题方式')).toHaveCount(0)
+  await page.getByText('抽题范围',{exact:true}).click()
   await page.getByRole('button',{name:/^选择级别/}).click()
   const levels=page.getByRole('dialog',{name:'选择级别',exact:true})
   await expect(levels.getByRole('checkbox',{name:/六级/})).toBeChecked()

@@ -130,7 +130,6 @@ onMounted(() => { void api<{accountEmail:boolean}>('/auth/capabilities').then(re
         <form class="form-stack" @submit.prevent="save({preferences:{...practice}},true)">
           <div class="form-columns">
             <label>默认题数<input v-model.number="practice.practiceQuestionCount" type="number" min="1" max="100" required /></label>
-            <label>默认判题方式<UiSelect v-model="practice.practiceJudgeMode"><option value="IMMEDIATE">边做边判题</option><option value="AFTER_SUBMIT">提交后判题</option></UiSelect></label>
           </div>
           <div class="dialog-footer"><UiButton type="submit" variant="primary">保存自测默认设置</UiButton></div>
         </form>

@@ -24,9 +24,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PracticeRoundService {
+    private static final String FAVORITE = "EXISTS (SELECT 1 FROM practice_bookmark b WHERE b.round_id=practice_round.id AND b.question_no=0)";
     private static final String SUMMARY = """
-            id,title,judge_mode,requested,question_count,submitted,created_at,updated_at
-            """;
+            id,title,judge_mode,requested,question_count,submitted,created_at,updated_at,
+            """ + FAVORITE + " AS favorite";
     private static final Set<String> STATUSES = Set.of("correct", "incorrect", "known", "unknown", "revealed", "submitted");
     private final JdbcClient db;
     private final ObjectMapper json;
@@ -37,14 +38,36 @@ public class PracticeRoundService {
     }
 
     public Page list(long user, int page, String sort) {
+        return list(user, page, sort, false);
+    }
+
+    public Page list(long user, int page, String sort, boolean favoritesOnly) {
+        String filter = " FROM practice_round WHERE user_id=:user" + (favoritesOnly ? " AND " + FAVORITE : "");
         var order = TableOrder.by(sort, Map.of("title", "title", "count", "question_count", "judge", "judge_mode",
                 "created", "created_at", "status", "submitted"), "updated_at DESC,id DESC", "id DESC");
-        var items = db.sql("SELECT " + SUMMARY + " FROM practice_round WHERE user_id=:user ORDER BY " + order + " LIMIT 20 OFFSET :offset")
+        var items = db.sql("SELECT " + SUMMARY + filter + " ORDER BY " + order + " LIMIT 20 OFFSET :offset")
                 .param("user", user).param("offset", (Math.max(1L, page) - 1) * 20)
                 .query((rs, row) -> summary(rs)).list();
-        var total = db.sql("SELECT COUNT(*) FROM practice_round WHERE user_id=:user")
+        var total = db.sql("SELECT COUNT(*)" + filter)
                 .param("user", user).query(Long.class).single();
         return new Page(items, total);
+    }
+
+    // Bookmarks remain editable after completion and never change the revision of an answer.
+    @Transactional
+    public void bookmark(long user, long id, int number, boolean favorite) {
+        int count = db.sql("SELECT question_count FROM practice_round WHERE id=? AND user_id=? FOR UPDATE")
+                .params(id, user).query(Integer.class).optional().orElseThrow(ApiException::notFound);
+        if (number < 0 || number > count) throw invalid();
+        db.sql(favorite ? "INSERT IGNORE INTO practice_bookmark(round_id,question_no) VALUES (?,?)"
+                : "DELETE FROM practice_bookmark WHERE round_id=? AND question_no=?").params(id, number).update();
+    }
+
+    @Transactional
+    public void delete(long user, long id) {
+        if (db.sql("DELETE FROM practice_round WHERE id=? AND user_id=?").params(id,user).update() == 0) {
+            throw ApiException.notFound();
+        }
     }
 
     @Transactional
@@ -128,16 +151,20 @@ public class PracticeRoundService {
     }
 
     private Round find(long user, long id) {
+        var favorites = db.sql("""
+                SELECT b.question_no FROM practice_bookmark b JOIN practice_round r ON r.id=b.round_id
+                WHERE b.round_id=? AND r.user_id=? AND b.question_no>0 ORDER BY b.question_no
+                """).params(id,user).query(Integer.class).list();
         return db.sql("SELECT " + SUMMARY + ", settings,questions,state,revision FROM practice_round WHERE id=:id AND user_id=:user")
                 .param("id", id).param("user", user).query((rs, row) -> new Round(summary(rs),
-                        document(rs, "settings"), document(rs, "questions"), document(rs, "state"), rs.getInt("revision")))
+                        document(rs, "settings"), document(rs, "questions"), document(rs, "state"), rs.getInt("revision"), favorites))
                 .optional().orElseThrow(ApiException::notFound);
     }
 
     private Summary summary(ResultSet rs) throws SQLException {
         return new Summary(rs.getString("id"), rs.getString("title"), rs.getString("judge_mode"),
                 rs.getInt("requested"), rs.getInt("question_count"), rs.getBoolean("submitted"),
-                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), rs.getBoolean("favorite"));
     }
 
     private JsonNode document(ResultSet rs, String field) throws SQLException {

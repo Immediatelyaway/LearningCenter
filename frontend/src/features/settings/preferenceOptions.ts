@@ -31,7 +31,6 @@ export function practiceDefaults(values: Record<string, unknown>) {
   const count = typeof values.practiceQuestionCount==='number' ? values.practiceQuestionCount : 10
   return {
     practiceQuestionCount: Number.isInteger(count) && count>=1 && count<=100 ? count : 10,
-    practiceJudgeMode: values.practiceJudgeMode === 'AFTER_SUBMIT' ? 'AFTER_SUBMIT' as const : 'IMMEDIATE' as const,
   }
 }
 
