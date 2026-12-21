@@ -5,6 +5,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 from smoke import run
 
 service = Path(sys.argv[1]).resolve()
@@ -26,7 +27,10 @@ with tempfile.TemporaryDirectory(prefix='Lingua practice test ') as home:
         def draw(source, mode='self', scoped=False, only=False, topics=None, levels=None):
             settings = dict(sources=[source], modes=[mode], favoritesOnly=only, includeLocalMedia=True,
                             videoIds=[video['id']] if scoped else [], topicCodes=topics or [], levelCodes=levels or [])
-            result = call(base+'/draw', dict(title='自测20261221', judgeMode='IMMEDIATE', requested=5, settings=settings))
+            available = call(base+'/available', settings)
+            assert available['maximum']==min(available['total'],5000) and available['total']>0
+            result = call(base+'/draw', dict(title='自测20261221', judgeMode='IMMEDIATE',
+                          requested=min(available['maximum'],5), settings=settings))
             assert result['questions'] and all(q['mode']==mode for q in result['questions'])
             return result
 
@@ -54,6 +58,42 @@ with tempfile.TemporaryDirectory(prefix='Lingua practice test ') as home:
         record = draw('PHRASES','zh-en')
         assert len(material(record)) == 5
         print('PASS video phrases, word level and phrase filters')
+        mixed = dict(sources=['WORDS','PHRASES','LINES'], modes=['self','fill','listen-line','listen-word'],
+                     videoIds=[], topicCodes=[], levelCodes=[], favoritesOnly=True, includeLocalMedia=True)
+        available = call(base+'/available', mixed)
+        assert available == dict(total=5, maximum=5), available
+        payload = dict(title='跨来源', requested=5, settings=mixed, judgeMode='IMMEDIATE')
+        call(base+'/draw', dict(payload, requested=6), status=400)
+        sample = call(base+'/draw',payload)
+        assert len(material(sample))==5 and len({q['mode'] for q in sample['questions']})>=3
+        print('PASS distinct mixed count and limit')
+        public = dict(mixed, sources=['WORDS','PHRASES'], modes=['en-zh','fill','self','listen-word'], favoritesOnly=False)
+        available = call(base+'/available', public)
+        assert available['total']>5000 and available['maximum']==5000, available
+        print('Public material count',available)
+        call(base+'/draw', dict(payload, settings=public,requested=5001), status=400)
+        large = call(base+'/draw', dict(payload,title='五千题', settings=public,requested=5000))
+        assert len(material(large)) == 5000
+        assert {q['mode'] for q in large['questions']} == set(public['modes'])
+        paper = base+'/'+large['summary']['id']
+        state = large['state']
+        for index,q in enumerate(large['questions']):
+            state['statuses'][q['id']] = 'incorrect' if index%2 else 'correct'
+            state['responses'][q['id']] = 'example answer ' * 5
+        state['position']=4999
+        state['finished']=True
+        updated=call(paper+'/progress',dict(revision=large['revision'],state=state),'PUT')
+        assert updated == {'revision':large['revision']+1,'submitted':True}
+        call(paper+'/bookmarks/5000', dict(favorite=True),'PUT')
+        results='/practice/results?q='+quote('五千题')
+        assert call(results+'&result=correct')['total']==2500
+        assert call(results+'&result=incorrect')['total']==2500
+        assert call(results+'&material=PHRASES')['total']>0
+        assert call(results+'&favorite=true')['items'][0]['number']==5000
+        call('/practice/results/'+large['summary']['id']+'/5000',method='DELETE')
+        assert call(results)['total']==4999
+        assert call(paper)['state']==state
+        print('PASS 5000 questions, progress, history filters and isolated removal')
         key = record['summary']['id']
         path = base+'/'+key
         for number in (0,1,1):
@@ -67,6 +107,9 @@ with tempfile.TemporaryDirectory(prefix='Lingua practice test ') as home:
         call(path+'/bookmarks/3', dict(favorite=True), 'PUT')
         call(path+'/bookmarks/1', dict(favorite=False), 'PUT')
     with run(service, runtime, home) as call:
+        assert call(results)['total']==4999
+        call(paper, method='DELETE')
+        assert call(results)['total']==0
         assert call(path)['favoriteQuestions'] == [3]
         assert [item['id'] for item in call(base+'?favoritesOnly=true')['items']] == [key]
         call(path, method='DELETE')

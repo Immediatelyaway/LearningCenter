@@ -31,8 +31,10 @@ public class PracticeRoundService {
     private static final Set<String> STATUSES = Set.of("correct", "incorrect", "known", "unknown", "revealed", "submitted");
     private final JdbcClient db;
     private final ObjectMapper json;
+    private final PracticeItems items;
 
-    public PracticeRoundService(JdbcClient db, ObjectMapper json) {
+    public PracticeRoundService(JdbcClient db, ObjectMapper json, PracticeItems items) {
+        this.items = items;
         this.db = db;
         this.json = json;
     }
@@ -74,11 +76,11 @@ public class PracticeRoundService {
     public Round create(long user, Create input) {
         if (input.title() == null || input.title().isBlank() || input.title().length() > 100
                 || !("IMMEDIATE".equals(input.judgeMode()) || "AFTER_SUBMIT".equals(input.judgeMode()))
-                || input.requested() < 1 || input.requested() > 100
+                || input.requested() < 1 || input.requested() > 5000
                 || input.settings() == null || input.questions() == null
                 || !input.settings().isObject() || input.settings().toString().length() > 32_000
                 || !input.questions().isArray() || input.questions().isEmpty() || input.questions().size() > input.requested()
-                || input.questions().toString().length() > 1_000_000) throw invalid();
+                || input.questions().toString().length() > 40_000_000) throw invalid();
         for (var field : List.of("sources", "videoIds", "topicCodes", "levelCodes", "modes")) {
             var values = input.settings().path(field);
             if (!values.isArray()) throw invalid();
@@ -111,7 +113,9 @@ public class PracticeRoundService {
                 .param("state", """
                         {"position":0,"responses":{},"statuses":{},"finished":false}
                         """).update(key, "id");
-        return find(user, Objects.requireNonNull(key.getKey()).longValue());
+        long id = Objects.requireNonNull(key.getKey()).longValue();
+        items.index(id, input.questions(), json.createObjectNode(), Instant.now());
+        return find(user, id);
     }
 
     public Round get(long user, long id) {
@@ -120,16 +124,26 @@ public class PracticeRoundService {
 
     @Transactional
     public Round save(long user, long id, Save input) {
-        var round = find(user, id);
+        progress(user, id, input);
+        return find(user, id);
+    }
+
+    public record Progress(int revision, boolean submitted) {}
+
+    @Transactional
+    public Progress progress(long user, long id, Save input) {
+        // Avoid reading or transmitting thousands of immutable questions on every answer.
+        var previous = db.sql("SELECT state FROM practice_round WHERE user_id=? AND id=? FOR UPDATE")
+                .params(user, id).query((rs,n) -> document(rs,"state")).optional().orElseThrow(ApiException::notFound);
+        var keys = items.keys(user, id);
         var state = input.state();
         var position = state.path("position");
         var finished = state.path("finished");
         if (!position.isIntegralNumber() || !position.canConvertToInt() || position.intValue() < 0
-                || position.intValue() >= round.summary().questionCount() || !finished.isBoolean()
+                || position.intValue() >= keys.size() || !finished.isBoolean()
                 || !state.path("responses").isObject() || !state.path("statuses").isObject()
-                || state.toString().length() > 450_000) throw invalid();
-        var ids = new HashSet<String>();
-        round.questions().forEach(question -> ids.add(question.get("id").asText()));
+                || state.toString().length() > 25_000_000) throw invalid();
+        var ids = new HashSet<>(keys);
         checkState(state.get("responses"), ids, false);
         checkState(state.get("statuses"), ids, true);
         if (db.sql("""
@@ -139,7 +153,8 @@ public class PracticeRoundService {
                 .param("id", id).param("user", user).param("revision", input.revision()).update() == 0) {
             throw ApiException.conflict("PRACTICE_CHANGED", "本轮练习已提交或在其他页面更新，请从抽题记录重新打开。");
         }
-        return find(user, id);
+        items.update(id, keys, previous, state);
+        return new Progress(input.revision()+1, finished.booleanValue());
     }
 
     private void checkState(JsonNode values, Set<String> ids, boolean statuses) {

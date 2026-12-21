@@ -166,8 +166,11 @@ test('desktop listening streams linked media through the local playback bridge',
   const playback=await data<{url:string|null;downloadUrl:string|null}>(await page.request.get(`/api/v1/videos/${video.id}/playback`))
   expect(playback).toMatchObject({url:null,downloadUrl:null})
   await page.goto('/practice')
-  await page.getByRole('radio',{name:'听台词写句子',exact:true}).check()
-  await expect(page.getByRole('radio',{name:'台词',exact:true})).toBeChecked()
+  await page.getByRole('checkbox',{name:'仅收藏'}).uncheck()
+  await page.getByRole('checkbox',{name:'词汇',exact:true}).uncheck()
+  await page.getByRole('checkbox',{name:'台词',exact:true}).check()
+  await page.getByRole('checkbox',{name:'英文选中文'}).uncheck()
+  await page.getByRole('checkbox',{name:'听台词写句子'}).check()
   await startExercise(page)
   await page.getByRole('button',{name:'播放原声',exact:true}).click()
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('test:local-playback'))).toBe(key)
@@ -213,7 +216,12 @@ test('practice draws scoped video words and favorite lines with four question ty
   const stem = page.locator('#practice-question-title')
   const answer = page.getByRole('status').and(page.locator('.practice-answer'))
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
-  const choose=(name:string)=>page.getByRole('radio',{name,exact:true}).check()
+  const choose=async(name:string)=>{
+    const option=page.getByRole('checkbox',{name,exact:true})
+    const group=page.getByRole('group').filter({has:option}).last()
+    for (const selected of await group.getByRole('checkbox',{checked:true}).all()) await selected.uncheck()
+    await option.check()
+  }
   const fresh=async()=>{
     await button('自测概要').click()
     await button('新建自测').click()
@@ -222,6 +230,7 @@ test('practice draws scoped video words and favorite lines with four question ty
   await expect(page.getByLabel('自测名称')).toHaveValue(/^自测\d{8}$/)
   await page.getByText('抽题范围',{exact:true}).click()
   await page.getByLabel('自测名称').fill('视频词汇判题复验')
+  await page.getByRole('checkbox',{name:'仅收藏'}).uncheck()
   const folder=await data<{id:string}>(await page.request.post('/api/v1/folders',{headers,data:{name:'自测素材'}}))
   await data(await page.request.patch('/api/v1/videos/'+first.id,{headers,data:{folderId:folder.id}}))
 
@@ -298,7 +307,7 @@ test('practice draws scoped video words and favorite lines with four question ty
     await startExercise(page)
     await expect(stem).toHaveText('练习使人进步。')
     const input=page.getByRole('textbox',{name:'填写英文答案'})
-    const saved=page.waitForResponse(r=>r.request().method()==='PUT' && /practice\/rounds\/\d+$/.test(r.url()))
+    const saved=page.waitForResponse(r=>r.request().method()==='PUT' && /practice\/rounds\/\d+\/progress$/.test(r.url()))
     await input.fill('wrong answer')
     await saved
     await page.reload()
@@ -388,7 +397,7 @@ test('practice rail and a 30-question list support desktop and mobile navigation
   expect(await list.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
 
-test('single-source setup, focus, column layouts and bookmarks work on desktop and mobile', async ({page})=>{
+test('multi-source setup, focus, column layouts and bookmarks work on desktop and mobile', async ({page})=>{
   const questions=Array.from({length:5},(_,i)=>{
     const english='keep up with '+['the news','the class','my family','schoolwork','changes'][i]
     return {id:'self:'+i,mode:'self',prompt:english,answer:'跟上',options:[],
@@ -406,6 +415,10 @@ test('single-source setup, focus, column layouts and bookmarks work on desktop a
   await page.route('**/api/v1/**',async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname.slice(7)
     const reply=(data:unknown)=>route.fulfill({json:{data}})
+    if (path==='/practice/rounds/available') {
+      const total=req.postDataJSON().favoritesOnly ? 5 : 9001
+      return reply({total,maximum:Math.min(total,5000)})
+    }
     if (path==='/practice/rounds/draw') {
       exists=true
       return reply(round)
@@ -421,40 +434,54 @@ test('single-source setup, focus, column layouts and bookmarks work on desktop a
       else round.favoriteQuestions=mark ? [n] : []
       return route.fulfill({status:204})
     }
+    if (path==='/practice/rounds/18/progress') {
+      round.state=req.postDataJSON().state
+      summary.submitted=round.state.finished
+      round.revision++
+      return reply({revision:round.revision,submitted:summary.submitted})
+    }
     if (path==='/practice/rounds/18') {
       if (req.method()==='DELETE') { exists=false; return route.fulfill({status:204}) }
-      if (req.method()==='PUT') {
-        round.state=req.postDataJSON().state
-        summary.submitted=round.state.finished
-        round.revision++
-      }
       return reply(round)
     }
     return reply(defaults[path]??[])
   })
   const button=(name:string)=>page.getByRole('button',{name,exact:true})
-  const choose=(name:string)=>page.getByRole('radio',{name,exact:true}).check()
+  const option=(name:string)=>page.getByRole('checkbox',{name,exact:true})
   await page.setViewportSize({width:1366,height:820})
   await page.goto('/practice')
   await expect(page.getByLabel('自测名称')).toHaveValue(/^自测\d{8}$/)
   await expect(page.getByText('判题方式')).toHaveCount(0)
-  await choose('听台词写句子')
-  await expect(page.getByRole('radio',{name:'台词',exact:true})).toBeChecked()
+  const count=page.getByLabel('题目数量',{exact:true})
+  await expect(option('仅收藏')).toBeChecked()
+  await option('词汇').uncheck()
+  await expect(count).toBeDisabled()
+  await option('台词').check()
   await expect(button('选择视频')).toBeHidden()
   await page.locator('.practice-scope summary').click()
   await expect(button('选择视频')).toBeVisible()
   await expect(button('选择级别')).toBeHidden()
-  await choose('短语')
-  await expect(page.getByRole('radio',{name:'听短语写短语'})).toBeChecked()
+  await option('短语').check()
   await expect(button('选择级别')).toBeVisible()
-  await choose('认识判断')
-  await page.getByRole('checkbox',{name:'仅收藏'}).check()
+  await option('英文选中文').uncheck()
+  await expect(count).toBeDisabled()
+  await option('认识判断').check()
+  await option('听台词写句子').check()
+  await option('仅收藏').uncheck()
+  await expect(count).toHaveAttribute('max','5000')
+  await count.fill('5001')
+  await expect(count).toHaveValue('5000')
+  await option('仅收藏').check()
+  await expect(count).toHaveAttribute('max','5')
+  await expect(button('10 题')).toBeDisabled()
+  await page.getByLabel('自测名称').clear()
+  await expect(count).toBeDisabled()
   await page.getByLabel('自测名称').fill(summary.title)
   await button('5 题').click()
   const request=page.waitForRequest(r=>r.url().endsWith('/practice/rounds/draw'))
   await startExercise(page)
   expect((await request).postDataJSON()).toMatchObject({title:summary.title,requested:5,
-    settings:{sources:['PHRASES'],modes:['self'],favoritesOnly:true}})
+    settings:{sources:['LINES','PHRASES'],modes:['self','listen-line'],favoritesOnly:true}})
   await expect(page.locator('.exam-toolbar button')).toHaveCount(3)
   await button('全屏专注').click()
   await expect(page.locator('.practice-exam')).toHaveCSS('width','1366px')
@@ -467,6 +494,7 @@ test('single-source setup, focus, column layouts and bookmarks work on desktop a
   await button('收藏第 1 题').click()
   await expect(button('取消收藏第 1 题')).toBeVisible()
   await button('不认识').click()
+  await expect(page.getByRole('progressbar',{name:'答题进度'})).toHaveAttribute('aria-valuenow','1')
   for(const [filter,count] of Object.entries({收藏:1,未作答:4,错题:1,全部:5})) {
     await nav.getByRole('button',{name:filter,exact:true}).click()
     await expect(nav.locator('.numbers button')).toHaveCount(count)
@@ -480,6 +508,11 @@ test('single-source setup, focus, column layouts and bookmarks work on desktop a
     await page.keyboard.press('Escape')
     await expect.poll(columns).toBe(count)
   }
+  await expect(list.locator('[data-current-question]')).toHaveCSS('box-shadow','none')
+  await expect.poll(()=>list.locator('.exam-inline').evaluateAll(cards=>{
+    const boxes=cards.map(el=>el.getBoundingClientRect())
+    return boxes[3].top < boxes[0].bottom && boxes[3].top >= boxes[1].bottom
+  })).toBe(true)
   for(let i=0;i<4;i++) await button('认识').first().click()
   await expect(page.getByText('已完成 5 / 5')).toBeVisible()
   await page.reload()

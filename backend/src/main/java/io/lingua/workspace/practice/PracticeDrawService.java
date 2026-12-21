@@ -42,7 +42,7 @@ public class PracticeDrawService {
                            boolean includeLocalMedia) {}
     public record Draw(@NotBlank @Size(max = 100) String title,
                        @NotNull @Pattern(regexp = "IMMEDIATE|AFTER_SUBMIT") String judgeMode,
-                       @Min(1) @Max(100) int requested, @NotNull @Valid Settings settings) {}
+                       @Min(1) @Max(5000) int requested, @NotNull @Valid Settings settings) {}
     private record Origin(String videoId, String videoTitle, Long startMs, String trackId, Long endMs) {}
     private record Card(String id, String kind, String english, String chinese, List<String> alternateEnglish, Origin origin,
                         String audioUs, String audioUk, boolean listeningOnly) {
@@ -51,7 +51,7 @@ public class PracticeDrawService {
         }
 
         boolean wordAudio() {
-            return kind.equals("word") && english.strip().matches("[A-Za-z]+(?:['’ -][A-Za-z]+)*");
+            return kind.equals("word") && WORD_AUDIO.matcher(english.strip()).matches();
         }
 
         boolean lineAudio() {
@@ -89,54 +89,182 @@ public class PracticeDrawService {
         return rounds.create(user, prepare(user, input));
     }
 
-    public PracticeRoundController.Create prepare(long user, Draw input) {
+    private static final Set<String> MATERIALS = Set.of("WORDS","PHRASES","LINES");
+    private static final java.util.regex.Pattern WORD_AUDIO = java.util.regex.Pattern.compile("[A-Za-z]+(?:['’ -][A-Za-z]+)*");
+    private static final java.util.regex.Pattern SPACE = java.util.regex.Pattern.compile("\\s+");
+    private static final java.util.regex.Pattern TRAILING = java.util.regex.Pattern.compile("[.!?。！？]+$");
+    private static final java.util.regex.Pattern FILLABLE = java.util.regex.Pattern.compile("\\p{L}\\p{L}");
+    public record Availability(int total, int maximum) {}
+
+    public Availability available(long user, Settings settings) {
+        validate(settings);
+        var pool = pool(user,settings);
+        int total = pool.cards().size();
+        return new Availability(total, Math.min(5000,total));
+    }
+
+    private record Pool(List<Card> cards, Map<String,List<Card>> choices) {}
+
+    private static String material(Card c) {
+        return c.kind().equals("sentence") ? "LINES" : c.english().strip().contains(" ") ? "PHRASES" : "WORDS";
+    }
+
+    private Pool pool(long user, Settings settings) {
+        if (!MATERIALS.containsAll(settings.sources()) || settings.quotas()!=null) {
+            throw invalid("请选择有效的题目来源和题型。");
+        }
+        boolean word = settings.sources().contains("WORDS");
+        boolean phrase = settings.sources().contains("PHRASES");
+        boolean lines = settings.sources().contains("LINES");
+        var modes = settings.modes();
+        var cards = new ArrayList<Card>();
+        if ((word || phrase) && modes.stream().anyMatch(m -> !m.equals("listen-line"))) {
+            if (settings.favoritesOnly()) addFavoriteWords(user,settings,cards);
+            if (!settings.videoIds().isEmpty()) {
+                if (word) addVideoWords(user,settings,cards);
+                if (phrase) addVideoPhrases(user,settings,cards);
+            } else if (!settings.favoritesOnly()) {
+                for (var entry : dictionary.practicePool(settings.topicCodes(),settings.levelCodes(),0,word,phrase)) {
+                    cards.add(new Card("dictionary:"+entry.id(),"word",entry.lemma(),entry.definition(),
+                            List.of(),null,entry.audioUs(),entry.audioUk(),false));
+                }
+            }
+        }
+        if (lines && modes.stream().anyMatch(m -> !m.equals("listen-word"))) {
+            if (settings.favoritesOnly()) addFavoriteLines(user,settings,cards);
+            else {
+                if (modes.stream().anyMatch(m -> !m.startsWith("listen-"))) cards.addAll(sampleVideoLines(user,settings,0,false));
+                if (modes.contains("listen-line")) cards.addAll(sampleVideoLines(user,settings,0,true));
+            }
+        }
+        var unique = new LinkedHashMap<String,Card>();
+        for (var c : cards) {
+            if (c.english()==null || c.english().isBlank() || !settings.sources().contains(material(c))) continue;
+            String key = TRAILING.matcher(SPACE.matcher(normalize(c.english())).replaceAll(" ")).replaceAll("").strip();
+            if (key.isEmpty()) continue;
+            unique.merge(key,c,(a,b)->{
+                var best = hasChinese(a.chinese()) || !hasChinese(b.chinese()) ? a : b;
+                if (best.kind().equals("sentence") && !best.lineAudio() && (a.lineAudio() || b.lineAudio())) {
+                    return new Card(best.id(),best.kind(),best.english(),best.chinese(),best.alternateEnglish(),
+                            a.lineAudio() ? a.origin() : b.origin());
+                }
+                return best;
+            });
+        }
+        var choices = new LinkedHashMap<String,List<Card>>();
+        var meanings = new HashSet<String>();
+        var first = new LinkedHashMap<String,String>();
+        boolean needOptions = modes.stream().anyMatch(PracticeDrawService::choice);
+        var variants = new HashSet<String>();
+        if (needOptions) for (var c : unique.values()) {
+            if (!hasChinese(c.chinese())) continue;
+            choices.computeIfAbsent(c.kind(), k -> new ArrayList<>()).add(c);
+            if (!c.alternateEnglish().isEmpty()) variants.add(c.kind());
+            String text = normalize(c.chinese());
+            String other = first.putIfAbsent(c.kind(), text);
+            if (other!=null && !other.equals(text)) meanings.add(c.kind());
+        }
+        choices.keySet().retainAll(meanings);
+        var usable = new ArrayList<Card>();
+        for (var c : unique.values()) {
+            for (String mode : modes) {
+                if (!supports(c,mode) || (choice(mode) && !meanings.contains(c.kind()))) continue;
+                if (mode.equals("zh-en") && variants.contains(c.kind())
+                        && options(choices.get(c.kind()),c,c.english().strip(),false).isEmpty()) continue;
+                usable.add(c);
+                break;
+            }
+        }
+        return new Pool(usable,choices);
+    }
+
+    private static boolean choice(String mode) {
+        return mode.equals("en-zh") || mode.equals("zh-en");
+    }
+
+    private static boolean supports(Card c, String mode) {
+        return switch (mode) {
+            case "listen-word" -> c.wordAudio();
+            case "listen-line" -> c.lineAudio();
+            case "fill" -> hasChinese(c.chinese()) && FILLABLE.matcher(c.english()).find();
+            default -> hasChinese(c.chinese());
+        };
+    }
+
+    private PracticeRoundController.Create manual(long user, Draw input) {
         var settings = input.settings();
-        if (settings == null || input.requested() < 1 || input.requested() > 100
+        var pool = pool(user,settings);
+        if (input.requested()>pool.cards().size()) {
+            throw invalid("当前条件下共可抽取 "+pool.cards().size()+" 题，请重新选择题量。");
+        }
+        // Rotate through source queues so a small selection is not swamped by the public dictionary.
+        var queues = new LinkedHashMap<String,java.util.ArrayDeque<Card>>();
+        for (var source : settings.sources()) queues.put(source,new java.util.ArrayDeque<>());
+        Collections.shuffle(pool.cards());
+        pool.choices().values().forEach(Collections::shuffle);
+        for (var c : pool.cards()) queues.get(material(c)).add(c);
+        var result = new ArrayList<Question>();
+        var modes = new ArrayList<>(settings.modes());
+        var used = new LinkedHashMap<String,Integer>();
+        while (result.size()<input.requested()) {
+            int before = result.size();
+            for (var queue : queues.values()) {
+                if (queue.isEmpty() || result.size()==input.requested()) continue;
+                var card = queue.remove();
+                modes.sort(java.util.Comparator.comparingInt(m -> used.getOrDefault(m,0)));
+                for (String mode : modes) {
+                    if (!supports(card,mode)) continue;
+                    var question = makeQuestion(card,mode,pool.choices().getOrDefault(card.kind(),List.of()));
+                    if (question==null) continue;
+                    result.add(question);
+                    used.merge(mode,1,Integer::sum);
+                    break;
+                }
+            }
+            if (result.size()==before) throw invalid("题目来源已变化，请重新选择题量。");
+        }
+        return new PracticeRoundController.Create(input.title(),input.judgeMode(),input.requested(),
+                json.valueToTree(settings),json.valueToTree(result));
+    }
+
+    private static Question makeQuestion(Card card,String mode,List<Card> deck) {
+        boolean englishPrompt = "en-zh".equals(mode) || "self".equals(mode);
+        String prompt = switch (mode) {
+            case "listen-word" -> card.english().contains(" ") ? "听发音，写出短语" : WORD_PROMPT;
+            case "listen-line" -> LINE_PROMPT;
+            default -> (englishPrompt ? card.english() : card.chinese()).strip();
+        };
+        String answer = (englishPrompt ? card.chinese() : card.english()).strip();
+        String hint = "fill".equals(mode) ? WORDS.matcher(answer).replaceAll(match ->
+                match.group().substring(0,1)+match.group().substring(1).replaceAll("\\p{L}", "_")) : null;
+        if (Objects.equals(hint,answer)) return null;
+        var options = choice(mode) ? options(deck,card,answer,englishPrompt) : List.<String>of();
+        if (choice(mode) && options.isEmpty()) return null;
+        return new Question(mode+":"+card.id(),mode,card,prompt,hint,options,answer);
+    }
+
+    private static void validate(Settings settings) {
+        if (settings == null
                 || !validSelection(settings.sources(), SOURCES) || !validSelection(settings.modes(), MODES)
                 || !validCodes(settings.topicCodes()) || !validCodes(settings.levelCodes())
                 || settings.videoIds() == null || settings.videoIds().size() > 300
                 || settings.videoIds().stream().anyMatch(id -> id == null || !id.matches("[1-9][0-9]{0,17}"))) {
             throw invalid("请选择有效的题目来源、题型和筛选条件。");
         }
+    }
+
+    public PracticeRoundController.Create prepare(long user, Draw input) {
+        var settings = input.settings();
+        validate(settings);
+        boolean manual = settings.sources().stream().anyMatch(MATERIALS::contains);
+        if (input.requested()<1 || input.requested()>(manual ? 5000 : 100)) throw invalid("题目数量超出范围。");
+        if (manual) return manual(user,input);
         if (settings.quotas() != null && (settings.quotas().entrySet().stream().anyMatch(entry ->
                 !MODES.contains(entry.getKey()) || entry.getValue() != null && entry.getValue() > 0 && !settings.modes().contains(entry.getKey()) || entry.getValue() == null || entry.getValue() < 0 || entry.getValue() > 100)
                 || settings.quotas().values().stream().mapToInt(Integer::intValue).sum() != input.requested())) {
             throw invalid("每种题型的题量总和应与请求的题数一致。");
         }
         var cards = new ArrayList<Card>();
-        if (settings.sources().stream().anyMatch(Set.of("WORDS", "PHRASES", "LINES")::contains)) {
-            if (settings.sources().size() != 1 || settings.modes().size() != 1 || settings.quotas() != null) {
-                throw invalid("请选择一种题型和一种题目来源。");
-            }
-            boolean sentences = settings.sources().contains("LINES");
-            boolean listening = settings.modes().contains("listen-line");
-            if (sentences && settings.modes().contains("listen-word") || !sentences && listening) {
-                throw invalid("请选择与题目来源对应的听写题型。");
-            }
-            int pool = Math.max(60, input.requested() * 3);
-            boolean phrases = settings.sources().contains("PHRASES");
-            if (sentences) {
-                if (settings.favoritesOnly()) addFavoriteLines(user, settings, cards);
-                else cards.addAll(sampleVideoLines(user, settings, pool, listening));
-            } else if (settings.favoritesOnly()) {
-                addFavoriteWords(user, settings, cards);
-                // Include words saved outside the selected videos when they occur in those subtitles.
-                if (!settings.videoIds().isEmpty()) {
-                    if (phrases) addVideoPhrases(user, settings, cards);
-                    else addVideoWords(user, settings, cards);
-                }
-                cards.removeIf(card -> card.english().strip().contains(" ") != phrases);
-            } else if (settings.videoIds().isEmpty()) {
-                dictionary.practiceSample(settings.topicCodes(), settings.levelCodes(), pool, phrases)
-                        .forEach(word -> cards.add(new Card("dictionary:" + word.id(), "word", word.lemma(),
-                                word.definition(), List.of(), null, word.audioUs(), word.audioUk(), false)));
-            } else if (phrases) {
-                addVideoPhrases(user, settings, cards);
-            } else {
-                addVideoWords(user, settings, cards);
-            }
-            return buildRound(input, cards);
-        }
         // Older saved rounds and agent requests may still combine multiple sources and modes.
         boolean needsWords = settings.modes().stream().anyMatch(mode -> !mode.equals("listen-line"));
         boolean needsLines = settings.modes().stream().anyMatch(mode -> !mode.equals("listen-word"));
@@ -319,7 +447,7 @@ public class PracticeDrawService {
         var parameters = new LinkedHashMap<String, Object>();
         parameters.put("user", user);
         if (listening) parameters.put("local", settings.includeLocalMedia());
-        parameters.put("limit", limit);
+        if (limit>0) parameters.put("limit", limit);
         String scope = "";
         if (!settings.videoIds().isEmpty()) {
             scope = " AND v.id IN (:videos)";
@@ -336,10 +464,10 @@ public class PracticeDrawService {
                 """ + (listening ? """
                     s.start_ms>=0 AND s.end_ms-s.start_ms BETWEEN 350 AND 30000
                     AND (v.duration_ms IS NULL OR s.start_ms<v.duration_ms) AND CHAR_LENGTH(s.learning_text)<=450 AND
-                    """ + PLAYABLE : "REGEXP_LIKE(s.native_text,'[一-鿿]')") + scope + " ORDER BY RAND() LIMIT :limit")
+                    """ + PLAYABLE : "REGEXP_LIKE(s.native_text,'[一-鿿]')") + scope + (limit>0 ? " ORDER BY RAND() LIMIT :limit" : ""))
                 .params(parameters).query((rs, row) -> new Card("video-line:" + rs.getString("id"), "sentence",
                         rs.getString("learning_text"), rs.getString("native_text"), List.of(), new Origin(rs.getString("video_id"),
-                        rs.getString("title"), rs.getLong("start_ms"), rs.getString("track_id"), rs.getLong("end_ms")), null, null, listening)).list();
+                        rs.getString("title"), rs.getLong("start_ms"), rs.getString("track_id"), listening ? rs.getLong("end_ms") : null), null, null, listening && limit>0)).list();
     }
 
     private static List<Question> questions(List<Card> cards, Settings settings, int requested) {
@@ -385,24 +513,9 @@ public class PracticeDrawService {
                 boolean listening = mode.equals("listen-word") || mode.equals("listen-line");
                 if (mode.equals("listen-word") && !card.wordAudio() || mode.equals("listen-line") && !card.lineAudio()) continue;
                 if (!listening && (card.listeningOnly() || !hasChinese(card.chinese()))) continue;
-                boolean englishPrompt = "en-zh".equals(mode) || "self".equals(mode);
-                String prompt = switch (mode) {
-                    case "listen-word" -> card.english().contains(" ") ? "听发音，写出短语" : WORD_PROMPT;
-                    case "listen-line" -> LINE_PROMPT;
-                    default -> (englishPrompt ? card.english() : card.chinese()).strip();
-                };
-                String answer = (englishPrompt ? card.chinese() : card.english()).strip();
-                if (!listening && seenPrompts.contains(normalize(prompt))) continue;
-                String hint = "fill".equals(mode) ? WORDS.matcher(answer).replaceAll(match ->
-                        match.group().substring(0, 1) + match.group().substring(1).replaceAll("\\p{L}", "_")) : null;
-                if (Objects.equals(hint, answer)) continue;
-                var options = switch (mode) {
-                    case "en-zh", "zh-en" -> options(deck, card, answer, englishPrompt);
-                    default -> List.<String>of();
-                };
-                if (options.isEmpty() && ("en-zh".equals(mode) || "zh-en".equals(mode))) continue;
-                result.add(new Question(mode + ":" + card.id(), mode, card, prompt, hint, options, answer));
-                if (!listening) seenPrompts.add(normalize(prompt));
+                var question = makeQuestion(card,mode,deck);
+                if (question==null || !listening && !seenPrompts.add(normalize(question.prompt()))) continue;
+                result.add(question);
                 drawn.merge(mode, 1, Integer::sum);
                 nextMode = (index + 1) % settings.modes().size();
                 break;

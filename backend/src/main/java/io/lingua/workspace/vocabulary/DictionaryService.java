@@ -93,14 +93,15 @@ public class DictionaryService {
 
     @Transactional(readOnly = true)
     public List<PracticeWord> practiceSample(List<String> topics, List<String> levels, int size) {
-        return practiceSample(topics, levels, size, null);
+        return practicePool(topics, levels, size, true, true);
     }
 
+    // The manual picker needs the complete filtered set to count usable, distinct materials.
     @Transactional(readOnly = true)
-    public List<PracticeWord> practiceSample(List<String> topics, List<String> levels, int size, Boolean phrases) {
+    public List<PracticeWord> practicePool(List<String> topics, List<String> levels, int size, boolean words, boolean phrases) {
         var parameters = new LinkedHashMap<String, Object>();
         parameters.put("han", "\\p{Han}");
-        String scoped = phrases == null ? "" : " AND LOCATE(' ', e.normalized_lemma)" + (phrases ? ">0" : "=0");
+        String scoped = words && phrases ? "" : " AND LOCATE(' ', e.normalized_lemma)" + (phrases ? ">0" : "=0");
         if (!topics.isEmpty()) {
             scoped += CATEGORY_FILTER;
             parameters.put("categories", topics);
@@ -109,21 +110,22 @@ public class DictionaryService {
             scoped += CATEGORY_FILTER.replace(":categories", ":levels");
             parameters.put("levels", levels);
         }
-        if (phrases != null) {
-            // Select a small random pool before reading definitions from the full phrase dictionary.
-            record Candidate(String id, String lemma, String key, String audioUs, String audioUk) {}
+        if (size == 0) {
             parameters.remove("han");
-            var pool = jdbc.sql("""
-                    SELECT e.id,e.lemma,e.normalized_lemma,e.audio_us,e.audio_uk
-                    FROM dictionary_entry e WHERE e.language='en'
-                    """ + scoped + " ORDER BY RAND() LIMIT :pool")
-                    .params(parameters).param("pool", size * 3)
-                    .query((rs, row) -> new Candidate(rs.getString("id"),rs.getString("lemma"),
-                            rs.getString("normalized_lemma"),rs.getString("audio_us"),rs.getString("audio_uk"))).list();
-            var definitions = chineseDefinitionsForLemmas(pool.stream().map(Candidate::key).toList(), "en");
-            return pool.stream().filter(word -> definitions.containsKey(word.key())).limit(size)
-                    .map(word -> new PracticeWord(word.id(), word.lemma(), definitions.get(word.key()),
-                            word.audioUs(), word.audioUk())).toList();
+            var result = new LinkedHashMap<String,PracticeWord>();
+            jdbc.sql("""
+                    SELECT e.id,e.lemma,e.audio_us,e.audio_uk,s.definition_native
+                    FROM dictionary_entry e JOIN dictionary_sense s ON s.entry_id=e.id
+                    WHERE e.language='en' AND s.definition_native <> ''
+                    """ + scoped + " ORDER BY e.id,s.sort_order,s.id")
+                    .params(parameters).query((RowCallbackHandler) rs -> {
+                        String id = rs.getString(1);
+                        String definition = rs.getString(5);
+                        if (!result.containsKey(id) && HAN_TEXT.matcher(definition).find()) {
+                            result.put(id, new PracticeWord(id,rs.getString(2),definition.strip(),rs.getString(3),rs.getString(4)));
+                        }
+                    });
+            return new ArrayList<>(result.values());
         }
         return jdbc.sql("""
                 SELECT e.id,e.lemma,e.audio_us,e.audio_uk,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowRight, ChevronDown, ClipboardList, LoaderCircle, Plus, Star, Trash2, X } from 'lucide-vue-next'
+import { ArrowRight, Check, ChevronDown, ClipboardList, LoaderCircle, Plus, Star, Trash2, X } from 'lucide-vue-next'
 import { errorText } from '../../api/http'
 import { dateTime } from '../../app/format'
 import { desktopLocalMedia } from '../../app/localMedia'
@@ -15,11 +15,12 @@ import { practiceDefaults, preferredStudyLevels } from '../settings/preferenceOp
 import Pager from '../../components/Pager.vue'
 import LibraryVideoPicker from '../library/LibraryVideoPicker.vue'
 import WordCategoryPicker from '../vocabulary/WordCategoryPicker.vue'
+import PracticeResults from './PracticeResults.vue'
 import PracticeRecordMenu from './PracticeRecordMenu.vue'
 import PracticeRound from './PracticeRound.vue'
 import type { PracticeMode } from './practiceQuestions'
 import { loadPracticeOptions, type PracticeOptions } from './practiceSources'
-import { drawRound, getRound, listRounds, questionLabels, recordsChanged,
+import { availableQuestions, drawRound, getRound, listRounds, questionLabels, recordsChanged,
   type Material, type RoundSettings, type RoundSummary, type SavedRound } from './practiceRounds'
 
 const route=useRoute()
@@ -36,29 +37,28 @@ function defaultName() {
   return '自测'+today.getFullYear()+String(today.getMonth()+1).padStart(2,'0')+String(today.getDate()).padStart(2,'0')
 }
 const name=ref(defaultName())
-const mode=ref<PracticeMode>('en-zh')
-const material=ref<Material>('WORDS')
+const modes=ref<PracticeMode[]>(['en-zh'])
+const sources=ref<Material[]>(['WORDS'])
 const materials={WORDS:'词汇',PHRASES:'短语',LINES:'台词'} as const
+const hasWords=computed(()=>sources.value.includes('WORDS'))
+const hasPhrases=computed(()=>sources.value.includes('PHRASES'))
+const hasLines=computed(()=>sources.value.includes('LINES'))
+const isLine=computed(()=>!hasWords.value && !hasPhrases.value)
 const modeOptions=computed(()=>Object.entries(questionLabels).map(([id,name])=>({
-  id:id as PracticeMode, name:id==='listen-word' && material.value==='PHRASES' ? '听短语写短语' : name,
+  id:id as PracticeMode,
+  name:id==='listen-word' && hasPhrases.value ? (hasWords.value ? '词汇与短语听写' : '听短语写短语') : name,
+  disabled:id==='listen-word' ? isLine.value : id==='listen-line' && !hasLines.value,
 })))
-function selectMode(value:PracticeMode) {
-  mode.value=value
-  if (value==='listen-line') material.value='LINES'
-  if (value==='listen-word' && material.value==='LINES') material.value='WORDS'
-}
-function selectMaterial(value:Material) {
-  material.value=value
-  if (mode.value==='listen-line' || mode.value==='listen-word') mode.value=value==='LINES' ? 'listen-line' : 'listen-word'
-}
-const isLine=computed(()=>material.value==='LINES')
+watch(modeOptions,options=>{
+  modes.value=modes.value.filter(mode=>options.some(item=>item.id===mode && !item.disabled))
+})
+const resultsView=computed(()=>!route.query.round && route.query.view==='results')
 const videoIds=ref<string[]>([])
 const topicCodes=ref<string[]>([])
 const levelCodes=ref(preferredStudyLevels(session.preferences.preferences))
-const phraseTopics=ref<string[]>([])
-const phraseLevels=ref<string[]>([])
-const favoritesOnly=ref(false)
-const count=ref<number|''>(practiceDefaults(session.preferences.preferences).practiceQuestionCount)
+const favoritesOnly=ref(true)
+const preferredCount=ref(practiceDefaults(session.preferences.preferences).practiceQuestionCount)
+const count=ref<number|''>('')
 const round=shallowRef<SavedRound>()
 const history=computed(()=>!route.query.round && (route.query.view==='records' || route.query.view==='favorites'))
 const favoritesView=computed(()=>route.query.view==='favorites')
@@ -84,17 +84,13 @@ const selectedVideos=computed(() => {
   const videos=new Map(options.value?.videos.map(video=>[video.id,video]))
   return videoIds.value.map(id=>videos.get(id) ?? { id, title:'不可用的视频', mediaKind:undefined })
 })
-const topics=computed({
-  get:()=>material.value==='PHRASES' ? phraseTopics.value : topicCodes.value,
-  set:(codes:string[])=>{ if (material.value==='PHRASES') phraseTopics.value=codes; else topicCodes.value=codes },
-})
-const levels=computed({
-  get:()=>material.value==='PHRASES' ? phraseLevels.value : levelCodes.value,
-  set:(codes:string[])=>{ if (material.value==='PHRASES') phraseLevels.value=codes; else levelCodes.value=codes },
-})
+const topicOptions=computed(()=>options.value?.topics.filter(c=>c.code.startsWith('PHRASE_') ?
+  hasPhrases.value && c.code!=='PHRASE_ALL' : hasWords.value) ?? [])
+const topics=computed(()=>topicCodes.value.filter(code=>topicOptions.value.some(c=>c.code===code)))
+const levels=computed(()=>isLine.value ? [] : levelCodes.value)
 const wordFilters=computed(()=>([
   { id:'topics', label:'选择主题', search:'搜索主题', empty:'不限主题', summary:'已选主题',
-    categories:options.value?.topics.filter(c=>c.code.startsWith('PHRASE_') === (material.value==='PHRASES') && c.code!=='PHRASE_ALL') ?? [], selection:topics.value },
+    categories:topicOptions.value, selection:topics.value },
   { id:'levels', label:'选择级别', search:'搜索级别或词表', empty:'不限级别或词表', summary:'已选级别',
     categories:options.value?.levels ?? [], selection:levels.value },
 ] as const).map(filter=>{
@@ -103,17 +99,56 @@ const wordFilters=computed(()=>([
 }))
 const scopeText=computed(()=>{
   const labels=videoIds.value.length ? [videoIds.value.length+' 个视频'] :
-    [favoritesOnly.value ? '全部收藏' : isLine.value ? '全部视频' : '公共词库']
+    [favoritesOnly.value ? '全部收藏' : isLine.value ? '全部视频' : hasLines.value ? '公共词库和全部视频' : '公共词库']
   if (!isLine.value) for (const filter of wordFilters.value) {
     if(filter.selected.length) labels.push(filter.selected.map(item=>item.name).join('、'))
   }
   return labels.join(' · ')
 })
-const validCount=computed(()=>Number.isInteger(count.value) && +count.value>=1 && +count.value<=100)
-const canStart=computed(()=>!loadingCards.value && !opening.value && !!name.value.trim() && validCount.value)
+const settings=computed<RoundSettings>(()=>({
+  sources:[...sources.value],videoIds:[...videoIds.value],topicCodes:[...topics.value],levelCodes:[...levels.value],
+  favoritesOnly:favoritesOnly.value,modes:[...modes.value],includeLocalMedia:desktopLocalMedia,
+}))
+const total=ref(0)
+const maximum=computed(()=>Math.min(total.value,5000))
+const counting=ref(false)
+const countError=ref('')
+const refreshCount=ref(0)
+const ready=computed(()=>!!name.value.trim() && sources.value.length>0 && modes.value.length>0 &&
+  !!options.value && !route.query.round && !history.value && !resultsView.value)
+watch([ready,settings,refreshCount],([valid,scope],_old,cleanup)=>{
+  countError.value=''
+  total.value=0
+  count.value=''
+  counting.value=valid
+  if (!valid) return
+  const controller=new AbortController()
+  const timer=window.setTimeout(async()=>{
+    try {
+      const result=await availableQuestions(scope,controller.signal)
+      if (controller.signal.aborted) return
+      total.value=result.total
+      if (maximum.value) count.value=Math.min(maximum.value,preferredCount.value)
+    } catch(error) {
+      if (!controller.signal.aborted) countError.value=errorText(error)
+    } finally { if (!controller.signal.aborted) counting.value=false }
+  },250)
+  cleanup(()=>{ clearTimeout(timer); controller.abort() })
+},{immediate:true})
+function chooseCount(value:number) {
+  if (!Number.isFinite(value) || value<1) { count.value=''; return }
+  preferredCount.value=count.value=Math.min(Math.floor(value),maximum.value)
+}
+function updateCount(event:Event) {
+  const input=event.target as HTMLInputElement
+  chooseCount(input.valueAsNumber)
+  input.value=String(count.value)
+}
+const validCount=computed(()=>Number.isInteger(count.value) && +count.value>=1 && +count.value<=maximum.value)
+const canStart=computed(()=>ready.value && !loadingCards.value && !counting.value && validCount.value)
 function setWordFilter(id:'topics'|'levels', selection:string[]) {
-  if (id==='topics') topics.value=selection
-  else levels.value=selection
+  if (id==='topics') topicCodes.value=selection
+  else levelCodes.value=selection
 }
 async function loadOptions() {
   optionsRequest?.abort()
@@ -164,18 +199,18 @@ watch([history,favoritesView,historyPage,historyOrder,recordsChanged],loadHistor
 async function start() {
   if (!canStart.value) return
   const request=cardsRequest=new AbortController()
-  const settings:RoundSettings={sources:[material.value],videoIds:[...videoIds.value],topicCodes:isLine.value ? [] : [...topics.value],
-    levelCodes:isLine.value ? [] : [...levels.value],favoritesOnly:favoritesOnly.value,modes:[mode.value],includeLocalMedia:desktopLocalMedia}
   loadingCards.value=true
   loadError.value=''
   try {
-    const saved=await drawRound({title:name.value.trim(),judgeMode:'IMMEDIATE',requested:Number(count.value),settings},request.signal)
+    const saved=await drawRound({title:name.value.trim(),judgeMode:'IMMEDIATE',requested:Number(count.value),settings:settings.value},request.signal)
     if (request.signal.aborted) return
     round.value=saved
     await router.push({path:'/practice',query:{round:saved.summary.id}})
     await nextTick()
     document.getElementById('practice-question-title')?.focus({preventScroll:true})
-  } catch(error) { if (!request.signal.aborted) loadError.value=errorText(error) }
+  } catch(error) {
+    if (!request.signal.aborted) { loadError.value=errorText(error); refreshCount.value++ }
+  }
   finally { if (cardsRequest===request) loadingCards.value=false }
 }
 function returnToSettings(records=false) {
@@ -187,7 +222,8 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
 </script>
 
 <template>
-  <div class="page practice-page" :class="{'practice-round-page':round, 'fill-table-page':history && !round, 'practice-create-page':!round && !history && !opening}">
+  <PracticeResults v-if="resultsView" />
+  <div v-else class="page practice-page" :class="{'practice-round-page':round, 'fill-table-page':history && !round, 'practice-create-page':!round && !history && !opening}">
     <header v-if="!round && !opening" class="practice-heading" :class="{'practice-create-heading':!history}">
       <h1 id="practice-page-title" tabindex="-1">{{ history ? favoritesView ? '收藏自测' : '抽题记录' : '创建自测' }}</h1>
       <UiButton v-if="history" variant="primary" @click="returnToSettings()"><Plus :size="16" /> 创建自测</UiButton>
@@ -232,39 +268,20 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
       <fieldset :disabled="loadingCards" class="practice-form-fields">
         <legend class="sr-only">抽题设置</legend>
         <div class="practice-form-row">
-          <span class="form-label" id="type-label">题型</span>
-          <div class="choices modes" role="radiogroup" aria-labelledby="type-label">
-            <label v-for="item in modeOptions" :key="item.id">
-              <input type="radio" name="mode" :checked="mode===item.id" @change="selectMode(item.id)" />
-              <span>{{ item.name }}</span>
-            </label>
-          </div>
-        </div>
-        <div class="practice-form-row">
-          <label class="form-label" for="practice-count">题目数量</label>
-          <div>
-            <div class="quantity">
-              <button v-for="amount in [5,10,20,30]" :key="amount" type="button" :aria-pressed="count===amount" :aria-label="amount+' 题'" @click="count=amount">{{ amount }}</button>
-              <input id="practice-count" v-model.number="count" type="number" min="1" max="100" step="1" required /><span class="muted">题</span>
-            </div>
-            <p v-if="!validCount" class="error-text">请输入 1 到 100 之间的整数。</p>
-          </div>
+          <label class="form-label" for="practice-name">自测名称</label>
+          <input id="practice-name" v-model="name" required maxlength="100" />
         </div>
         <div class="practice-form-row">
           <span class="form-label" id="material-label">题目来源</span>
           <div>
-            <div class="choices" role="radiogroup" aria-labelledby="material-label">
+            <div class="choices" role="group" aria-labelledby="material-label">
               <label v-for="(label,key) in materials" :key="key">
-                <input type="radio" name="material" :checked="material===key" @change="selectMaterial(key)" />
-                <span>{{ label }}</span>
+                <input v-model="sources" type="checkbox" :value="key" />
+                <span><Check v-if="sources.includes(key)" :size="14"/>{{ label }}</span>
               </label>
             </div>
             <label class="sub-option"><input v-model="favoritesOnly" type="checkbox" /> 仅收藏</label>
           </div>
-        </div>
-        <div class="practice-form-row">
-          <label class="form-label" for="practice-name">自测名称</label>
-          <input id="practice-name" v-model="name" required maxlength="100" />
         </div>
         <details class="practice-scope">
           <summary><ChevronDown :size="16" /><span>抽题范围</span><small class="muted">{{ scopeText }}</small></summary>
@@ -274,7 +291,7 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
             <template v-if="options">
               <div class="practice-filter-row">
                 <LibraryVideoPicker v-model="videoIds" :disabled="loadingCards"
-                  :description="favoritesOnly ? '可多选视频。清空后从全部收藏抽题。' : isLine ? '可多选视频。清空后从全部视频抽取台词。' : '可多选视频。清空后从公共词库抽题。'" />
+                  :description="favoritesOnly ? '可多选视频。清空后从全部收藏抽题。' : isLine ? '可多选视频。清空后从全部视频抽取台词。' : '可多选视频。清空后从公共词库或全部视频抽题。'" />
                 <ul v-if="selectedVideos.length" class="practice-selected-videos" role="list" aria-label="已选视频">
                   <li v-for="video in selectedVideos" :key="video.id">
                     <MediaGlyph :audio="video.mediaKind==='AUDIO'" :size="17" /><span>{{ video.title }}</span>
@@ -282,8 +299,9 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
                       @click="videoIds=videoIds.filter(id=>id!==video.id)"><X :size="13" aria-hidden="true" /></UiButton>
                   </li>
                 </ul>
-                <small v-else class="muted">{{ favoritesOnly ? "不限视频" : isLine ? "全部视频" : "不指定视频时从公共词库抽取" }}</small>
+                <small v-else class="muted">{{ favoritesOnly ? "不限视频" : isLine ? "全部视频" : hasLines ? "公共词库和全部视频" : "不指定视频时从公共词库抽取" }}</small>
               </div>
+              <small v-if="hasLines && !isLine" class="muted">主题和级别只筛选词汇与短语。</small>
               <div v-for="filter in isLine ? [] : wordFilters" :key="filter.id" class="practice-filter-row">
                 <WordCategoryPicker :model-value="filter.selection" :categories="filter.categories" :label="filter.label"
                   :search-label="filter.search" :disabled="loadingCards" @update:model-value="setWordFilter(filter.id,$event)" />
@@ -299,6 +317,38 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
             </template>
           </div>
         </details>
+        <div class="practice-form-row">
+          <span class="form-label" id="type-label">题型</span>
+          <div class="choices modes" role="group" aria-labelledby="type-label">
+            <label v-for="item in modeOptions" :key="item.id">
+              <input v-model="modes" type="checkbox" :value="item.id" :disabled="item.disabled" />
+              <span><Check v-if="modes.includes(item.id)" :size="14"/>{{ item.name }}</span>
+            </label>
+          </div>
+        </div>
+        <div class="practice-form-row">
+          <label class="form-label" for="practice-count">题目数量</label>
+          <div>
+            <div class="quantity">
+              <button v-for="amount in [5,10,20,30]" :key="amount" type="button" :aria-pressed="count===amount"
+                :disabled="amount>maximum" :aria-label="amount+' 题'" @click="chooseCount(amount)">{{ amount }}</button>
+              <input id="practice-count" :value="count" :disabled="!maximum" @input="updateCount" type="number"
+                min="1" :max="maximum" step="1" required aria-describedby="count-note" /><span class="muted">题</span>
+              <button type="button" v-if="maximum && ![5,10,20,30].includes(maximum)" :aria-pressed="count===maximum" @click="chooseCount(maximum)">
+                {{ total>maximum ? '最大' : '全部' }}
+              </button>
+            </div>
+            <p id="count-note" class="muted count-note" role="status">
+              <template v-if="counting">正在统计可用题目…</template>
+              <template v-else-if="countError">{{ countError }} <button type="button" class="bare-link" @click="refreshCount++">重试</button></template>
+              <template v-else-if="optionsError">请在抽题范围中重新加载。</template>
+              <template v-else-if="loadingOptions">正在读取抽题范围…</template>
+              <template v-else-if="!ready">请填写自测名称，并至少选择一种来源和题型。</template>
+              <template v-else-if="!total">共 0 题。{{ modes.every(m=>m==='en-zh' || m==='zh-en') ? '选择题至少需要两种不同释义。' : '' }}可{{ favoritesOnly ? '取消「仅收藏」、' : '' }}扩大范围或更换题型。</template>
+              <template v-else>去重后共 {{ total }} 题，最多可选 {{ maximum }} 题。</template>
+            </p>
+          </div>
+        </div>
       </fieldset>
       <p v-if="loadError" class="error-text" role="alert">{{ loadError }}</p>
       <footer class="practice-form-footer">
@@ -325,7 +375,7 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
 .choices.modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; }
 .choices label { cursor:pointer; position:relative; }
 .choices input { position:absolute; opacity:0; width:100%; height:100%; cursor:pointer; margin:0; inset:0; }
-.choices span { display:block; text-align:center; border-radius:7px; padding:8px 16px; font-size:.92rem; color:var(--muted); }
+.choices span { display:flex; justify-content:center; align-items:center; gap:5px; min-height:38px; text-align:center; border-radius:7px; padding:8px 13px; font-size:.92rem; color:var(--muted); }
 .choices label:hover span { color:var(--text); background:var(--hover); }
 .choices input:checked + span { font-weight:620; background:var(--surface); color:var(--accent-ink); box-shadow:0 1px 4px #0002; }
 .choices input:focus-visible + span { outline:2px solid var(--accent-fill); }
@@ -333,7 +383,10 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
 .quantity button { min-width:42px; height:36px; background:var(--soft); color:var(--muted); border-radius:8px; }
 .quantity button:hover { background:var(--hover); }
 .quantity button[aria-pressed=true] { background:var(--accent-fill); color:var(--on-accent,white); }
-.quantity input { width:76px; height:36px; }
+.quantity button:disabled,.choices label:has(:disabled) { opacity:.42; cursor:not-allowed; }
+.choices input:disabled { cursor:not-allowed; }
+.count-note { margin-top:8px; font-size:.86rem; }
+.quantity input { width:86px; height:36px; }
 .sub-option { margin-top:12px; width:fit-content; font-size:.9rem; cursor:pointer; }
 .practice-scope { border-block:1px solid var(--border); }
 .practice-scope summary { cursor:pointer; display:flex; align-items:center; gap:9px; padding:15px 0; font-weight:550; }

@@ -66,7 +66,9 @@ test('new accounts can save the quick setup and reuse learning preferences', asy
     playbackVolume:30, resumePlayback:false, practiceQuestionCount:18,
   })
   await page.getByRole('navigation',{ name:'主导航', exact:true }).getByRole('link',{ name:'自我检测', exact:true }).click()
-  await expect(page.getByRole('spinbutton',{name:'题目数量',exact:true})).toHaveValue('18')
+  await expect(page.getByRole('checkbox',{name:'仅收藏'})).toBeChecked()
+  await page.getByRole('checkbox',{name:'仅收藏'}).uncheck()
+  await expect(page.getByRole('spinbutton',{name:'题目数量',exact:true})).toBeEnabled()
   await expect(page.getByText('判题方式')).toHaveCount(0)
   await page.getByText('抽题范围',{exact:true}).click()
   await page.getByRole('button',{name:/^选择级别/}).click()

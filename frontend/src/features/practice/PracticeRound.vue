@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ChartNoAxesColumn, ChevronLeft, ChevronRight, Columns2, Columns3, Eye, Maximize, Minimize, PanelsTopLeft, Rows2, Square, Star, Volume2 } from 'lucide-vue-next'
 import { useNotices } from '../../stores/notices'
 import UiButton from '../../components/UiButton.vue'
@@ -21,7 +22,10 @@ import type { PracticeCard } from './practiceSources'
 const props=defineProps<{ round: SavedRound }>()
 const emit=defineEmits<{ settings: [records?: boolean] }>()
 const session=useSession()
-const position=ref(props.round.state.position)
+const route=useRoute()
+const target=Number(route.query.question)
+const position=ref(Number.isInteger(target) && target>0 && target<=props.round.questions.length
+  ? target-1 : props.round.state.position)
 const finished=ref(props.round.summary.submitted)
 const responses=ref({...props.round.state.responses})
 const statuses=ref({...props.round.state.statuses})
@@ -153,8 +157,34 @@ async function playQuestion(question:PracticeQuestion<PracticeCard>) {
 
 watch([position,showSummary,display],stopListening)
 onBeforeUnmount(stopListening)
+const batchSize=60
+const batchStart=computed(()=>Math.floor(position.value/batchSize)*batchSize)
+const batchEnd=computed(()=>Math.min(batchStart.value+batchSize,questions.length))
 const displayedQuestions=computed(() => display.value==='single' ? [{ question:questions[position.value], index:position.value }]
-  : questions.map((question,index)=>({question,index})))
+  : questions.slice(batchStart.value,batchEnd.value).map((question,index)=>({question,index:batchStart.value+index})))
+
+// Small grid tracks let each card start as soon as a column has space.
+// Observe the actual height because answers, font loading and width changes all affect it.
+const masonry=new ResizeObserver(entries=>{
+  for (const entry of entries) {
+    const el=entry.target as HTMLElement
+    if (el.classList.contains('exam-inline') && el.offsetHeight) setSpan(el)
+  }
+})
+function setSpan(el:HTMLElement) {
+  const span='span '+Math.ceil((el.getBoundingClientRect().height+12)/4)
+  if (el.style.gridRowEnd!==span) el.style.gridRowEnd=span
+}
+const vTile={
+  mounted(el:HTMLElement) { masonry.observe(el); if (el.classList.contains('exam-inline')) setSpan(el) },
+  updated(el:HTMLElement) {
+    if (el.classList.contains('exam-inline')) {
+      if (!el.style.gridRowEnd) setSpan(el)
+    } else el.style.gridRowEnd=''
+  },
+  unmounted(el:HTMLElement) { masonry.unobserve(el) },
+}
+onBeforeUnmount(()=>masonry.disconnect())
 // Older rounds may have pending grades from the previous deferred mode.
 for (const question of questions) {
   if (statuses.value[question.id]==='submitted') {
@@ -223,7 +253,7 @@ async function persist() {
       const saved=await saveRound(props.round.summary.id,revision,state)
       revision=saved.revision
       if (pending===state) pending=undefined
-      if (saved.summary.submitted) {
+      if (saved.submitted) {
         finished.value=true
         finishing.value=false
         stopListening()
@@ -237,6 +267,7 @@ function scrollToCurrentQuestion() {
   const list=questionList.value
   const current=list?.querySelector('[data-current-question]')
   if (!list || !current) return
+  list.querySelectorAll<HTMLElement>('.exam-inline').forEach(setSpan)
   list.scrollTop+=current.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientTop
 }
 watch([display,columns], ()=>{
@@ -320,10 +351,13 @@ function splitKey(event: KeyboardEvent) {
       </div>
       <div class="exam-label">
         <h1 :title="round.summary.title">{{ round.summary.title }}</h1>
-        <span class="muted">{{ finished ? '已完成' : '已作答' }} {{ processed }} / {{ questions.length }}</span>
       </div>
       <UiButton class="summary-trigger" variant="icon" title="自测概要" aria-label="自测概要" @click="showSummary=true"><ChartNoAxesColumn :size="19"/></UiButton>
-      <div class="completion-bar" aria-hidden="true"><div :style="{width:(processed/questions.length*100)+'%'}"/></div>
+      <div class="progress-line">
+        <span class="muted">{{ finished ? '已完成' : '已作答' }} {{ processed }} / {{ questions.length }}</span>
+        <div class="completion-bar" role="progressbar" aria-label="答题进度" :aria-valuenow="processed"
+          aria-valuemin="0" :aria-valuemax="questions.length"><div :style="{width:(processed/questions.length*100)+'%'}"/></div>
+      </div>
     </header>
     <div v-if="saveError" class="exam-notice error-text" role="alert">{{ saveError }}
       <UiButton variant="ghost" size="small" @click="persist">重试保存</UiButton>
@@ -333,14 +367,14 @@ function splitKey(event: KeyboardEvent) {
     <div class="exam-content" :class="{expanded:showNavigator}">
       <button v-if="narrow && showNavigator" class="shade" aria-label="关闭题号面板" @click="showNavigator=false"/>
       <PracticeQuestionNavigator v-show="showNavigator" id="practice-numbers" :questions="questions" :position="position"
-        :statuses="statuses" :favorites="favorites" @navigate="goTo" />
+        :statuses="statuses" :favorites="favorites" :multiple="display==='multiple'" @navigate="goTo" />
       <button class="fold" :aria-label="showNavigator ? '收起题号栏' : '展开题号栏'" :title="showNavigator ? '收起题号栏' : '展开题号栏'"
         :aria-expanded="showNavigator" aria-controls="practice-numbers" @click="showNavigator=!showNavigator">
         <component :is="showNavigator ? ChevronLeft : ChevronRight" :size="15"/>
       </button>
       <div ref="questionList" class="exam-questions" :class="{'exam-multiple':display==='multiple'}"
         :style="{'--columns':columns}" role="region" :aria-label="display==='multiple' ? '题目列表' : '当前试题'">
-        <section v-for="{question,index} in displayedQuestions" :key="question.id" class="exam-split"
+        <section v-tile v-for="{question,index} in displayedQuestions" :key="question.id" class="exam-split"
           :class="display==='multiple' ? 'exam-inline' : 'exam-'+layout"
           :style="display==='single' ? { '--exam-split':split+'%' } : undefined"
           :data-current-question="index===position ? '' : undefined"
@@ -403,6 +437,11 @@ function splitKey(event: KeyboardEvent) {
           </div>
         </section>
       </div>
+    </div>
+    <div v-if="display==='multiple' && questions.length>batchSize" class="batch-nav">
+      <UiButton variant="icon" aria-label="上一组" :disabled="!batchStart" @click="goTo(batchStart-batchSize)"><ChevronLeft :size="16"/></UiButton>
+      第 {{batchStart+1}}–{{batchEnd}} 题
+      <UiButton variant="icon" aria-label="下一组" :disabled="batchEnd===questions.length" @click="goTo(batchEnd)"><ChevronRight :size="16"/></UiButton>
     </div>
   </section>
 
@@ -469,8 +508,10 @@ function splitKey(event: KeyboardEvent) {
 .summary-trigger { justify-self:end; }
 .exam-label { text-align:center; min-width:0; }
 .exam-label h1 { font-size:1.03rem; line-height:1.45; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.exam-label span,.question-head { font-variant-numeric:tabular-nums; font-size:.8rem; color:var(--muted); }
-.completion-bar { position:absolute; inset:auto 0 0; height:2px; background:var(--border); }
+.progress-line,.batch-nav,.question-head { font-variant-numeric:tabular-nums; font-size:.8rem; color:var(--muted); }
+.progress-line { grid-column:1/-1; display:flex; align-items:center; gap:14px; }
+.batch-nav { display:flex; justify-content:center; align-items:center; gap:12px; padding:4px; border-top:1px solid var(--border); }
+.completion-bar { flex:1; height:5px; background:var(--border); overflow:hidden; border-radius:6px; }
 .completion-bar div { height:100%; background:var(--accent-fill); transition:width .18s; }
 .exam-notice { padding:8px 16px; }
 .exam-content { container-name:exam; container-type:inline-size; --nav:180px; min-height:0; flex:1; display:flex; position:relative; }
@@ -479,12 +520,12 @@ function splitKey(event: KeyboardEvent) {
 .expanded .fold { left:var(--nav); }
 .fold:hover { background:var(--soft); color:var(--text); }
 .exam-questions { flex:1; display:grid; grid-template-rows:minmax(0,1fr); min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; container-type:inline-size; padding-inline:20px 4px; }
-.exam-questions.exam-multiple { grid-template-rows:none; grid-auto-rows:max-content; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); align-content:start; padding:0 0 0 20px; }
+.exam-questions.exam-multiple { grid-template-rows:none; grid-auto-rows:4px; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); align-content:start; align-items:start; column-gap:12px; padding:12px 14px 12px 24px; background:var(--soft); }
 .exam-split { min-width:0; min-height:0; display:grid; background:var(--surface); }
 .exam-horizontal { grid-template-columns:minmax(0,var(--exam-split)) 8px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
 .exam-vertical { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,var(--exam-split)) 8px minmax(0,1fr); }
-.exam-inline { display:block; border-right:1px solid var(--border); border-bottom:1px solid var(--border); padding:clamp(14px,1.5vw,24px); overflow-wrap:anywhere; }
-.exam-inline[data-current-question] { box-shadow:inset 0 2px var(--accent-fill); }
+.exam-inline { display:block; border-radius:12px; padding:clamp(14px,1.5vw,24px); overflow-wrap:anywhere; }
+.exam-inline .practice-prompt:focus { outline:none; }
 .exam-question-pane,.exam-answer-pane { padding:clamp(15px,2.5vw,38px); min-height:0; min-width:0; overflow:auto; }
 .exam-inline .exam-question-pane,.exam-inline .exam-answer-pane { overflow:visible; padding:0; }
 .exam-inline .exam-answer-pane { margin-top:14px; }

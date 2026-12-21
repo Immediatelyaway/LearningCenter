@@ -242,7 +242,8 @@ test('workspace agent creates a playable IELTS round and a calendar plan after a
     .toBe(round.questions[0].answer)
   await exam.getByRole('button',{name:'自测概要',exact:true}).click()
   await page.getByRole('dialog',{name:'自测概要'}).getByRole('button',{name:'新建自测'}).click()
-  await expect(page.getByRole('radio',{name:'词汇',exact:true})).toBeChecked()
+  await expect(page.getByRole('checkbox',{name:'词汇',exact:true})).toBeChecked()
+  await page.getByRole('checkbox',{name:'仅收藏'}).uncheck()
   await page.getByText('抽题范围',{exact:true}).click()
   await page.getByRole('button',{name:/^选择级别/}).click()
   const levels=page.getByRole('dialog',{name:'选择级别'})
@@ -250,14 +251,15 @@ test('workspace agent creates a playable IELTS round and a calendar plan after a
   if (await clearLevels.isEnabled()) await clearLevels.click()
   await levels.getByRole('checkbox',{name:'雅思',exact:true}).check()
   await levels.getByRole('button',{name:/应用筛选/}).click()
-  await page.getByRole('button',{name:'5 题',exact:true}).click()
+  const manualCount=Math.min(5,round.summary.questionCount)
+  await page.getByLabel('题目数量',{exact:true}).fill(String(manualCount))
   const manualDraw = page.waitForResponse(response => response.url().endsWith('/practice/rounds/draw')
     && response.request().method()==='POST')
   await page.getByRole('button',{name:'开始练习',exact:true}).click()
   const manualResponse = await manualDraw
   expect(manualResponse.ok(), await manualResponse.text()).toBe(true)
   const manualRound = (await manualResponse.json()).data as SavedRound
-  expect(manualRound.summary.requested).toBe(5)
+  expect(manualRound.summary.requested).toBe(manualCount)
   expect(manualRound.summary.questionCount).toBe(Math.min(5,round.summary.questionCount))
   await expect(page).toHaveURL('/practice?round='+manualRound.summary.id)
 

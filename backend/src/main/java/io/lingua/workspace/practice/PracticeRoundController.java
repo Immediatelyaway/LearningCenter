@@ -31,7 +31,7 @@ public class PracticeRoundController {
     public record Page(List<Summary> items, long total) {}
     public record Round(Summary summary, JsonNode settings, JsonNode questions, JsonNode state, int revision, List<Integer> favoriteQuestions) {}
     public record Create(@NotBlank @Size(max = 100) String title, @NotNull @Pattern(regexp = "IMMEDIATE|AFTER_SUBMIT") String judgeMode,
-                  @Min(1) @Max(100) int requested, @NotNull JsonNode settings, @NotNull JsonNode questions) {}
+                  @Min(1) @Max(5000) int requested, @NotNull JsonNode settings, @NotNull JsonNode questions) {}
     public record Save(@Min(1) int revision, @NotNull JsonNode state) {}
 
     public record Bookmark(@NotNull Boolean favorite) {}
@@ -58,6 +58,16 @@ public class PracticeRoundController {
     @ResponseStatus(HttpStatus.CREATED)
     Round create(Principal principal, @Valid @RequestBody Create input) {
         return rounds.create(Auth.userId(principal), input);
+    }
+
+    @PostMapping("/available")
+    PracticeDrawService.Availability available(Principal principal, @RequestBody PracticeDrawService.Settings settings) {
+        return draw.available(Auth.userId(principal), settings);
+    }
+
+    @PutMapping("/{id}/progress")
+    PracticeRoundService.Progress progress(Principal principal, @PathVariable long id, @Valid @RequestBody Save input) {
+        return rounds.progress(Auth.userId(principal), id, input);
     }
 
     @PostMapping("/draw")

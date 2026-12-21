@@ -30,7 +30,7 @@ export function playbackDefaults(values: Record<string, unknown>) {
 export function practiceDefaults(values: Record<string, unknown>) {
   const count = typeof values.practiceQuestionCount==='number' ? values.practiceQuestionCount : 10
   return {
-    practiceQuestionCount: Number.isInteger(count) && count>=1 && count<=100 ? count : 10,
+    practiceQuestionCount: Number.isInteger(count) && count>=1 && count<=5000 ? count : 10,
   }
 }
 

@@ -129,7 +129,7 @@ onMounted(() => { void api<{accountEmail:boolean}>('/auth/capabilities').then(re
         <h2>自测默认设置</h2>
         <form class="form-stack" @submit.prevent="save({preferences:{...practice}},true)">
           <div class="form-columns">
-            <label>默认题数<input v-model.number="practice.practiceQuestionCount" type="number" min="1" max="100" required /></label>
+            <label>默认题数<input v-model.number="practice.practiceQuestionCount" type="number" min="1" max="5000" required /></label>
           </div>
           <div class="dialog-footer"><UiButton type="submit" variant="primary">保存自测默认设置</UiButton></div>
         </form>

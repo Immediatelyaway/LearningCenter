@@ -33,6 +33,7 @@ class PracticeRoundIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper json;
     @Autowired PracticeRoundController rounds;
+    @Autowired PracticeItems history;
 
     @Test
     void keepsPrivateSnapshotsAndRejectsStaleWritesAndPostSubmissionChanges() throws Exception {
@@ -78,6 +79,12 @@ class PracticeRoundIntegrationTest {
         assertThat(submitted.summary().submitted()).isTrue();
         assertThat(submitted.summary().favorite()).isTrue();
         assertThat(submitted.favoriteQuestions()).containsExactly(1);
+        assertThat(history.list(771, "WORDS", "correct", "orbit", true, 1).total()).isEqualTo(1);
+        assertThat(history.list(772, "", "", "", false, 1).total()).isZero();
+        assertThatThrownBy(() -> history.hide(772, id, 1)).isInstanceOf(ApiException.class);
+        history.hide(771, id, 1);
+        assertThat(history.list(771, "", "", "", false, 1).total()).isZero();
+        assertThat(rounds.get(owner,id)).isEqualTo(submitted);
         rounds.bookmark(owner, id, 1, new PracticeRoundController.Bookmark(false));
         assertThat(rounds.get(owner, id).favoriteQuestions()).isEmpty();
         assertThat(rounds.get(owner, id).state()).isEqualTo(submittedState);

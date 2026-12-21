@@ -58,7 +58,9 @@ export const createRound = (
 export const drawRound = (body: {title:string; judgeMode:JudgeMode; requested:number; settings:RoundSettings}, signal: AbortSignal) =>
   api<SavedRound>(rounds+'/draw',{method:'POST',body,signal})
 export const saveRound = (id: string, revision: number, state: RoundState) =>
-  api<SavedRound>(rounds+'/'+id,{method:'PUT',body:{revision,state}})
+  api<{revision:number;submitted:boolean}>(rounds+'/'+id+'/progress',{method:'PUT',body:{revision,state}})
+export const availableQuestions = (settings:RoundSettings,signal:AbortSignal) =>
+  api<{total:number;maximum:number}>(rounds+'/available',{method:'POST',body:settings,signal})
 export const answerLabels: Record<AnswerStatus, string> = {
   correct:'答对', incorrect:'答错', known:'认识', unknown:'不认识', revealed:'看过答案', submitted:'已作答',
 }

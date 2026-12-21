@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NotebookPen, Plus, Star } from 'lucide-vue-next'
+import { ChartNoAxesCombined, NotebookPen, Plus, Star } from 'lucide-vue-next'
 import SidebarLinks from '../../components/SidebarLinks.vue'
 import PracticeRecordMenu from './PracticeRecordMenu.vue'
 import { listRounds, recordsChanged, type RoundSummary } from './practiceRounds'
@@ -11,6 +11,7 @@ const route=useRoute()
 const recent=shallowRef<RoundSummary[]>([])
 const shortcuts=computed(()=>[
   { label:'新建自测', icon:Plus, to:'/practice', active:!route.query.view && !route.query.round },
+  { label:'自测情况', icon:ChartNoAxesCombined, to:'/practice?view=results', active:route.query.view==='results' },
   { label:'收藏自测', icon:Star, to:'/practice?view=favorites', active:route.query.view==='favorites' },
 ])
 watch([()=>route.query.view,recordsChanged],(_value,_previous,cleanup)=>{
