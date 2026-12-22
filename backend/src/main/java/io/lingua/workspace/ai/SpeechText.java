@@ -55,7 +55,8 @@ final class SpeechText {
             """);
     private static final Pattern STAGE_DIRECTION = Pattern.compile("""
             (?ix)
-            (?:(?:singing|chanting|speaking|talking)(?:\\s+in\\s+(?:a\\s+)?(?:foreign|another|unknown|unidentified|an\\s+unknown)\\s+language)?|
+            (?:(?:suspenseful|tense|ominous|orchestral|instrumental)\\s+music | growling | (?:all|people)\\s+(?:screaming|shouting|cheering) |
+            (?:singing|chanting|speaking|talking)(?:\\s+in\\s+(?:a\\s+)?(?:foreign|another|unknown|unidentified|an\\s+unknown)\\s+language)?|
                 (?:外语|外文)(?:演唱|唱歌|歌声|对白)|歌声) |
             (?: (?:music|applause|alarm|sirens?|gunshots?|gunfire)\\s+(?:plays?|starts?|stops?|rings?|fades?|continues?|sounds?)|
                 (?:doors?|windows?)\\s+(?:slams?|opens?|closes?|creaks?|slamming|opening|closing|creaking)|

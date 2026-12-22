@@ -88,7 +88,7 @@ function move(event: KeyboardEvent) {
             <input type="range" min="0" max="2" step="1" :value="index" aria-label="思考强度" :disabled="disabled"
               :aria-valuetext="current.label" @input="strength=levels[($event.target as HTMLInputElement).valueAsNumber].value" />
           </div>
-          <p v-if="windows" class="caption-hint muted">{{ current.captions }}<template v-if="strength!=='FAST'"> 适用于部分中英双语视频，需系统中英文 OCR 支持。</template></p>
+          <p v-if="windows" class="caption-hint muted">{{ current.captions }}<template v-if="strength!=='FAST'"> 自动定位画面中的英文字幕。需 Windows 英文 OCR，未找到可靠字幕时沿用听写结果。</template></p>
           <AgentOptions v-if="model && clearable" :key="modelId" :model="modelId" />
         </template>
         <template v-else>

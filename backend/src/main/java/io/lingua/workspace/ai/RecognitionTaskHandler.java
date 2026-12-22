@@ -217,8 +217,14 @@ class RecognitionTaskHandler implements TaskHandler {
                         OpenAiClient.UsageContext.snapshot(user, execution.task().id(), audioModel, "ASR"), excerptOffset);
             } else {
                 try (var scan = whisper.scanCaptions(context.authorizedMedia(),position,next,localProfile,request.learningLanguage())) {
-                    var raw = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
-                            context.checkCancelled(), excerptOffset);
+                    List<RecognitionEngine.RawSegment> raw;
+                    try {
+                        raw=whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
+                                context.checkCancelled(), excerptOffset);
+                    } catch (ApiException ex) {
+                        if (scan==null || !"ASR_AUDIO_UNAVAILABLE".equals(ex.code())) throw ex;
+                        raw=List.of();
+                    }
                     result = scan==null ? raw : scan.combine(raw,context.checkCancelled());
                 }
             }

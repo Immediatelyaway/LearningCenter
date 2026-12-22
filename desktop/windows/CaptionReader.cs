@@ -6,7 +6,7 @@ using System.Threading;
 using System.Collections;
 using System.Text.RegularExpressions;
 
-// Optional, offline Windows OCR for bilingual dialogue with cyan captions and a red speaker.
+// Optional, offline Windows OCR for on-screen English dialogue.
 // Raw RGB frames arrive over stdin. This process never receives a path or a network address.
 // Resolve WinRT at runtime so the Windows distribution can still be built with Mono.
 class CaptionReader {
@@ -19,10 +19,10 @@ class CaptionReader {
         var language=Activator.CreateInstance(Win("Globalization.Language"),tag);
         return Engine.GetMethod("TryCreateFromLanguage").Invoke(null,new[]{language});
     }
-    static object Read(object engine,byte[] pixels) {
+    static object Read(object engine,byte[] pixels,int w=W,int h=H) {
         var data=Activator.CreateInstance(Writer);
         var gray=Enum.Parse(Win("Graphics.Imaging.BitmapPixelFormat"),"Gray8");
-        var bmp=Activator.CreateInstance(Bitmap,gray,W,H);
+        var bmp=Activator.CreateInstance(Bitmap,gray,w,h);
         try {
             Writer.GetMethod("WriteBytes").Invoke(data,new object[]{pixels});
             Bitmap.GetMethod("CopyFromBuffer").Invoke(bmp,new[]{Writer.GetMethod("DetachBuffer").Invoke(data,null)});
@@ -128,28 +128,122 @@ class CaptionReader {
         }
     }
 
+    // FFmpeg emits P6 frames. The dimensions are part of each header, so vertical,
+    // wide and letterboxed videos can all retain their original geometry.
+    static int SizeField(Stream input) {
+        int value=0, c;
+        while((c=input.ReadByte())>32) {
+            if(c<'0' || c>'9' || value>1920)throw new InvalidDataException();
+            value=value*10+c-'0';
+        }
+        if(value<1 || value>1920)throw new InvalidDataException();
+        return value;
+    }
+
+    static readonly Type Line=Win("Media.Ocr.OcrLine"), Word=Win("Media.Ocr.OcrWord");
+    static int Coord(object rect,string name) {
+        return Convert.ToInt32(rect.GetType().GetProperty(name).GetValue(rect,null));
+    }
+
+    // Rediscover text over the entire picture at least once a second. Between
+    // discoveries follow the detected rows, including room for line wrapping.
+    class Page {
+        int width,height,top,bottom,misses;
+        byte[] gray;
+        public Page(int w,int h){
+            width=w;
+            height=h;
+        }
+        public void Scan(int index,byte[] rgb,int fps){
+            bool discover=index%fps==0 || top>=bottom || misses>=2;
+            int y0=discover?0:top, y1=discover?height:bottom;
+            if(gray==null || gray.Length!=width*(y1-y0))gray=new byte[width*(y1-y0)];
+            for(int i=0,j=3*y0*width;i<(y1-y0)*width;i++,j+=3){
+                int light=(rgb[j]*77+rgb[j+1]*150+rgb[j+2]*29)>>8;
+                // Alternate the original and contrast-enhanced readings. This
+                // also works for dark text on light backgrounds.
+                if(!discover && passes>1 && index%2!=0) {
+                    light=Math.Max(0,Math.Min(255,(light-128)*2+128));
+                }
+                gray[i]=(byte)light;
+            }
+            var result=Read(english,gray,width,y1-y0);
+            int low=height,high=0,lines=0;
+            foreach(var row in (IEnumerable)Result.GetProperty("Lines").GetValue(result,null)){
+                string text=(string)Line.GetProperty("Text").GetValue(row,null);
+                if(text.Length>220 || text.Length<2 || !Regex.IsMatch(text,"[a-zA-Z]{2}"))continue;
+                var ys=new System.Collections.Generic.List<int>();
+                var hs=new System.Collections.Generic.List<int>();
+                int left=width,right=0;
+                foreach(var word in (IEnumerable)Line.GetProperty("Words").GetValue(row,null)){
+                    var rect=Word.GetProperty("BoundingRect").GetValue(word,null);
+                    int x=Coord(rect,"X"),h=Coord(rect,"Height");
+                    left=Math.Min(left,x);
+                    right=Math.Max(right,x+Coord(rect,"Width"));
+                    ys.Add(Coord(rect,"Y")+h/2);
+                    hs.Add(h);
+                }
+                if(ys.Count==0)continue;
+                ys.Sort();
+                hs.Sort();
+                int y=y0+ys[ys.Count/2], size=hs[hs.Count/2];
+                if(size<8 || right-left<12 || size>height/5)continue;
+                text=Regex.Replace(text,@"\s+"," ").Trim();
+                Console.WriteLine("R\t"+index+"\t"+((left+right)*500/width)+"\t"+(y*1000/height)
+                    +"\t"+Math.Max(1,size*1000/height)+"\t"+text);
+                int pad=Math.Max(3*size,height/14);
+                low=Math.Min(low,y-pad);
+                high=Math.Max(high,y+pad);
+                if(++lines>=16)break;
+            }
+            if(high>low){
+                top=Math.Max(low,0);
+                bottom=Math.Min(high,height);
+                misses=0;
+            } else misses++;
+        }
+    }
+
     static int Main(string[] args){
         try {
             Console.OutputEncoding=new UTF8Encoding(false);
             english=Language("en-US")??Language("en-GB");
-            chinese=Language("zh-Hans-CN");
-            if(english==null || chinese==null)return 2;
+            if(english==null)return 2;
+            try { chinese=Language("zh-Hans-CN"); } catch(Exception) { chinese=null; }
             passes=args.Length==1 && args[0]=="ULTRA"?3:args.Length==1 && args[0]=="PRECISE"?2:1;
-            using(var stream=Console.OpenStandardInput()){
-                byte[] data=new byte[3*Size];
+            using(var stream=new BufferedStream(Console.OpenStandardInput(),65536)){
+                byte[] data=null, crop=new byte[3*Size];
                 Frame prev=null;
+                Page page=null;
+                int width=0,height=0;
                 for(int index=0;;index++){
+                    int magic=stream.ReadByte();
+                    if(magic<0){
+                        if(prev!=null)prev.Emit();
+                        return 0;
+                    }
+                    if(magic!='P' || stream.ReadByte()!='6' || stream.ReadByte()!=10)return 3;
+                    int w=SizeField(stream),h=SizeField(stream);
+                    if(SizeField(stream)!=255)return 3;
+                    if(width!=w || height!=h){
+                        width=w;
+                        height=h;
+                        page=new Page(w,h);
+                        data=new byte[3*w*h];
+                    }
                     for(int offset=0;offset<data.Length;){
                         int n=stream.Read(data,offset,data.Length-offset);
-                        if(n==0){
-                            if(offset!=0)return 3;
-                            if(prev!=null)prev.Emit();
-                            return 0;
-                        }
+                        if(n==0)return 3;
                         offset+=n;
                     }
-                    var f=new Frame(index,data);
-                    if(f.count>150 && f.Same(prev)){
+                    // Keep the high-contrast bilingual decoder as independent
+                    // evidence. It is never a prerequisite for scanning the page.
+                    Frame f=null;
+                    if(chinese!=null && w==1920 && h==1080){
+                        for(int y=0;y<H;y++)Buffer.BlockCopy(data,3*((h-H+y)*w+(w-W)/2),crop,y*3*W,3*W);
+                        f=new Frame(index,crop);
+                    }
+                    if(f!=null && f.count>150 && f.Same(prev)){
                         if(f.count>prev.count){
                             f.alternate=prev.mask;
                             f.start=prev.start;
@@ -158,8 +252,9 @@ class CaptionReader {
                         prev.end=index;
                     } else {
                         if(prev!=null)prev.Emit();
-                        prev=f.count>150?f:null;
+                        prev=f!=null && f.count>150?f:null;
                     }
+                    page.Scan(index,data,2*passes);
                 }
             }
         } catch(Exception) {

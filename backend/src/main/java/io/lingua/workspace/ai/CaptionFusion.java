@@ -14,13 +14,15 @@ import static io.lingua.workspace.ai.AgentRecognitionEngine.comparable;
 final class CaptionFusion {
     private CaptionFusion() {}
 
-    private record Turn(long start, long end, List<String> readings, List<RawSegment> audio) {
+    private record Turn(long start, long end, List<String> readings, List<RawSegment> audio,
+                        boolean screen, boolean stable, boolean corroborated) {
         String text() { return readings.getFirst(); }
     }
 
     private static List<Turn> parse(List<String> lines, long from, long to, int fps) {
         var turns = new ArrayList<Turn>();
         for (var line : lines) {
+            if (line.startsWith("R\t")) continue;
             String[] fields = line.split("\t");
             if (fields.length < 3 || fields.length > 5) continue;
             int first = Integer.parseInt(fields[0]), after = Integer.parseInt(fields[1]);
@@ -45,24 +47,81 @@ final class CaptionFusion {
                     readings.addAll(0,last.readings);
                 }
             }
-            turns.add(new Turn(start, end, readings, new ArrayList<>()));
+            turns.add(new Turn(start, end, readings, new ArrayList<>(),false,false,false));
         }
         return turns;
     }
 
+    // Speech timestamps sometimes drift by several seconds after an extended
+    // silence. Only re-link a run if multiple distinct phrases shift together.
+    private record Match(int audio,int screen,long delay) {}
+
+    private static java.util.Map<Integer,List<Turn>> drift(List<RawSegment> audio,List<Turn> screen) {
+        var links=new java.util.HashMap<Integer,List<Turn>>();
+        Match prev=null;
+        for (int i=0;i<audio.size();i++) {
+            var row=audio.get(i);
+            String heard=comparable(row.text());
+            if (heard.length()<4) continue;
+            Match best=null;
+            double highest=.64;
+            for (int j=0;j<screen.size();j++) {
+                var turn=screen.get(j);
+                long delay=turn.start-row.startMs();
+                if (Math.abs(delay)>12000 || !turn.screen || !turn.stable) continue;
+                String key=comparable(turn.text());
+                double score=similarity(heard,key);
+                if (key.length()>=10 && heard.contains(key)) score=Math.max(score,.92);
+                score-=Math.abs(delay)/100000.;
+                if (score>highest) {
+                    highest=score;
+                    best=new Match(i,j,turn.start<row.endMs() && turn.end>row.startMs() ? 0 : delay);
+                }
+            }
+            if (best==null) continue;
+            if (prev!=null && best.screen>prev.screen && best.screen-prev.screen<=5 && i-prev.audio<=4
+                    && Math.abs(best.delay)>=2000 && Math.abs(prev.delay)>=2000
+                    && Long.signum(best.delay)==Long.signum(prev.delay) && Math.abs(best.delay-prev.delay)<=4500
+                    && row.startMs()-audio.get(prev.audio).endMs()<=12000
+                    && !comparable(screen.get(best.screen).text()).equals(comparable(screen.get(prev.screen).text()))) {
+                var run=screen.subList(prev.screen,best.screen+1);
+                for (int k=prev.audio;k<=i;k++) {
+                    var list=links.computeIfAbsent(k,unused -> new ArrayList<>());
+                    for (var part:run) if (!list.contains(part)) list.add(part);
+                }
+            }
+            prev=best;
+        }
+        return links;
+    }
+
     static List<RawSegment> combine(List<RawSegment> speech,List<String> lines,long from,long to,int fps) {
         var turns = parse(lines,from,to,fps);
+        int specialized=turns.size();
+        for (var cue:ScreenCaptions.find(lines,speech,from,to,fps)) {
+            // Never emit a second copy when both decoders read the same frames.
+            if (turns.subList(0,specialized).stream().anyMatch(t -> t.start<cue.end() && t.end>cue.start())) continue;
+            turns.add(new Turn(cue.start(),cue.end(),List.of(cue.text()),new ArrayList<>(),
+                    true,cue.stable(),cue.corroborated()));
+        }
         if (turns.isEmpty()) return speech;
+        turns.sort(Comparator.comparingLong(Turn::start));
         var output = new ArrayList<RawSegment>();
         // A single decode can span several caption changes, and one printed turn can span
         // several utterances. Connect substantial overlaps before replacing either side.
         var groups = new java.util.LinkedHashMap<RawSegment,List<Turn>>();
-        for (var row : speech) {
+        var shifted=drift(speech,turns);
+        for (int i=0;i<speech.size();i++) {
+            var row=speech.get(i);
             var group = new ArrayList<Turn>();
-            for (var turn : turns) {
+            for (var turn : shifted.getOrDefault(i,turns)) {
                 long overlap=Math.min(row.endMs(),turn.end)-Math.max(row.startMs(),turn.start);
                 long shorter=Math.min(row.endMs()-row.startMs(),turn.end-turn.start);
-                if (overlap*3 < shorter || overlap<120) continue;
+                // One speech segment can end with the opening words of the next caption.
+                boolean sameWords=turn.screen && overlap>=-350 && comparable(turn.text()).length()>=4
+                        && comparable(row.text()).contains(comparable(turn.text()));
+                if (!shifted.containsKey(i) && !sameWords && (overlap<120 || overlap*3<shorter
+                        && !(turn.corroborated && overlap>=450))) continue;
                 group.add(turn);
                 turn.audio.add(row);
             }
@@ -81,16 +140,28 @@ final class CaptionFusion {
                     for (var neighbor : groups.get(row)) if (visited.add(neighbor)) connected.add(neighbor);
                 }
             }
-            String heard=utterances.stream().map(RawSegment::text).collect(Collectors.joining(" "));
+            connected.sort(Comparator.comparingLong(Turn::start));
+            String heard=utterances.stream().sorted(Comparator.comparingLong(RawSegment::startMs)).map(RawSegment::text).collect(Collectors.joining(" "));
             String seen=connected.stream().map(Turn::text).collect(Collectors.joining(" "));
             boolean printedOnly=utterances.isEmpty();
             // A very weak decode may be wholly wrong. Require repeated visual agreement,
             // aligned boundaries and an untruncated, multi-word caption before overruling it.
             if (printedOnly) {
                 String key=comparable(seen);
-                boolean stable=turn.readings.stream().filter(t -> comparable(t).equals(key)).count()>=2;
-                if (!stable || key.length()<5 || turn.end-turn.start<750
-                        || speech.stream().anyMatch(r -> r.startMs()<turn.end && r.endMs()>turn.start)) continue;
+                boolean stable=turn.stable || turn.readings.stream().filter(t -> comparable(t).equals(key)).count()>=2;
+                if (!stable || key.length()<(turn.corroborated?3:5) || turn.end-turn.start<750) continue;
+                if (speech.stream().anyMatch(r -> r.startMs()<turn.end && r.endMs()>turn.start)) {
+                    if (!turn.corroborated) continue;
+                    long end=speech.stream().mapToLong(RawSegment::startMs).filter(s -> s>turn.start)
+                            .min().orElse(turn.end);
+                    long start=speech.stream().mapToLong(RawSegment::endMs).filter(s -> s<turn.end)
+                            .max().orElse(turn.start);
+                    if (Math.min(turn.end,end)-Math.max(turn.start,start)>=750) {
+                        output.add(new RawSegment("caption-"+turn.start, Math.max(turn.start,start), Math.min(turn.end,end),
+                                turn.text(),"OCR",BooleanNode.FALSE));
+                    }
+                    continue;
+                }
             } else if (similarity(seen,heard)<.37 || comparable(seen).length()*3<comparable(heard).length()*2) {
                 var only=utterances.iterator().next();
                 String key=comparable(seen);
@@ -98,8 +169,17 @@ final class CaptionFusion {
                         && seen.split(" ").length>=3 && only.evidence()!=null && only.evidence().isNumber()
                         && only.evidence().asDouble()<.45 && Math.abs(turn.start-only.startMs())<=650
                         && Math.abs(turn.end-only.endMs())<=650 && key.length()*3>=comparable(heard).length()*2
-                        && turn.readings.stream().filter(t -> comparable(t).equals(key)).count()>=2;
-                if (!weak) {
+                        && (turn.stable || turn.readings.stream().filter(t -> comparable(t).equals(key)).count()>=2);
+                boolean consensus=connected.size()==1 && utterances.size()==1 && turn.corroborated
+                        && key.length()>=5 && Math.abs(turn.start-only.startMs())<=1300
+                        && Math.abs(turn.end-only.endMs())<=1200 && (similarity(seen,heard)>=.25
+                            || only.evidence()!=null && only.evidence().isNumber() && only.evidence().asDouble()<.8
+                            && Math.abs(turn.start-only.startMs())<=550 && Math.abs(turn.end-only.endMs())<=550);
+                boolean sequence=connected.size()>=2 && connected.size()==utterances.size()
+                        && connected.stream().allMatch(t -> t.corroborated)
+                        && Math.abs(heard.length()-seen.length())<=Math.max(8,seen.length()/2)
+                        && similarity(seen,heard)>=.30;
+                if (!weak && !consensus && !sequence) {
                     output.addAll(utterances);
                     continue;
                 }
@@ -112,6 +192,17 @@ final class CaptionFusion {
             }
         }
         output.sort(Comparator.comparingLong(RawSegment::startMs));
+        // Whisper may put the end of an unrelated phrase a fraction of a
+        // second inside a verified caption. Preserve both without overlapping.
+        for (int i=1;i<output.size();i++) {
+            var before=output.get(i-1);
+            var after=output.get(i);
+            if (before.endMs()<=after.startMs() || before.source().equals(after.source())) continue;
+            if (before.startMs()<after.startMs()) {
+                output.set(i-1,new RawSegment(before.id(),before.startMs(),after.startMs(),
+                        before.text(),before.source(),before.evidence()));
+            }
+        }
         return output;
     }
 

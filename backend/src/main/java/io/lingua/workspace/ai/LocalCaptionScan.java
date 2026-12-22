@@ -48,11 +48,11 @@ final class LocalCaptionScan implements AutoCloseable {
             file = Files.createTempFile("lingua-captions-", ".tsv");
             var discard = ProcessBuilder.Redirect.DISCARD;
             var frames = new ProcessBuilder(ffmpeg, "-nostdin", "-v", "error", "-ss", seconds(from),
-                    "-t", seconds(to-from), "-protocol_whitelist", "file,pipe", "-threads", "6", "-i", media.toString(),
+                    "-t", seconds(to-from), "-protocol_whitelist", "file,pipe", "-hwaccel", "auto", "-threads", "6", "-i", media.toString(),
                     "-map", "0:V:0", "-an", "-filter_threads", "2", "-vf",
-                    "fps=" + fps + ",scale=1920:1080:flags=fast_bilinear,crop=1248:270:336:810",
+                    "fps=" + fps + ",scale=w='if(gte(dar,1),1920,1440)':h='if(gte(dar,1),1440,1920)':force_original_aspect_ratio=decrease:flags=fast_bilinear",
                     "-frames:v", Long.toString((fps*(to-from)+999)/1000),
-                    "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1").redirectError(discard);
+                    "-pix_fmt", "rgb24", "-c:v", "ppm", "-f", "image2pipe", "pipe:1").redirectError(discard);
             var ocr = new ProcessBuilder(reader.toString(), profile.name()).redirectError(discard).redirectOutput(file.toFile());
             return new LocalCaptionScan(ProcessBuilder.startPipeline(List.of(frames,ocr)),file,fps,from,to);
         } catch (IOException unavailable) {
