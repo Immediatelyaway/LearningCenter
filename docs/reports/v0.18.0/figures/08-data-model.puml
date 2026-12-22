@@ -1,0 +1,100 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+!pragma layout smetana
+hide circle
+skinparam classBackgroundColor #F6FAFF
+skinparam classBorderColor #658AB2
+skinparam classHeaderBackgroundColor #E2EEFF
+skinparam classAttributeIconSize 0
+skinparam linetype polyline
+entity "账号  sys_user" as user {
+  * id
+}
+entity "视频  video" as video {
+  * id
+  --
+  user_id
+}
+entity "字幕轨  subtitle_track" as track {
+  * id
+  --
+  video_id
+  revision
+}
+entity "台词  subtitle_segment" as segment {
+  * id
+  --
+  track_id
+  start_ms / end_ms
+  learning_text
+}
+entity "听写  study_dictation" as dictation {
+  * track_id / user_id
+  * track_revision
+  * level_code / mode_code
+}
+entity "个人词条  user_word" as word {
+  * id
+  --
+  user_id / entry_id
+  normalized_lemma
+}
+entity "例句  user_word_context" as context {
+  * id
+  --
+  user_word_id
+  context_key
+}
+entity "自测  practice_round" as round {
+  * id
+  --
+  user_id
+  settings
+}
+entity "试题记录  practice_item" as item {
+  * round_id / question_no
+  --
+  material / mode_code
+  outcome
+}
+user "1" -- "0..*" video
+user "1" -- "0..*" word
+user "1" -- "0..*" round
+video "1" -- "0..*" track
+track "1" -- "0..*" segment
+track "1" -- "0..*" dictation
+word "1" -- "0..*" context
+round "1" -- "0..*" item
+@enduml

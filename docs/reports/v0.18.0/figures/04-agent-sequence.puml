@@ -1,0 +1,62 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam sequence {
+    ParticipantBackgroundColor #EAF2FF
+    ParticipantBorderColor #668FBC
+    LifeLineBorderColor #B0C3DA
+    GroupBorderColor #7896B9
+    GroupBackgroundColor #F3F8FE
+    GroupHeaderFontColor #1E4B77
+    DividerBackgroundColor #E0F5F0
+    DividerBorderColor #5A998E
+}
+hide footbox
+skinparam maxMessageSize 205
+actor "学习者" as U
+participant "Vue / 原生桥" as V
+participant "Spring 服务" as S #DDF5ED
+participant "Python 状态图" as G
+participant "模型端点" as M
+participant "任务执行器" as W
+U -> V : 提出学习目标
+V -> S : turns，附场景与资源引用
+S -> S : 校验账号和资源归属
+S -> G : /v1/step，启动本轮
+loop 决策与观察，受步数和预算限制
+  G --> S : 需要模型或工具结果
+  alt 模型请求
+    S -> M : 发送必要上下文
+    M --> S : 回复或工具建议
+  else 业务工具
+    S -> S : 校验参数与写入权限
+    opt 需要确认
+      S --> V : 待确认的具体修改
+      U -> V : 批准或拒绝
+      V -> S : resolve，提交本次决定
+    end
+    opt 已获准的长任务
+      S -> W : 创建业务任务
+      W --> S : 任务标识与初始状态
+    end
+  end
+  S -> G : 以对应中断和真实回执恢复
+end
+G --> S : 本轮答复
+S --> V : 展示答复或进度卡片
+opt 存在后台任务
+  W --> S : 进度与最终结果
+  S --> V : SSE 事件
+end
+@enduml

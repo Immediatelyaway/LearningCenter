@@ -1,0 +1,56 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+!pragma layout smetana
+rectangle "Windows 完整版\nWebView2 · Vue · 原生桥" as win
+rectangle "浏览器\nVue 单页应用" as browser
+rectangle "Spring Boot 业务服务\n认证 · API · 任务事件" as core #DDF5ED
+rectangle "学习领域\n媒体、字幕、计划与自测" as domain
+rectangle "后台任务\n识别、导入与进度" as worker
+rectangle "智能体适配层\n权限、工具与模型调用" as agent
+database "业务存储\n桌面 H2 或 Web MySQL" as db
+rectangle "本机媒体工具\nFFmpeg · Whisper · Windows OCR" as local
+rectangle "可选 Python 服务\nLangGraph · SQLite" as py #DDF5ED
+rectangle "已配置的模型端点\n本地或远程" as model #FFF3D8
+win --> core : 本机回环
+browser --> core : Web API
+core --> domain
+core --> worker
+core --> agent
+domain --> db
+worker --> local
+worker --> db
+agent --> py : 回环调用
+agent --> model : 按需推理
+@enduml

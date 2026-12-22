@@ -1,0 +1,57 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+!pragma layout smetana
+skinparam componentStyle rectangle
+component "RecognitionService\n检查资源与参数、分配任务和字幕轨" as create #DDF5ED
+component "RecognitionTaskHandler\n分窗、取消、进度与结果提交" as task
+component "WhisperAsrAdapter\n取音频与转写" as speech
+component "LocalCaptionScan\n取帧并启动本机 OCR" as vision
+component "AgentRecognitionEngine\n按配置复核与翻译" as agent
+component "CaptionReader.exe\n全画面定位、局部跟踪与复读" as read
+component "ScreenCaptions\n跨帧投票与行分组" as track
+component "CaptionFusion\n对齐语音与画面，保留回退路径" as fusion #DDF5ED
+database "字幕轨、片段与任务检查点" as store
+create --> task : 任务队列
+task --> speech
+task --> vision
+task --> agent : 智能体模式
+vision --> read : 帧管道
+read --> track : 位置、帧号、文本
+track --> fusion
+speech --> fusion : 时段与听写
+agent ..> fusion : 复用本地证据
+fusion --> store : 由任务处理器提交
+agent --> store : 经校验后提交
+@enduml

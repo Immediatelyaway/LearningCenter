@@ -1,0 +1,54 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+start
+:填写名称，选择来源、范围与题型;
+:提取可用词汇、短语和台词;
+:规范化英文，合并跨来源重复材料;
+:检查释义、选项、音频和题型条件;
+if (可用材料数 N 大于零？) then (是)
+  :返回 N 与可选上限 min(N, 5000);
+  :选择题量，提交抽题请求;
+  if (服务端复核通过？) then (是)
+    :抽取材料并分配兼容题型;
+    #DDF5ED:创建自测，保存作答进度与收藏;
+    :按材料类型、答题结果筛选和回顾;
+  else (否)
+    :提示范围或可选数量变化，重新选择;
+  endif
+else (否)
+  :保留筛选项，提示放宽范围或调整题型;
+endif
+stop
+@enduml

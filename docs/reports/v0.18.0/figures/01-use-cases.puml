@@ -1,0 +1,58 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+!pragma layout smetana
+left to right direction
+actor "学习者" as learner
+actor "管理人员" as admin
+rectangle "映语工作区" #FAFCFF {
+  usecase "管理资料与阅读文稿" as intake
+  usecase "播放、查字幕与回听" as play
+  usecase "选词、收藏与听写" as study
+  usecase "制定计划与复习自测" as practice
+  usecase "向智能体表达目标" as agent #DDF5ED
+  usecase "审核拟执行的修改" as approve #FFF3D8
+  usecase "管理账号与查看审计" as audit
+}
+actor "已配置的模型服务" as model
+learner --> intake
+learner --> play
+learner --> study
+learner --> practice
+learner --> agent
+learner --> approve
+admin --> audit
+agent --> model : 推理
+study ..> model : 可选讲解
+@enduml

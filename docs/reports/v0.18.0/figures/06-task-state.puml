@@ -1,0 +1,54 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+!pragma layout smetana
+hide empty description
+state "等待执行\nQUEUED" as queued
+state "运行中\nRUNNING" as running
+state "已请求取消\nCANCEL_REQUESTED" as stopping #FFF3D8
+state "已取消\nCANCELLED" as cancelled
+state "失败\nFAILED" as failed #FDECE8
+state "成功\nSUCCEEDED" as success #DDF5ED
+[*] --> queued : 受理
+queued --> running : 执行器领取租约
+running --> running : 心跳或租约过期后重新领取
+queued --> stopping : 请求取消
+running --> stopping : 请求取消
+stopping --> cancelled : 确认取消
+running --> failed : 执行出错
+running --> success : 完成提交
+failed --> queued : 满足重试条件
+cancelled --> queued : 满足重试条件
+success --> [*]
+@enduml

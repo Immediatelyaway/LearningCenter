@@ -1,0 +1,63 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontSize 16
+skinparam defaultFontColor #172F4D
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ArrowColor #526982
+skinparam ArrowFontColor #365471
+skinparam ArrowFontSize 14
+skinparam ArrowThickness 1.4
+skinparam Padding 7
+skinparam nodesep 35
+skinparam ranksep 40
+skinparam packageStyle rectangle
+skinparam packageBackgroundColor #F8FAFD
+skinparam packageBorderColor #B5C7DC
+skinparam packageFontStyle bold
+skinparam rectangleBackgroundColor #EAF2FF
+skinparam rectangleBorderColor #668FBC
+skinparam actorBorderColor #284768
+skinparam actorBackgroundColor #EAF2FF
+skinparam usecaseBackgroundColor #F2F7FF
+skinparam usecaseBorderColor #7193BC
+skinparam databaseBackgroundColor #FFF5DD
+skinparam databaseBorderColor #BC9044
+skinparam componentBackgroundColor #EAF2FF
+skinparam componentBorderColor #668FBC
+skinparam activityBackgroundColor #EDF4FF
+skinparam activityBorderColor #648CBB
+skinparam activityDiamondBackgroundColor #FFF3D8
+skinparam activityDiamondBorderColor #C99137
+skinparam stateBackgroundColor #EAF2FF
+skinparam stateBorderColor #668FBC
+start
+:核对视频授权、学习语言和识别区间;
+if (极速档或不具备读屏条件？) then (是)
+  :按原路径听写，保留语音时间戳;
+else (否)
+  fork
+    :提取音频，Whisper 转写;
+    :按起止时间记录语音片段;
+  fork again
+    :均衡每秒 2 帧，精细每秒 4 帧;
+    :周期性全画面定位，跟踪文字行;
+    :跨帧投票，过滤孤立文字与角标;
+  end fork
+  if (获得可用画面证据？) then (是)
+    :比较文字、位置与时段;
+    if (连续多句存在一致的时间偏移？) then (是)
+      :按对应语句重新关联;
+    endif
+    :合并换行、处理接话，保留无字幕对白;
+  else (否)
+    :沿用可用的语音结果;
+  endif
+endif
+if (本窗口有可发布内容？) then (是)
+  #DDF5ED:写入片段和来源，保留跨窗口尾句;
+endif
+:更新检查点与进度，继续或结束;
+stop
+@enduml
