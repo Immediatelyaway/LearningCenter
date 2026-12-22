@@ -18,6 +18,8 @@ final class AgentSampling {
             if (end <= start) continue;
             long duration = end - start;
             times.add(start + duration / 2);
+            // Local OCR has already observed multiple frames of this card.
+            if ("OCR".equals(line.kind()) && profile != Profile.ULTRA) continue;
             // One long ASR segment can span several distinct caption cards.
             long stride = profile == Profile.BALANCED ? 1800 : 1200;
             if (duration >= 1800) {

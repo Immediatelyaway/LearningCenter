@@ -1395,12 +1395,12 @@ class WorkspaceAgent implements TaskHandler {
                 if (plan.targetLanguage().isBlank()) {
                     if ("AUTO".equals(policy)) return execute(ctx,plan,id);
                     return pending("APPROVAL",plan.tool(),"开始本地字幕识别？",
-                            "在本机用 Whisper 转写「"+title+"」，源语言 "+plan.language()+"。已有字幕不会直接覆盖。",
+                            localRecognition(plan,audio)+"「"+title+"」，源语言 "+plan.language()+"。已有字幕不会直接覆盖。",
                             approval(),action("TOOL",plan,id));
                 }
                 if (audio || visionModel(ctx,plan)==null) {
                     if (model(ctx)==null) return reply("本机可以转写原文。双语字幕还需选择一个文本模型用于翻译。");
-                    return pending("APPROVAL",plan.tool(),"生成双语字幕？","本机 Whisper 转写「"+title+"」，将文字交给所选模型翻译为 "+plan.targetLanguage()+"。",
+                    return pending("APPROVAL",plan.tool(),"生成双语字幕？",localRecognition(plan,audio)+"「"+title+"」，将识别文字交给所选模型翻译为 "+plan.targetLanguage()+"。",
                             approval(),action("TOOL",plan,id));
                 }
             }
@@ -2295,6 +2295,15 @@ class WorkspaceAgent implements TaskHandler {
         return completed(AgentTool.TRANSLATE_SUBTITLES,"已翻译并保存 "+count+" 条字幕，原文和时间轴已保留。",details);
     }
 
+    private static String localRecognition(AgentPlan plan, boolean audio) {
+        if (audio || !plan.language().startsWith("en")) return "本机 Whisper 转写";
+        return switch (AgentRecognitionEngine.profile(plan.strength())) {
+            case FAST -> "极速 · 本机 Whisper 转写";
+            case BALANCED -> "均衡 · 本机听写，尝试读取画面双语字幕核对";
+            case PRECISE, ULTRA -> "精细 · 本机听写，加密采样并多次读取画面双语字幕核对";
+        };
+    }
+
     private Result recognize(Context ctx, AgentPlan plan, long id, String trackId, String revision) {
         var video = library.requireVideo(ctx.user(),id);
         boolean audio = "AUDIO".equals(video.get("mediaKind"));
@@ -2307,9 +2316,11 @@ class WorkspaceAgent implements TaskHandler {
         var options = new LinkedHashMap<String,String>();
         if (offline || textOnly && audio) {
             options.put("engine","WHISPER");
+            if (!audio) options.put("localCaptionProfile",plan.strength());
         } else {
             options.put("engine","AGENT");
-            options.put("agentStrength",textOnly ? "FAST" : plan.strength());
+            options.put("agentStrength",plan.strength());
+            if (textOnly) options.put("agentTextOnly","true");
             options.put("agentModelId",selected);
         }
         if (!plan.targetLanguage().isBlank() && !plan.targetLanguage().equals(plan.language()) && !(textOnly && audio)) options.put("agentTranslate","true");
@@ -2328,7 +2339,9 @@ class WorkspaceAgent implements TaskHandler {
             var data = json.createObjectNode().put("tool",AgentTool.RECOGNIZE_VIDEO.name()).put("taskId",started.taskId())
                     .put("videoId",id+"").put("videoTitle",String.valueOf(video.get("title"))).put("trackId",started.trackId());
             data.putArray("videos").add(videoLink(json.valueToTree(video)));
-            return completed(AgentTool.RECOGNIZE_VIDEO,"已提交「" + video.get("title") + "」的字幕识别，可以在任务中心查看进度。",data);
+            String method = offline || textOnly ? localRecognition(plan,audio) : "智能体识别";
+            data.put("strength",plan.strength());
+            return completed(AgentTool.RECOGNIZE_VIDEO,"已提交「" + video.get("title") + "」的字幕识别（"+method+"），可以在任务中心查看进度。",data);
         } catch (ApiException expected) {
             if (!"RECOGNITION_REPLACE_REQUIRED".equals(expected.code())) throw expected;
             var track = subtitles.list(ctx.user(),id).stream().findFirst().orElseThrow(() -> expected);
@@ -2362,7 +2375,9 @@ class WorkspaceAgent implements TaskHandler {
     private AgentPlan configureRecognition(Context ctx, AgentPlan plan, String text) {
         var preferences = subtitlePreferences(ctx.user());
         var configured = recognitionLanguages(text,plan.language(),plan.targetLanguage(),preferences.source(),preferences.target());
-        return new AgentPlan(plan.tool(),plan.query(),configured.source(),configured.target(),plan.strength(),plan.startMs(),plan.endMs(),
+        String strength = plan.strength();
+        if (strength==null || !Set.of("FAST","BALANCED","PRECISE","ULTRA").contains(strength)) strength=ctx.run().chat().strength();
+        return new AgentPlan(plan.tool(),plan.query(),configured.source(),configured.target(),strength,plan.startMs(),plan.endMs(),
                 plan.source(),plan.request(),selectedRecognitionModel(ctx,preferences.modelId(),false));
     }
 

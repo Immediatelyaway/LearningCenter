@@ -9,10 +9,11 @@ const props = defineProps<{ models: AgentModel[]; disabled?: boolean; clearable?
 const strength = defineModel<ChatStrength>({ required:true })
 const modelId = defineModel<string>('modelId', { required:true })
 const levels = [
-  {value:'FAST',label:'极速'},
-  {value:'BALANCED',label:'均衡'},
-  {value:'PRECISE',label:'精细'},
+  {value:'FAST',label:'极速',captions:'本地视频优先听写，省去画面校对。'},
+  {value:'BALANCED',label:'均衡',captions:'本地听写时尝试每秒采样 2 次，核对英文对白。'},
+  {value:'PRECISE',label:'精细',captions:'本地听写时尝试每秒采样 4 次，交叉核对文字和换句时间。'},
 ] as const
+const windows = import.meta.env.VITE_DESKTOP_EDITION && /Windows/i.test(navigator.userAgent)
 const open = ref(false)
 const picking = ref(false)
 const trigger = ref<InstanceType<typeof PopoverTrigger>>()
@@ -87,6 +88,7 @@ function move(event: KeyboardEvent) {
             <input type="range" min="0" max="2" step="1" :value="index" aria-label="思考强度" :disabled="disabled"
               :aria-valuetext="current.label" @input="strength=levels[($event.target as HTMLInputElement).valueAsNumber].value" />
           </div>
+          <p v-if="windows" class="caption-hint muted">{{ current.captions }}<template v-if="strength!=='FAST'"> 适用于部分中英双语视频，需系统中英文 OCR 支持。</template></p>
           <AgentOptions v-if="model && clearable" :key="modelId" :model="modelId" />
         </template>
         <template v-else>
@@ -124,6 +126,7 @@ function move(event: KeyboardEvent) {
 .chat-model-button span { max-width:100%; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); font-size:.86rem; }
 .chat-model-button span svg { display:inline; vertical-align:middle; }
 .chat-strength-heading button:disabled { opacity:.45; }
+.caption-hint { font-size:.8rem; line-height:1.5; margin:6px 3px 2px; }
 .chat-strength-range { position:relative; height:36px; margin-top:8px; }
 .chat-strength-track { position:absolute; inset:5px 0; overflow:hidden; border-radius:18px; background:var(--soft); box-shadow:inset 0 0 0 1px var(--border); }
 .chat-strength-track > span { position:relative; display:block; height:100%; width:calc(var(--strength-position) * .93 + 7%); border-radius:inherit; background:linear-gradient(110deg,color-mix(in srgb,var(--accent-fill) 79%,black),var(--accent-fill) 55%,color-mix(in srgb,var(--accent-fill) 70%,white)); transition:width 320ms cubic-bezier(.22,.7,.3,1); }

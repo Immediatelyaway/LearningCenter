@@ -31,7 +31,7 @@ final class CaptionTimeline {
                 probeAt = 0;
             } else if (hasSpeech) {
                 if (!window.complete || window.frames.isEmpty()) misses = 0;
-                else if (++misses >= 2) probeAt = end + 60_000;
+                else if (++misses >= 2) probeAt = end + 12_000;
             }
         }
 
@@ -128,7 +128,7 @@ final class CaptionTimeline {
                 if (end - start < 160) break;
                 var refs = new ArrayList<Evidence>();
                 for (var ref : cue.evidence()) {
-                    if (ref.kind().equals("ASR") && ref.startMs() < end && ref.endMs() > start) refs.add(ref);
+                    if (!ref.kind().equals("FRAME") && ref.startMs() < end && ref.endMs() > start) refs.add(ref);
                 }
                 if (visual) {
                     long time = Math.max(line.first(), start);

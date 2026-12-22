@@ -119,6 +119,14 @@ public class RecognitionService {
         if (excerpt && (!(localSpeech || remoteSpeech || agent) || request.mode() != RecognitionEngine.Mode.ASR)) {
             throw ApiException.badRequest("RECOGNITION_MODE_UNAVAILABLE","音频片段适用于语音识别。");
         }
+        boolean localCaptions = request.options().containsKey("localCaptionProfile");
+        if (localCaptions && (!direct || !localSpeech || audioOnly)) {
+            throw ApiException.badRequest("INVALID_AGENT_OPTIONS", "本地画面校对仅适用于桌面关联视频");
+        }
+        boolean textOnly = request.options().containsKey("agentTextOnly");
+        if (textOnly && (!direct || !agent || audioOnly || !"true".equals(request.options().get("agentTextOnly")))) {
+            throw ApiException.badRequest("INVALID_AGENT_OPTIONS", "请检查本地文字校对设置");
+        }
         boolean agentRemoteSpeech = agent && audioOnly && request.asrModelId() != null && !request.asrModelId().isBlank();
         boolean conventional = localSpeech || remoteSpeech;
         boolean real = conventional || agent;
@@ -143,7 +151,7 @@ public class RecognitionService {
             if (strength == AgentRecognitionEngine.Profile.ULTRA && !whisper.configured()) {
                 throw ApiException.badRequest("WHISPER_REQUIRED","极高档需要启用 Whisper 复核。");
             }
-            if (strength == AgentRecognitionEngine.Profile.FAST && whisper.configured()) audioOnly = true;
+            if (textOnly || strength == AgentRecognitionEngine.Profile.FAST && whisper.configured()) audioOnly = true;
             if (audioOnly && !whisper.configured() && !agentRemoteSpeech) {
                 throw ApiException.badRequest("RECOGNITION_ENGINE_UNAVAILABLE", "请启用本地 Whisper 或选择带时间戳的语音模型");
             }
@@ -187,10 +195,14 @@ public class RecognitionService {
             modelConfig.putObject("TRANSLATION").put("apiProtocol", MyMemoryTranslationClient.PROTOCOL);
         }
         if (localSpeech || agent && !agentRemoteSpeech && whisper.configured()) modelConfig.put("whisperModel", whisper.model());
+        if (localCaptions) {
+            modelConfig.put("localCaptionProfile",AgentRecognitionEngine.profile(request.options().get("localCaptionProfile")).name());
+        }
         if (agent) {
             if (strength == AgentRecognitionEngine.Profile.ULTRA) modelConfig.put("verificationWhisper", whisper.model());
             var settings = modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
                     .put("audioOnly", audioOnly);
+            if (textOnly) settings.put("localScreen",true);
             if (excerpt) settings.put("excerptOffsetMs", request.startMs());
             if (agentRemoteSpeech && whisper.configured()) settings.put("fallbackWhisperModel", whisper.model());
         }
@@ -252,7 +264,7 @@ public class RecognitionService {
     private RecognitionEngine.Request normalize(RecognitionEngine.Request request) {
         if (request.startMs() < 0 || request.mode() == null
                 || (request.outputPolicy() != null && !request.outputPolicy().equals("NEW_TRACK"))
-                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !List.of("engine", "proofreadModelId", "replaceDraftTaskId", "replaceTrackId", "replaceRevision", "translationSource", "agentModelId", "agentStrength", "agentTranslate").contains(k) || request.options().get(k) == null))) {
+                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !List.of("engine", "proofreadModelId", "replaceDraftTaskId", "replaceTrackId", "replaceRevision", "translationSource", "agentModelId", "agentStrength", "agentTranslate", "localCaptionProfile", "agentTextOnly").contains(k) || request.options().get(k) == null))) {
             throw ApiException.badRequest("INVALID_RECOGNITION_REQUEST", "请检查识别来源、范围及输出选项");
         }
         Map<String, String> options = request.options() == null ? Map.of() : request.options();

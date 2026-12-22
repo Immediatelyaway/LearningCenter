@@ -60,6 +60,8 @@ final class SpeechText {
             (?: (?:music|applause|alarm|sirens?|gunshots?|gunfire)\\s+(?:plays?|starts?|stops?|rings?|fades?|continues?|sounds?)|
                 (?:doors?|windows?)\\s+(?:slams?|opens?|closes?|creaks?|slamming|opening|closing|creaking)|
                 (?:glass\\s+(?:breaks?|shatters?|breaking|shattering))|
+                (?:gunfire|gunshots?|thunder|explosions?|fire|wind|rain)\\s+
+                  (?:crackling|rumbling|echoing|roaring|booming|howling|pattering|continues?|in\\s+the\\s+distance) |
                 (?:(?:car|truck|vehicle)\\s+)?engines?\\s+(?:revving|revs?|roaring|roars?|starts?)|
                 (?:dogs?\\s+(?:barks?|barking)|birds?\\s+(?:chirps?|chirping))|
                 shots?\\s+fired|

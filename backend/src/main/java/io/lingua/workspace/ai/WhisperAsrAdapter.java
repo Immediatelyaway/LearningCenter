@@ -55,6 +55,10 @@ class WhisperAsrAdapter {
 
     String model() { return model; }
 
+    LocalCaptionScan scanCaptions(Path media,long from,long to,AgentRecognitionEngine.Profile profile,String language) {
+        return desktop == null ? null : LocalCaptionScan.start(ffmpeg,media,from,to,profile,language);
+    }
+
     List<RecognitionEngine.RawSegment> transcribe(Path media, long from, long to, String languageTag,
                                                    Runnable checkCancelled) throws InterruptedException {
         return transcribe(media, from, to, languageTag, checkCancelled, null);

@@ -118,23 +118,29 @@ class RecognitionTaskHandler implements TaskHandler {
                 continue; // Repeat this uncommitted window at the same absolute offset, then stay local.
             }
             boolean localFallback = speechContext != context;
-            count += rows.size();
+            // Re-read a cut-off card in the next window, committing only complete turns.
+            boolean carry = !rows.isEmpty() && rows.getLast().sources().contains("OCR")
+                    && carryTail(position,next,context.endMs(),rows.getLast().startMs(),rows.getLast().endMs())
+                    && (rows.size()==1 || rows.get(rows.size()-2).endMs()<=rows.getLast().startMs());
+            long committed = carry ? rows.getLast().startMs() : next;
+            var publishRows = carry ? rows.subList(0,rows.size()-1) : rows;
+            count += publishRows.size();
             int confirmed = count;
-            long processed = next - context.startMs();
+            long processed = committed - context.startMs();
             int progress = (int) (processed * 98 / total);
             execution.atomic(() -> {
                 int written = prior;
-                for (var row : rows) {
+                for (var row : publishRows) {
                     var withTaskKey = new SubtitleDocument.Segment(taskSegmentId(execution, row.id()), row.startMs(), row.endMs(),
                             row.learningText(), row.nativeText(), row.sources(), row.speaker(), row.confidence(),
                             row.status(), row.revision(), row.wordTimings(), row.evidenceRefs(), row.metadata(), null);
                     publish(execution, task.userId(), track, "AGENT_RECOGNITION", progress, processed, total, ++written, withTaskKey);
                 }
-                execution.checkpoint(route.save(json.createObjectNode().put("nextAgentMs", next).put("segmentCount", confirmed)
+                execution.checkpoint(route.save(json.createObjectNode().put("nextAgentMs", committed).put("segmentCount", confirmed)
                         .put("localSpeech", localFallback)));
                 execution.emit("PROGRESS", "AGENT_RECOGNITION", progress, processed, total, confirmed, json.createObjectNode());
             });
-            position = next;
+            position = committed;
         }
         if (count == 0) throw ApiException.badRequest("AGENT_NO_SUBTITLES", "选定范围内未识别到有依据的字幕或对白");
     }
@@ -179,6 +185,10 @@ class RecognitionTaskHandler implements TaskHandler {
         });
     }
 
+    static boolean carryTail(long from,long to,long limit,long start,long end) {
+        return to<limit && end>=to-250 && start-from>=Math.max(3000,(to-from)/3);
+    }
+
     private void runRecognition(TaskExecution execution, RecognitionEngine.Request request, RecognitionEngine.Context context,
                                 long track, long total, boolean remote, Long excerptOffset) throws InterruptedException {
         if (!remote && !whisper.model().equals(context.modelSnapshot().path("whisperModel").asText())) {
@@ -193,6 +203,7 @@ class RecognitionTaskHandler implements TaskHandler {
         JsonNode audioModel = context.modelSnapshot().path("ASR");
         int textStages = (translator.isMissingNode() ? 0 : 1) + (proofreader.isMissingNode() ? 0 : 1);
         int scanShare = 98 - textStages * 13;
+        var localProfile = AgentRecognitionEngine.profile(context.modelSnapshot().path("localCaptionProfile").asText("FAST"));
         String stage = "ASR";
         execution.emit("STAGE_CHANGED", stage, (int) ((position - context.startMs()) * scanShare / total),
                 position - context.startMs(), total, count, json.createObjectNode());
@@ -205,19 +216,30 @@ class RecognitionTaskHandler implements TaskHandler {
                         context.checkCancelled(), connection, audioModel.path("modelIdentifier").asText(),
                         OpenAiClient.UsageContext.snapshot(user, execution.task().id(), audioModel, "ASR"), excerptOffset);
             } else {
-                result = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
-                        context.checkCancelled(), excerptOffset);
+                try (var scan = whisper.scanCaptions(context.authorizedMedia(),position,next,localProfile,request.learningLanguage())) {
+                    var raw = whisper.transcribe(context.authorizedMedia(), position, next, request.learningLanguage(),
+                            context.checkCancelled(), excerptOffset);
+                    result = scan==null ? raw : scan.combine(raw,context.checkCancelled());
+                }
             }
+            boolean carry = !result.isEmpty() && (result.getLast().source().equals("OCR")
+                    || (result.size()>1 && result.get(result.size()-2).source().equals("OCR")
+                        && next-result.getLast().startMs()<=1800))
+                    && carryTail(position,next,context.endMs(),result.getLast().startMs(),result.getLast().endMs())
+                    && (result.size()==1 || result.get(result.size()-2).endMs()<=Math.min(next-500,result.getLast().startMs()+300));
+            long committed=carry ? Math.max(result.getLast().startMs(),result.size()==1 ? 0 : result.get(result.size()-2).endMs()) : next;
             int previousCount = count;
-            count += result.size();
+            int published=result.size()-(carry ? 1 : 0);
+            count += published;
             int windowCount = count;
-            long processed = next - context.startMs();
+            long processed = committed - context.startMs();
             int progress = (int) (processed * scanShare / total);
             execution.atomic(() -> {
-                for (int i = 0; i < result.size(); i++) {
+                for (int i = 0; i < published; i++) {
                     var row = result.get(i);
                     var value = SubtitleDocument.Segment.recognized(taskSegmentId(execution, row.id()), row.startMs(), row.endMs(), row.text(),
-                            "", List.of(row.source()), "final", 1);
+                            "", "OCR".equals(row.source()) && row.evidence().asBoolean(false)
+                                    ? List.of("ASR","OCR") : List.of(row.source()), "final", 1);
                     if (!remote && row.evidence()!=null && row.evidence().isNumber()) {
                         double confidence=row.evidence().asDouble();
                         if(confidence>=0 && confidence<=1) value=value.withConfidence(confidence);
@@ -225,10 +247,10 @@ class RecognitionTaskHandler implements TaskHandler {
                     publish(execution, user, track, stage, progress, row.endMs() - context.startMs(), total,
                             previousCount + i + 1, value);
                 }
-                execution.checkpoint(json.createObjectNode().put("nextAudioMs", next).put("segmentCount", windowCount));
+                execution.checkpoint(json.createObjectNode().put("nextAudioMs", committed).put("segmentCount", windowCount));
                 execution.emit("PROGRESS", stage, progress, processed, total, windowCount, json.createObjectNode());
             });
-            position = next;
+            position = committed;
         }
         if (count == 0) {
             throw ApiException.badRequest("ASR_NO_SPEECH", "未识别到可用语音，请检查音轨或选择其他时段");
