@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUpRight, BookOpen, Captions, Download, Eye, EyeOff, Headphones, LayoutGrid, List, Pause, Plus, Search, Star, TextQuote, Volume2 } from 'lucide-vue-next'
 import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
-import { api, apiPath, errorText, query } from '../../api/http'
+import { api, errorText, query } from '../../api/http'
 import { dateTime, timestamp } from '../../app/format'
 import EmptyState from '../../components/EmptyState.vue'
 import Pager from '../../components/Pager.vue'
@@ -11,6 +11,7 @@ import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import FavoriteSentenceButton from './FavoriteSentenceButton.vue'
+import ExportDialog from './export/ExportDialog.vue'
 import { useMediaExcerpt } from '../../components/useMediaExcerpt'
 import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
@@ -266,10 +267,10 @@ async function toggleWord(item: Word) {
 <template>
   <div class="page fill-table-page favorites-page">
     <div class="page-heading">
-      <div><h1>收藏夹</h1><p>查看收藏的字幕台词和单词。</p></div>
-      <div v-if="tab==='words'" class="heading-actions">
+      <div><h1>收藏夹</h1><p>查看和导出收藏的单词、短语与台词。</p></div>
+      <div class="heading-actions">
         <UiButton @click="exportOpen=true"><Download :size="16" /> 导出</UiButton>
-        <UiButton @click="manualTerm=''; manualNote=''; manualOpen=true"><Plus :size="16" /> 添加词条</UiButton>
+        <UiButton v-if="tab==='words'" @click="manualTerm=''; manualNote=''; manualOpen=true"><Plus :size="16" /> 添加词条</UiButton>
       </div>
     </div>
     <TabsRoot :model-value="tab" class="fill-table-stack" @update:model-value="changeTab">
@@ -400,12 +401,7 @@ async function toggleWord(item: Word) {
         <div class="dialog-footer"><UiButton type="submit" variant="primary" :disabled="savingWord">收藏单词</UiButton></div>
       </form>
     </UiDialog>
-    <UiDialog v-model="exportOpen" title="导出收藏单词">
-      <div class="dialog-footer">
-        <a class="ui-button default" :href="apiPath('/wordbook/export?format=JSON')">下载 JSON</a>
-        <a class="ui-button primary" :href="apiPath('/wordbook/export?format=CSV')">下载 CSV</a>
-      </div>
-    </UiDialog>
+    <ExportDialog v-model="exportOpen" :tab="tab" :search="search.trim()" />
     <UiDialog v-model="wordOpen" title="收藏单词" stable wide :busy="savingWord || !!changingWord">
       <template v-if="word">
         <WordInfo v-if="word.entry" :entry="word.entry" :favorite="!cancelledWords.has(word.id)" :favorite-disabled="!!changingWord" :pronouncing="pronunciationBusy"

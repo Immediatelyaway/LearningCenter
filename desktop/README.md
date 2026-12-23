@@ -1,4 +1,4 @@
-# 映语桌面版 0.17.0
+# 映语桌面版 0.19.0
 
 Windows 版智能体按思考档位处理关联视频。极速仅听写，均衡和精细会自动定位英文字幕，并结合语音校对。横屏、竖屏、单语和双语画面都可以尝试识别。需要 Windows 英文 OCR，部分双语画面还可用简体中文 OCR 分离两种语言。详见[识别设置与适用范围](../docs/agent-recognition.md)。
 
@@ -83,3 +83,9 @@ python3 desktop/service/runtime.py desktop/dist/cache "$LINGUA_SERVICE_DIR" mac-
 ### 运行组件
 
 [依赖清单与 SHA-256](service/runtime.json) 固定了 Temurin、[FFmpeg 与 FFprobe 构建](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/v1.7.6) 和模型。词典来自 [ECDICT](../frontend/src/local/ECDICT-LICENSE.txt)。保留压缩包内随附的第三方许可说明。
+
+## 收藏导出
+
+在收藏夹打开「导出」，勾选单词、短语或台词，可合并多种材料。搜索后默认导出所有匹配页，取消搜索范围勾选可导出全部。台词以收藏夹中匹配的整组为准。勾选「出处与时间」会包含视频标题，分享前可关闭。个人备注默认关闭。
+
+PDF 适合 A4 打印，Word 和 Excel 可以继续编辑。间隔复习模板有三次打卡栏，默写练习的参考答案在文档后半部分或第二个工作表。预览使用当前资料，实际换行和分页随格式及阅读器字体变化。导出使用本地界面中随附的 Noto Sans SC 字体，许可见 `Service/ui/NotoSansSC-LICENSE.txt`。
