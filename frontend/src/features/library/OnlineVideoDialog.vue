@@ -7,7 +7,7 @@ import { useNotices } from '../../stores/notices'
 import type { Video } from '../../types/model'
 
 const props = defineProps<{ folderId?: string; existing?: Video }>()
-const emit = defineEmits<{ saved: [video: Video] }>()
+const emit = defineEmits<{ saved: [video: Video, openAtMs?: number] }>()
 const open = defineModel<boolean>({ required: true })
 const notices = useNotices()
 const link = ref('')
@@ -29,13 +29,13 @@ async function submit() {
   try {
     const result = props.existing
       ? { video: await api<Video>('/videos/' + props.existing.id + '/online-link', { method:'PUT', body:{ link:link.value } }), created:false }
-      : await api<{ video:Video; created:boolean }>('/library/online-videos', { method:'POST', body:{
+      : await api<{ video:Video; created:boolean; openAtMs?:number }>('/library/online-videos', { method:'POST', body:{
           folderId:props.folderId, link:link.value, title:title.value.trim() || suggestion.value,
           expandShortLink:short.value && expand.value,
         } })
     notices.show(props.existing ? '视频链接已更新' : result.created ? '已添加到资料库' : '此文件夹已有该视频，已打开原记录')
     open.value = false
-    emit('saved', result.video)
+    emit('saved', result.video, 'openAtMs' in result ? result.openAtMs : undefined)
   } catch (e) { error.value = errorText(e) }
   finally { busy.value = false }
 }

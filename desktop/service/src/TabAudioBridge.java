@@ -135,8 +135,13 @@ public final class TabAudioBridge implements AutoCloseable {
                 if (!path.equals("/audio") || !"audio/webm".equals(headers.getFirst("Content-Type"))) {
                     request.sendResponseHeaders(400,-1); return;
                 }
-                int length = Integer.parseInt(headers.getFirst("Content-Length"));
-                int ms = Integer.parseInt(headers.getFirst("X-Duration-Ms"));
+                int length, ms;
+                try {
+                    length = Integer.parseInt(headers.getFirst("Content-Length"));
+                    ms = Integer.parseInt(headers.getFirst("X-Duration-Ms"));
+                } catch (NumberFormatException invalid) {
+                    request.sendResponseHeaders(400,-1); return;
+                }
                 if (length < 64 || length > MAX_BYTES || ms < 1000 || ms > 3600000) {
                     request.sendResponseHeaders(413,-1); return;
                 }
@@ -150,7 +155,7 @@ public final class TabAudioBridge implements AutoCloseable {
                     duration = ms;
                     audio = bytes;
                 }
-            } catch (NumberFormatException ignored) { /* malformed input, exchange closed */ }
+            }
         }
     }
 }

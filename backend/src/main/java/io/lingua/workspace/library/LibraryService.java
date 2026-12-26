@@ -456,7 +456,8 @@ public class LibraryService {
         lockUser(user);
         long folder=folderId(user,destination);
         Long previous=existingOnline(user,folder,link.url());
-        if (previous!=null) return Map.of("video",requireVideo(user,previous),"created",false);
+        if (previous!=null) return Map.of("video",requireVideo(user,previous),"created",false,
+                "openAtMs",link.startSeconds() * 1000L);
         String suggested=link.defaultTitle();
         String unique=availableName("video",user,folder,title(name==null || name.isBlank()?suggested:name,200));
         var holder=new GeneratedKeyHolder();
@@ -482,7 +483,7 @@ public class LibraryService {
         if (existingOnline(user,Long.parseLong(video.get("folderId").toString()),link.url())!=null)
             throw ApiException.conflict("VIDEO_ALREADY_ADDED","当前文件夹已有这个视频。请核对完整链接。");
         db.sql("UPDATE online_video SET source_url=?,start_seconds=? WHERE video_id=?")
-            .params(link.url(),link.startSeconds(),id).update();
+            .params(link.url(),link.startSeconds()>0 ? link.startSeconds() : old.startSeconds(),id).update();
         if (video.get("localFileKey")==null) {
             String title = old.defaultTitle().equals(video.get("title"))
                     ? availableName("video",user,Long.parseLong(video.get("folderId").toString()),link.defaultTitle())

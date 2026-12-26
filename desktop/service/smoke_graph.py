@@ -135,6 +135,18 @@ with tempfile.TemporaryDirectory(prefix="LinguaGraph ") as home, ThreadingHTTPSe
             turn("重试",draft)
             assert json.loads(requests[-1])["goal"]=="重试" and call("/practice/rounds")["total"]==2
             print("PASS scoped favorite practice, rollback, decline, retry and two distinct decks")
+            online=call('/library/online-videos',dict(title='示例视频',link='https://vimeo.com/59282/abcdef1234#t=10s'))['video']
+            for finish in (False,True):
+                before=len(requests)
+                handoff=turn("从第10秒开始，极高档生成英文字幕",
+                    action("RECOGNIZE_VIDEO",finish,language="en",strength="ULTRA",startMs=10000),
+                    contextVideoId=online["id"],scene={"time":"00:10"})["messages"][-1]
+                assert len(requests)==before+1 and "abcdef1234" not in str(requests[-1])
+                assert "授权分享" in handoff["text"] and "taskId" not in handoff["details"]
+                link=handoff["details"]["videos"][0]
+                assert link["id"]==online["id"] and link["recognizeOnline"] and link["positionMs"]==10000
+                assert link["strength"]=="ULTRA" and link["language"]=="en"
+            print("PASS online audio handoff with and without explicit finish")
             video=call("/library/local-files",dict(key=str(uuid.uuid4()),filename="example.mp4",sizeBytes=800,durationMs=9000))
             scene=dict(time="00:03",caption="Would you help?",before="Hey",selection="Would",player=True)
             turn("这句为什么用 would",action("SCENE"),"委婉请求",contextVideoId=video["id"],scene=scene)

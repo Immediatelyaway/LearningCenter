@@ -298,6 +298,11 @@ function openResourceTab(item:LibraryItem) {
   const prefix=item.type==='folder'?'/library/':item.type==='video'?'/study/':'/documents/'
   void openInTab(prefix+item.id,item.type==='video'?item.title:item.name)?.catch(notices.failed)
 }
+function openOnline(item: LibraryItem, openAtMs?:number) {
+  if (openAtMs && item.type==='video' && item.mediaStatus==='READY') {
+    void router.push({path:'/study/'+item.id,query:{at:openAtMs}})
+  } else actOn(item)
+}
 function actOn(item: LibraryItem) {
   if (trash.value) { selected.value = [item]; return }
   if (item.type === 'folder') void router.push('/library/' + item.id)
@@ -508,7 +513,7 @@ function openFilePicker(event: KeyboardEvent) {
       <span class="toolbar-spacer" />
       <LibraryAddMenu :creating-document="creatingDocument" :saving="saving" :linking="linking"
         @document="createDocument" @folder="editFolder()" @link="linkFiles()" @online="onlineOpen=true" @upload="stageUpload" />
-      <OnlineVideoDialog v-model="onlineOpen" :folder-id="folderId" @saved="actOn" />
+      <OnlineVideoDialog v-model="onlineOpen" :folder-id="folderId" @saved="openOnline" />
       <template v-if="!subtitleSearch">
         <UiButton :variant="selecting?'primary':'default'" :aria-pressed="selecting" @click="toggleSelection"><ListChecks :size="16" /> {{ selecting ? '完成选择' : '选择' }}</UiButton>
         <LibraryViewSwitch :model-value="view" @update:model-value="saveView" />

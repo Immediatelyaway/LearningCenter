@@ -16,7 +16,8 @@
     #start,#send {background:light-dark(#181d29,#e6edf6);color:light-dark(white,#172033)}
     button:disabled {opacity:.55;cursor:default}
     #stop {background:#b62236;color:white}
-    #timer {font-variant-numeric:tabular-nums}
+    #timer {font-variant-numeric:tabular-nums;font-weight:600}
+    #level {accent-color:#219566;width:84px;height:6px}
     .inline body {display:block;background:transparent;min-height:auto}
     .inline main {box-shadow:none;background:transparent;padding:0;max-width:none}
     .inline header {display:none}
@@ -30,7 +31,8 @@
       <h1>分享视频标签页的声音</h1>
       <p>在同一个浏览器中打开视频。若平台要求登录，请在原站登录并确认你有观看和转写权限。</p>
       <a id="source" target="_blank" rel="noopener noreferrer" hidden>前往原站登录或播放 ↗</a>
-      <p>暂停在需要识别的起点，选择视频所在的标签页并勾选“分享标签页音频”，然后按原速连续播放。录制结束后回到这里，把声音交给映语。</p>
+      <p>在起点暂停视频，选择视频标签页并勾选“分享标签页音频”。按原速连续播放，结束时回到这里停止采集。</p>
+      <p>返回映语后可试听、跳过切换窗口时录下的空白，再开始识别。</p>
       <p>不录屏，不使用麦克风。单次最多 60 分钟或 15 MiB。请保持映语的识别对话框开启。</p>
     </header>
     <div class="actions">
@@ -39,6 +41,7 @@
       <button id="send" hidden>将音频交给映语</button>
       <button id="reset" hidden>丢弃</button>
       <span id="timer"></span>
+      <progress id="level" aria-label="标签页音量" max="1" value="0" hidden></progress>
     </div>
     <p id="status" role="status"></p>
   </main>

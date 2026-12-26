@@ -10,6 +10,7 @@ import { useSession } from '../../stores/session'
 import type { Video, OnlineVideo } from '../../types/model'
 import OnlineVideoDialog from '../library/OnlineVideoDialog.vue'
 import { formatTimecode, parseTimecode } from './timecode'
+import { originalAt } from './onlineMedia'
 
 const props = defineProps<{ video:Video; source:OnlineVideo; position:number }>()
 const emit = defineEmits<{ updated: []; seek:[ms:number]; import:[]; recognize:[] }>()
@@ -69,7 +70,7 @@ onUnmounted(() => window.removeEventListener('lingua-tabs', onTabs))
   <div class="study-panel player-panel">
     <div class="panel-head online-actions">
       <strong>{{ source.platform }}</strong>
-      <a :href="source.url" target="_blank" rel="noopener noreferrer" title="在平台原站登录并播放">原站打开 / 登录 <ArrowUpRight :size="15" /></a>
+      <a :href="originalAt(source.url,position)" target="_blank" rel="noopener noreferrer" title="在平台原站登录并播放">原站打开 / 登录 <ArrowUpRight :size="15" /></a>
       <UiButton variant="ghost" size="small" @click="playing=false;emit('recognize')"><Sparkles :size="15" />在线识别</UiButton>
       <UiButton v-if="playing" variant="ghost" size="small" @click="playing=false"><Square :size="14" />关闭播放器</UiButton>
       <UiButton variant="ghost" size="small" @click="emit('import')"><FileInput :size="15" />导入字幕</UiButton>

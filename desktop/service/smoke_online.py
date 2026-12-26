@@ -27,9 +27,24 @@ with tempfile.TemporaryDirectory() as home:
         assert first['created'] and video['online']['url'] == bili
         assert video['online']['startSeconds'] == 35 and '&p=2' in video['online']['embedUrl']
         assert not call(endpoint, dict(link=bili))['created']
+        duplicate = call(endpoint, dict(link=bili + '&t=1m23s'))
+        assert duplicate['openAtMs'] == 83000 and duplicate['video']['id'] == video['id']
+        assert duplicate['video']['online']['startSeconds'] == 35
         assert call(endpoint, dict(link=bili.replace('=2', '=3')))['created']
         assert call('/library/search', dict(keyword=bili, recursive=True))['total'] == 1
         assert call(endpoint, dict(link='https://youtu.be/abcdefghijk?t=2m15s'))['video']['online']['startSeconds'] == 135
+        for link, seconds in [
+            ('https://youtu.be/abcde123456#t=1h2m3s', 3723),
+            ('https://www.bilibili.com/video/av8123/?p=4&amp;t=45.51', 45),
+            ('https://vimeo.com/56789#t=01:12', 72),
+            ('https://player.vimeo.com/video/12345?h=abcd123456#t=145s', 145),
+            ('https://www.youtube.com/watch?v=abcdef00000&t=999999', 0),
+            ('https://www.douyin.com/video/7355012345678901267?t=60', 60),
+        ]:
+            parsed = call(endpoint, dict(link=link))['video']['online']
+            assert parsed['startSeconds'] == seconds and 't=' not in parsed['url']
+        season = call(endpoint, dict(link='https://player.bilibili.com/player.html?seasonId=567&t=30'))['video']['online']
+        assert season['url'].endswith('/bangumi/play/ss567') and season['startSeconds'] == 30
         assert call(endpoint, dict(link='https://vimeo.com/1234'))['video']['online']['embedUrl'].endswith('/1234')
         hidden = call(endpoint, dict(link='https://vimeo.com/1234/abcde12345?token=discard'))['video']
         assert hidden['online']['embedUrl'].endswith('1234?h=abcde12345')
@@ -54,10 +69,13 @@ with tempfile.TemporaryDirectory() as home:
         call(bridge + video['id'], {}, status=409)
         launch = urlsplit(capture['href'])
         assert launch.hostname == '127.0.0.1' and not launch.query
-        def helper(path, origin, code, key=launch.fragment):
+        def helper(path, origin, code, key=launch.fragment, body=None, duration=None):
             conn = HTTPConnection(launch.hostname, launch.port, timeout=4)
             try:
-                conn.request('POST', path, headers={'Origin':origin,'X-Lingua-Share':key})
+                headers = {'Origin':origin,'X-Lingua-Share':key, 'Content-Type':'audio/webm'}
+                if duration is not None:
+                    headers['X-Duration-Ms'] = str(duration)
+                conn.request('POST', path, body=body, headers=headers)
                 response = conn.getresponse()
                 assert response.status == code
                 return response.read().decode()
@@ -68,6 +86,14 @@ with tempfile.TemporaryDirectory() as home:
         helper('/source', 'https://example.invalid', 403)
         assert helper('/source', origin, 200) == bili
         helper('/api/v1/users/me', origin, 400)
+        audio = b'\x1a\x45\xdf\xa3' + bytes(128)
+        helper('/audio', origin, 400, body=audio)
+        helper('/audio', origin, 400, body=audio, duration='abc')
+        helper('/audio', origin, 400, body=bytes(128), duration=2000)
+        helper('/audio', origin, 413, body=audio, duration=3600001)
+        helper('/audio', origin, 413, body=audio, duration=999)
+        helper('/audio', origin, 204, body=audio, duration=3600000)
+        helper('/audio', origin, 409, body=audio, duration=5000)
         call(bridge + capture['id'], method='DELETE')
         call(bridge + capture['id'], status=404)
         call(base + '/favorite', dict(favorited=True), 'PUT')

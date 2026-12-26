@@ -23,7 +23,7 @@ class Media(Target):
     targetLanguage: str = Field("", max_length=12)
     startMs: int | None = Field(None, ge=0, le=864000000)
     endMs: int | None = Field(None, gt=0, le=864000000)
-    strength: Literal["FAST", "BALANCED", "PRECISE"] | None = None
+    strength: Literal["FAST", "BALANCED", "PRECISE", "ULTRA"] | None = None
 
     @model_validator(mode="after")
     def valid_range(self):
@@ -129,7 +129,7 @@ register("PREFERENCES", Args, "用户长期学习语言偏好")
 register("SAVE_WORD", Word, "将当前讨论的英文单词或短语加入生词本")
 register("PLAYER", Player, "视频侧栏操作，speed 倍速 0.5 到 2 每档0.25，seek 毫秒")
 register("ASK", Ask, "关键信息缺失且无法从现有材料查到时问一个具体问题")
-register("RECOGNIZE_VIDEO", Media, "专业字幕流程，授权媒体抽音轨、Whisper识别，可按明确要求结合视觉校对并保存。只提交任务")
+register("RECOGNIZE_VIDEO", Media, "对指定视频生成字幕。在线链接返回授权分享标签页声音的入口，等待用户操作。其他授权媒体可提交识别任务。")
 register("LAST_RECOGNITION", Args, "跨对话查找本人最近一次字幕任务的真实状态和视频编号，复用原任务，未查到时不要猜测")
 register("WAIT_RECOGNITION", Args, "等待刚提交的识别任务并取得真实完成状态，再做后续工作")
 register("REVIEW_CUES", Review, "读取字幕编号、版本、时间、置信度。可选 threshold 例如 0.75，按分数升序仅取低于阈值的台词，未知分数单独计数")

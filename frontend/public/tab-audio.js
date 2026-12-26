@@ -2,6 +2,7 @@
 (() => {
   const inline = window.parent !== window && location.hash === '#inline'
   const token = location.hash.slice(1)
+  const at = Number(new URLSearchParams(location.search).get('at'))
   const el = id => document.getElementById(id)
   const start = el('start'), stop = el('stop'), send = el('send'), reset = el('reset')
   const status = text => { el('status').textContent = text }
@@ -14,6 +15,7 @@
   })
   function release() {
     clearInterval(timer)
+    el('level').hidden = true
     stream?.getTracks().forEach(track => track.stop())
     stream = undefined
     if (context) void context.close()
@@ -21,7 +23,7 @@
   }
   function end() {
     closed = true
-    clearInterval(heartbeat)
+    clearTimeout(heartbeat)
     if (recorder?.state === 'recording') recorder.stop()
     release()
     pending = undefined
@@ -43,24 +45,33 @@
         status('请从映语的视频详情页打开在线识别。'); return
       }
       history.replaceState(null,'','/')
+      let failures = 0
       async function check() {
+        if (closed) return
+        if (send.disabled) { heartbeat = setTimeout(check, 5000); return }
         try {
           const response = await request('/source')
-          if (!response.ok) throw Error()
+          if (!response.ok) { failures = 3; throw Error() }
           const url = new URL(await response.text())
           if (url.protocol !== 'https:') throw Error()
+          if (Number.isSafeInteger(at) && at > 0 && at <= 604800) {
+            if (['www.youtube.com','www.bilibili.com'].includes(url.hostname)) url.searchParams.set('t',String(at))
+            else if (url.hostname === 'vimeo.com') url.hash = 't=' + at + 's'
+          }
           el('source').href = url.href
           el('source').hidden = false
+          failures = 0
         } catch {
-          if (!closed && !send.disabled) {
+          if (!closed && !send.disabled && ++failures >= 3) {
             end()
             status('与映语的连接已关闭。请返回视频详情重新开始。')
           }
+        } finally {
+          if (!closed) heartbeat = setTimeout(check,failures ? 2000 : 5000)
         }
       }
       await check()
       if (closed) return
-      heartbeat = setInterval(check, 5000)
     }
     if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder?.isTypeSupported('audio/webm;codecs=opus')) {
       status('当前环境不支持分享标签页声音，请使用桌面版 Edge 或 Chrome，并通过 HTTPS 或本机地址访问。')
@@ -96,14 +107,22 @@
       const recording = new MediaRecorder(source,{mimeType:'audio/webm;codecs=opus',audioBitsPerSecond:24000})
       recorder = recording
       context = new AudioContext()
+      if (context.state === 'suspended') void context.resume()
       const analyser = context.createAnalyser()
+      // A longer window also catches short words when background timers are throttled.
+      analyser.fftSize = 32768
       context.createMediaStreamSource(source).connect(analyser)
       const samples = new Float32Array(analyser.fftSize)
       const chunks = []
       let size = 0, heard = false, failed = false, stopAt = 0
       const began = performance.now()
       const elapsed = () => Math.round(performance.now()-began)
-      function halt() { stopAt ||= elapsed(); finish() }
+      function halt() {
+        if (stopAt) return
+        stopAt = elapsed()
+        stop.hidden = true
+        finish()
+      }
       recording.ondataavailable = e => {
         if (!e.data.size || closed) return
         size += e.data.size
@@ -128,13 +147,19 @@
       recording.start(1000)
       start.hidden = true
       stop.hidden = false
+      el('level').hidden = false
+      el('level').value = 0
+      status('正在采集，请切回所选视频并播放。')
       timer = setInterval(() => {
         analyser.getFloatTimeDomainData(samples)
-        const sound = samples.some(sample => Math.abs(sample) > 0.0005)
+        let peak = 0
+        for (const sample of samples) peak = Math.max(peak,Math.abs(sample))
+        const sound = peak > 0.0005
+        el('level').value = Math.min(1, Math.sqrt(peak) * 1.4)
         heard ||= sound
         const seconds = Math.floor(elapsed()/1000)
         el('timer').textContent = Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0')
-        status(sound ? '正在采集标签页声音' : '正在采集，当前没有检测到声音。请在视频标签页播放。')
+        status(sound ? '正在采集标签页声音' : heard ? '采集中，当前为静音片段。' : '正在采集，当前没有检测到声音。请在视频标签页播放。')
         if (seconds >= 3599) halt()
       },250)
     } catch (error) {
@@ -146,6 +171,7 @@
   send.onclick = async () => {
     if (!pending) return
     send.disabled = reset.disabled = true
+    status('正在将音频交给映语…')
     try {
       if (inline) {
         window.parent.postMessage({type:'lingua-tab-audio',...pending},location.origin)

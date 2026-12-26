@@ -17,14 +17,14 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
     private static final Pattern BILI = Pattern.compile("/video/(BV[A-Za-z0-9]{10}|av[1-9][0-9]{0,18})/?");
     private static final Pattern DOUYIN = Pattern.compile("/(?:share/)?video/([0-9]{10,22})/?");
     private static final Pattern YOUTUBE = Pattern.compile("/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})/?");
-    private static final Pattern TIME = Pattern.compile("(?:(\\d{1,3})h)?(?:(\\d{1,4})m)?(?:(\\d{1,6})s?)?");
+    private static final Pattern TIME = Pattern.compile("(?:(\\d{1,3})h)?(?:(\\d{1,4})m)?(?:(\\d{1,6})(?:\\.\\d+)?s?)?", Pattern.CASE_INSENSITIVE);
     private static final HttpClient SHORT_LINK = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build();
 
     public static OnlineVideo parse(String input) {
         var found = URL.matcher(input);
         if (!found.find()) throw invalid();
-        String url = found.group().replaceFirst("[.,;!?）)\\]]+$", "");
+        String url = found.group().replaceFirst("[.,;!?）)\\]]+$", "").replace("&amp;", "&");
         if (found.find()) throw ApiException.badRequest("MULTIPLE_LINKS", "请一次添加一个视频链接。");
         try {
             return parseUri(URI.create(url));
@@ -38,11 +38,14 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
                 || !uri.getHost().equalsIgnoreCase(uri.getRawAuthority())) throw invalid();
         String host=uri.getHost().toLowerCase(Locale.ROOT);
         String path=uri.getRawPath();
-        int start=seconds(first(param(uri,"t"),param(uri,"start")));
+        String fragment = uri.getRawFragment();
+        String time = first(param(uri,"t"),param(uri,"start"));
+        if (time.isEmpty() && fragment != null && fragment.startsWith("t=")) time = fragment.substring(2).split("&",2)[0];
+        int start=seconds(time);
         if (host.equals("b23.tv") || host.equals("v.douyin.com")) {
             if (!path.matches("/[A-Za-z0-9_-]{3,60}/?")) throw invalid();
             return new OnlineVideo(host.equals("b23.tv") ? "哔哩哔哩" : "抖音",
-                    "https://"+host+path.replaceFirst("/$","")+(host.equals("b23.tv")?"":"/"),null,0);
+                    "https://"+host+path.replaceFirst("/$","")+(host.equals("b23.tv")?"":"/"),null,start);
         }
         if (Set.of("www.bilibili.com","m.bilibili.com","bilibili.com","player.bilibili.com").contains(host)) {
             var series=Pattern.compile("/(bangumi|cheese)/play/(ep|ss)([1-9][0-9]{0,17})/?").matcher(path);
@@ -54,6 +57,8 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
             }
             if (path.equals("/player.html") && param(uri,"episodeId").matches("[1-9][0-9]{0,17}"))
                 return parse("https://www.bilibili.com/bangumi/play/ep"+param(uri,"episodeId")+"?t="+start);
+            if (host.equals("player.bilibili.com") && path.equals("/player.html") && param(uri,"seasonId").matches("[1-9][0-9]{0,17}"))
+                return parse("https://www.bilibili.com/bangumi/play/ss"+param(uri,"seasonId")+"?t="+start);
             var match=BILI.matcher(path);
             String id;
             if (match.matches()) id=match.group(1);
@@ -74,7 +79,7 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
             if (id.isEmpty() && path.matches("/jingxuan/[0-9]{10,22}/?")) id=path.split("/")[2];
             if (!id.matches("[0-9]{10,22}")) throw invalid();
             return new OnlineVideo("抖音","https://www.douyin.com/video/"+id,
-                    "https://open.douyin.com/player/video?vid="+id+"&autoplay=0",0);
+                    "https://open.douyin.com/player/video?vid="+id+"&autoplay=0",start);
         }
         if (Set.of("youtube.com","www.youtube.com","m.youtube.com","youtu.be","www.youtube-nocookie.com").contains(host)) {
             var match=YOUTUBE.matcher(path);
@@ -103,6 +108,11 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
     }
 
     private static int seconds(String value) {
+        if (value.matches("\\d{1,5}(:[0-5]\\d){1,2}")) {
+            int total = 0;
+            for (var part : value.split(":")) total = total * 60 + Integer.parseInt(part);
+            return total <= 604800 ? total : 0;
+        }
         var parts=TIME.matcher(value);
         if (!parts.matches()) return 0;
         int total=0;
@@ -143,7 +153,8 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
             try (var body=response.body()) {
                 if (response.statusCode()/100==3) {
                     var target=parse(response.headers().firstValue("Location").orElse(""));
-                    if (!target.shortLink() && platform.equals(target.platform)) return target;
+                    if (!target.shortLink() && platform.equals(target.platform))
+                        return startSeconds > 0 ? stored(target.url, startSeconds) : target;
                 }
             }
         } catch (IOException | ApiException | IllegalArgumentException ignored) {

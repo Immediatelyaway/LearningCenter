@@ -479,7 +479,8 @@ class WorkspaceAgent implements TaskHandler {
             }
             if(ok && row.details().has("tool"))state.set("details",row.details());
             if(ok && row.details().has("practices"))receipt.put("terminal",true);
-            if(!ok && row.details()!=null && row.details().path("terminal").asBoolean()){
+            // A user handoff is also terminal. Preserve the action card and wait for explicit input.
+            if(row.details()!=null && row.details().path("terminal").asBoolean()){
                 state.set("details",row.details());
                 receipt.put("terminal",true);
             }
@@ -864,7 +865,7 @@ class WorkspaceAgent implements TaskHandler {
                 startMs/endMs are integer milliseconds only when explicitly specified; default null. targetLanguage stays
                 empty unless the user specifies the translation language. For caption recognition, leave language empty unless the user
                 explicitly specifies the source language. Unspecified languages are filled from the user's own preferences.
-                Strength is null unless they explicitly request FAST, BALANCED or PRECISE.
+                Strength is null unless they explicitly request FAST, BALANCED, PRECISE or ULTRA.
                 Conversation: %s
                 Attachments: %s
                 """.formatted(WorkspaceResources.GUIDE,WorkspaceChanges.GUIDE,WorkspaceStudyActions.today(), json.valueToTree(history), json.valueToTree(attachments));
@@ -910,7 +911,7 @@ class WorkspaceAgent implements TaskHandler {
             return reply("请补充创建参数。自测需要题源与题数，学习计划需要名称与日期。");
         }
         String strength = response.path("strength").asText(ctx.run().chat().strength());
-        if (!Set.of("FAST","BALANCED","PRECISE").contains(strength)) strength = ctx.run().chat().strength();
+        if (!Set.of("FAST","BALANCED","PRECISE","ULTRA").contains(strength)) strength = ctx.run().chat().strength();
         String target = response.path("targetLanguage").asText();
         Source source;
         try { source = Source.valueOf(response.path("source").asText()); }
@@ -1000,6 +1001,8 @@ class WorkspaceAgent implements TaskHandler {
             for (var row : result.messages()) if ("TOOL".equals(row.role())) log(ctx,row.text(),row.details());
             var answer = result.messages().stream().filter(row -> "ASSISTANT".equals(row.role())).findFirst().orElse(null);
             if (answer == null) return finishReads(ctx,flow);
+            if (answer.details()!=null && answer.details().path("terminal").asBoolean())
+                return result("ASSISTANT",answer.text(),answer.details());
             flow = flow.record(new Observation(step.key(),step.plan().tool(),limit(answer.text(),step.plan().tool().resourceLookup()?5500:1000),compactEvidence(answer.details(),true)));
             if (flow.remaining() <= 0) return finishReads(ctx,flow);
             ReadStep next;
@@ -2388,7 +2391,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result onlineAudioLink(Map<String,Object> resource, AgentPlan plan) {
-        var data = json.createObjectNode();
+        var data = json.createObjectNode().put("terminal",true);
         var link = videoLink(json.valueToTree(resource)).put("recognizeOnline",true)
                 .put("strength",plan.strength()).put("language",plan.language()).put("targetLanguage",plan.targetLanguage());
         if (plan.startMs()!=null) link.put("positionMs",plan.startMs().longValue());
@@ -2397,7 +2400,7 @@ class WorkspaceAgent implements TaskHandler {
     }
 
     private Result localAudioLink(Map<String,Object> resource) {
-        var data = json.createObjectNode();
+        var data = json.createObjectNode().put("terminal",true);
         data.putArray("videos").add(videoLink(json.valueToTree(resource)).put("recognizeAudio",true));
         return result("ASSISTANT","本次会话还没有该文件的读取权限。请在桌面版打开下方资源授权，或直接发送本地媒体路径。",data);
     }

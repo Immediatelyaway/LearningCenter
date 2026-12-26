@@ -102,6 +102,12 @@ public class RecognitionService {
         var media = library.requireVideo(user, video);
         boolean linked = media.get("localFileKey") != null;
         boolean online = !linked && media.get("online") != null;
+        int trimMs = 0;
+        if (request.options().containsKey("clipTrimMs")) {
+            String trim = request.options().get("clipTrimMs");
+            if (!online || !excerpt || !trim.matches("[0-9]{1,7}") || (trimMs = Integer.parseInt(trim)) >= 3_600_000)
+                throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "请检查音频开头的跳过时长");
+        }
         if (online && !excerpt) {
             throw ApiException.badRequest("ONLINE_SOURCE_REQUIRED","请在视频详情中选择「在线识别」并授权分享标签页音频，或直接导入字幕。");
         }
@@ -177,6 +183,9 @@ public class RecognitionService {
             throw ApiException.badRequest("ASR_MODEL_REQUIRED", "请在 AI 供应商中选择带时间戳的语音模型");
         }
         var active = tasks.active(user, video, TYPE);
+        // Only the same idempotency key above can acknowledge an already submitted recording.
+        if (excerpt && active.isPresent())
+            throw ApiException.conflict("RECOGNITION_BUSY", "该视频已有识别任务。本次音频尚未提交，请保留窗口，等待原任务结束后再试。");
         if (active.isPresent()) return accepted(active.get());
         long duration = media.get("durationMs") instanceof Number value ? value.longValue() : 0;
         if (!"READY".equals(media.get("mediaStatus")) || (duration <= 0 && !excerpt && !direct)) {
@@ -186,8 +195,8 @@ public class RecognitionService {
         if ((duration > 0 && end > duration) || end <= request.startMs()) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出媒体时长或无有效区间");
         }
-        if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000
-                || online && end > 604_800_000)) {
+        if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000 - trimMs
+                || online && (end > 604_800_000 || end - request.startMs() < 1000))) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE","请指定有效时段，单次最多 60 分钟。");
         }
         ObjectNode modelConfig = json.createObjectNode();
@@ -208,7 +217,7 @@ public class RecognitionService {
             var settings = modelConfig.putObject("agent").put("strength", strength.name()).put("translate", agentTranslate)
                     .put("audioOnly", audioOnly);
             if (textOnly) settings.put("localScreen",true);
-            if (excerpt) settings.put("excerptOffsetMs", request.startMs());
+            if (excerpt) settings.put("excerptOffsetMs", request.startMs() - trimMs);
             if (agentRemoteSpeech && whisper.configured()) settings.put("fallbackWhisperModel", whisper.model());
         }
         ObjectNode credentialRefs = json.createObjectNode();
@@ -269,7 +278,7 @@ public class RecognitionService {
     private RecognitionEngine.Request normalize(RecognitionEngine.Request request) {
         if (request.startMs() < 0 || request.mode() == null
                 || (request.outputPolicy() != null && !request.outputPolicy().equals("NEW_TRACK"))
-                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !List.of("engine", "proofreadModelId", "replaceDraftTaskId", "replaceTrackId", "replaceRevision", "translationSource", "agentModelId", "agentStrength", "agentTranslate", "localCaptionProfile", "agentTextOnly").contains(k) || request.options().get(k) == null))) {
+                || (request.options() != null && request.options().keySet().stream().anyMatch(k -> !List.of("engine", "proofreadModelId", "replaceDraftTaskId", "replaceTrackId", "replaceRevision", "translationSource", "agentModelId", "agentStrength", "agentTranslate", "localCaptionProfile", "agentTextOnly", "clipTrimMs").contains(k) || request.options().get(k) == null))) {
             throw ApiException.badRequest("INVALID_RECOGNITION_REQUEST", "请检查识别来源、范围及输出选项");
         }
         Map<String, String> options = request.options() == null ? Map.of() : request.options();

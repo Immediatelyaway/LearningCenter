@@ -70,7 +70,10 @@ class RecognitionTaskHandler implements TaskHandler {
         var context = new RecognitionEngine.Context(Long.toString(task.id()), source,
                 request.startMs(), end, execution::checkCancelled, recognition.config(task.userId(), task.id()));
         if (intelligent) runAgent(execution, request, context, track, total);
-        else if (speech || remote) runRecognition(execution, request, context, track, total, remote, excerpt ? request.startMs() : null);
+        else if (speech || remote) {
+            Long offset = excerpt ? request.startMs() - Long.parseLong(request.options().getOrDefault("clipTrimMs","0")) : null;
+            runRecognition(execution, request, context, track, total, remote, offset);
+        }
         else runTest(execution, request, context, track, total);
         execution.emit("STAGE_CHANGED", "FINALIZING", 99, total, total, null, json.createObjectNode());
         return json.createObjectNode().put("trackId", Long.toString(track)).put("engine", engine);
