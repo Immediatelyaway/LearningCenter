@@ -475,7 +475,7 @@ public class LibraryService {
     public Map<String,Object> completeLink(long user,long id,OnlineVideo link) {
         lockUser(user);
         var video=requireVideo(user,id);
-        if (!(video.get("online") instanceof OnlineVideo old) || old.embedUrl()!=null || link.embedUrl()==null
+        if (!(video.get("online") instanceof OnlineVideo old) || !old.shortLink() || link.shortLink()
                 || !old.platform().equals(link.platform())) {
             throw ApiException.badRequest("FULL_LINK_REQUIRED","请填写同一平台的视频详情页完整链接。");
         }

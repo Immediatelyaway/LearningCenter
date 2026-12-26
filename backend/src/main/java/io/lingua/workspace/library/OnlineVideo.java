@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Only retain a public video identifier and playback parameters, never pasted HTML or session tokens. */
+/** Retain canonical video links, never pasted HTML, account credentials or signed media URLs. */
 public record OnlineVideo(String platform, String url, String embedUrl, int startSeconds) {
     private static final Pattern URL = Pattern.compile("(?i)https?://[^\\s\\p{Z}<>\"'，。；！【】《》（）]+");
     private static final Pattern BILI = Pattern.compile("/video/(BV[A-Za-z0-9]{10}|av[1-9][0-9]{0,18})/?");
@@ -45,6 +45,15 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
                     "https://"+host+path.replaceFirst("/$","")+(host.equals("b23.tv")?"":"/"),null,0);
         }
         if (Set.of("www.bilibili.com","m.bilibili.com","bilibili.com","player.bilibili.com").contains(host)) {
+            var series=Pattern.compile("/(bangumi|cheese)/play/(ep|ss)([1-9][0-9]{0,17})/?").matcher(path);
+            if (series.matches()) {
+                String player=null;
+                if (series.group(1).equals("bangumi") && series.group(2).equals("ep"))
+                    player="https://player.bilibili.com/player.html?episodeId="+series.group(3)+"&autoplay=0&danmaku=0";
+                return new OnlineVideo("哔哩哔哩","https://www.bilibili.com"+path.replaceFirst("/$",""),player,start);
+            }
+            if (path.equals("/player.html") && param(uri,"episodeId").matches("[1-9][0-9]{0,17}"))
+                return parse("https://www.bilibili.com/bangumi/play/ep"+param(uri,"episodeId")+"?t="+start);
             var match=BILI.matcher(path);
             String id;
             if (match.matches()) id=match.group(1);
@@ -62,6 +71,7 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
         if (Set.of("douyin.com","www.douyin.com","m.douyin.com","www.iesdouyin.com","iesdouyin.com","open.douyin.com").contains(host)) {
             var match=DOUYIN.matcher(path);
             String id=match.matches()?match.group(1):param(uri,path.equals("/player/video")?"vid":"modal_id");
+            if (id.isEmpty() && path.matches("/jingxuan/[0-9]{10,22}/?")) id=path.split("/")[2];
             if (!id.matches("[0-9]{10,22}")) throw invalid();
             return new OnlineVideo("抖音","https://www.douyin.com/video/"+id,
                     "https://open.douyin.com/player/video?vid="+id+"&autoplay=0",0);
@@ -75,9 +85,12 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
                     "https://www.youtube-nocookie.com/embed/"+id+"?playsinline=1",start);
         }
         if (Set.of("vimeo.com","www.vimeo.com","player.vimeo.com").contains(host)) {
-            String id=path.replaceFirst("^/(?:video/)?","").replaceFirst("/$","");
-            if (!id.matches("[1-9][0-9]{0,14}") || !param(uri,"h").isEmpty()) throw invalid();
-            return new OnlineVideo("Vimeo","https://vimeo.com/"+id,"https://player.vimeo.com/video/"+id,start);
+            var match=Pattern.compile("/(?:video/)?([1-9][0-9]{0,14})(?:/([a-fA-F0-9]{10}))?/?").matcher(path);
+            if (!match.matches()) throw invalid();
+            String id=match.group(1), hash=match.group(2)==null ? param(uri,"h") : match.group(2);
+            if (!hash.isEmpty() && !hash.matches("[a-fA-F0-9]{10}")) throw invalid();
+            return new OnlineVideo("Vimeo","https://vimeo.com/"+id+(hash.isEmpty()?"":"/"+hash),
+                    "https://player.vimeo.com/video/"+id+(hash.isEmpty()?"":"?h="+hash),start);
         }
         throw invalid();
     }
@@ -100,7 +113,7 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
     private static String first(String a,String b) { return a.isEmpty()?b:a; }
 
     private static ApiException invalid() {
-        return ApiException.badRequest("INVALID_VIDEO_LINK","请粘贴哔哩哔哩、抖音、YouTube 或 Vimeo 的公开视频链接。");
+        return ApiException.badRequest("INVALID_VIDEO_LINK","请粘贴哔哩哔哩、抖音、YouTube 或 Vimeo 的视频详情页或分享链接。");
     }
 
     static OnlineVideo stored(String url,int seconds) {
@@ -112,20 +125,25 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
         URI canonical = URI.create(url);
         String path = canonical.getPath().replaceFirst("/$", "");
         String id = first(param(canonical,"v"),path.substring(path.lastIndexOf('/')+1));
+        if (platform.equals("Vimeo")) id = path.split("/")[1];
         String page = param(canonical,"p");
         return platform + " · " + id + (page.isEmpty() ? "" : " · P" + page);
     }
 
     // One request to a fixed shortener only. Never fetch a redirect target or forward credentials.
+    boolean shortLink() {
+        return url.startsWith("https://b23.tv/") || url.startsWith("https://v.douyin.com/");
+    }
+
     OnlineVideo expand() {
-        if (embedUrl!=null) return this;
+        if (!shortLink()) return this;
         var request=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(4)).GET().build();
         try {
             var response=SHORT_LINK.send(request,HttpResponse.BodyHandlers.ofInputStream());
             try (var body=response.body()) {
                 if (response.statusCode()/100==3) {
                     var target=parse(response.headers().firstValue("Location").orElse(""));
-                    if (target.embedUrl!=null && platform.equals(target.platform)) return target;
+                    if (!target.shortLink() && platform.equals(target.platform)) return target;
                 }
             }
         } catch (IOException | ApiException | IllegalArgumentException ignored) {

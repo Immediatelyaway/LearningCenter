@@ -29,8 +29,9 @@ class RecognitionAudio {
     }
 
     void save(long task, MultipartFile audio) {
-        if (audio.isEmpty() || audio.getSize() > MAX_BYTES || !"audio/mp4".equals(audio.getContentType())) {
-            throw ApiException.badRequest("INVALID_RECOGNITION_AUDIO", "请选择不超过 15 MiB 的 M4A 音频片段");
+        boolean webm = "audio/webm".equals(audio.getContentType());
+        if (audio.isEmpty() || audio.getSize() > MAX_BYTES || !(webm || "audio/mp4".equals(audio.getContentType()))) {
+            throw ApiException.badRequest("INVALID_RECOGNITION_AUDIO", "请选择不超过 15 MiB 的 M4A 或 WebM 音频片段");
         }
         String key = key(task);
         Path staging = null;
@@ -39,6 +40,7 @@ class RecognitionAudio {
             Files.createDirectories(directory);
             staging = Files.createTempFile(directory, "excerpt-", ".tmp");
             Files.copy(input, staging, StandardCopyOption.REPLACE_EXISTING);
+            if (isWebm(staging) != webm) throw ApiException.badRequest("INVALID_RECOGNITION_AUDIO", "请重新分享有效的音频片段");
             storage.publish(staging, key);
         } catch (IOException failure) {
             throw new IllegalStateException("Could not store recognition audio", failure);
@@ -57,6 +59,13 @@ class RecognitionAudio {
                 }
             }
         });
+    }
+
+    // The storage key is shared with older M4A tasks. Do not infer a demuxer from a client filename.
+    static boolean isWebm(Path file) throws IOException {
+        try (var in = Files.newInputStream(file)) {
+            return in.read() == 0x1a && in.read() == 0x45 && in.read() == 0xdf && in.read() == 0xa3;
+        }
     }
 
     Path require(long task) {

@@ -1388,6 +1388,8 @@ class WorkspaceAgent implements TaskHandler {
         boolean audio = false;
         if (plan.tool() == AgentTool.RECOGNIZE_VIDEO) {
             var resource = library.requireVideo(ctx.user(),longId(id));
+            if (resource.get("online") != null && resource.get("localFileKey") == null)
+                return onlineAudioLink(resource,plan);
             audio = "AUDIO".equals(resource.get("mediaKind"));
             if (resource.get("localFileKey") != null) {
                 try { recognition.linkedSource(ctx.user(),longId(id)); }
@@ -2085,6 +2087,8 @@ class WorkspaceAgent implements TaskHandler {
     private Result offerRecognition(Context ctx,AgentPlan plan,long id,String prompt) {
         var next = configureRecognition(ctx,new AgentPlan(AgentTool.RECOGNIZE_VIDEO,plan.query(),"","",plan.strength(),null,null),"");
         var resource = library.requireVideo(ctx.user(),id);
+        if (resource.get("online") != null && resource.get("localFileKey") == null)
+            return onlineAudioLink(resource,next);
         if (resource.get("localFileKey") != null) return localAudioLink(resource);
         if ("AUDIO".equals(resource.get("mediaKind"))) {
             next = audioPlan(ctx,next);
@@ -2306,6 +2310,8 @@ class WorkspaceAgent implements TaskHandler {
 
     private Result recognize(Context ctx, AgentPlan plan, long id, String trackId, String revision) {
         var video = library.requireVideo(ctx.user(),id);
+        if (video.get("online") != null && video.get("localFileKey") == null)
+            return onlineAudioLink(video,plan);
         boolean audio = "AUDIO".equals(video.get("mediaKind"));
         boolean local=video.get("localFileKey")!=null;
         boolean offline=local && plan.targetLanguage().isBlank();
@@ -2379,6 +2385,15 @@ class WorkspaceAgent implements TaskHandler {
         if (strength==null || !Set.of("FAST","BALANCED","PRECISE","ULTRA").contains(strength)) strength=ctx.run().chat().strength();
         return new AgentPlan(plan.tool(),plan.query(),configured.source(),configured.target(),strength,plan.startMs(),plan.endMs(),
                 plan.source(),plan.request(),selectedRecognitionModel(ctx,preferences.modelId(),false));
+    }
+
+    private Result onlineAudioLink(Map<String,Object> resource, AgentPlan plan) {
+        var data = json.createObjectNode();
+        var link = videoLink(json.valueToTree(resource)).put("recognizeOnline",true)
+                .put("strength",plan.strength()).put("language",plan.language()).put("targetLanguage",plan.targetLanguage());
+        if (plan.startMs()!=null) link.put("positionMs",plan.startMs().longValue());
+        data.putArray("videos").add(link);
+        return result("ASSISTANT","「"+resource.get("title")+"」需要你授权分享播放声音。打开下方在线识别，在原站登录并选择视频标签页，勾选分享音频。播放需要的片段后停止采集，返回映语确认识别。无需下载视频。",data);
     }
 
     private Result localAudioLink(Map<String,Object> resource) {

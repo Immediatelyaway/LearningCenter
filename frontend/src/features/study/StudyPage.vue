@@ -50,6 +50,7 @@ import TimelineTrack from './TimelineTrack.vue'
 import AudioWaveform from './AudioWaveform.vue'
 import { useStudyMedia, type Playback } from './useStudyMedia'
 import OnlinePlayer from './OnlinePlayer.vue'
+import OnlineAudioInput, {type TabClip} from './OnlineAudioInput.vue'
 import ClipRangePreview from './ClipRangePreview.vue'
 import AgentRecognitionControls, { type AgentStrength } from './AgentRecognitionControls.vue'
 import type { TimeRange } from './ranges'
@@ -176,7 +177,7 @@ const agentStages = [
 ] as const
 const recognitionRunning = computed(() => recognitionStates.includes(recognitionStatus.value))
 const nativeVideo = computed(() => embedded && desktopAudioExcerpt && !!video.value?.localFileKey && !isAudio.value)
-const speechOnly = computed(() => isAudio.value || (!!video.value?.localFileKey && !nativeVideo.value))
+const speechOnly = computed(() => onlineOnly.value || isAudio.value || (!!video.value?.localFileKey && !nativeVideo.value))
 const currentRecognitionStage = computed(() => speechOnly.value && recognitionStage.value==='AGENT_EVIDENCE'
   ? '正在分段转写音频' : speechOnly.value && recognitionStage.value==='AGENT_RECOGNITION'
     ? '正在校对文字与断句' : agentStages.find(([stage])=>stage===recognitionStage.value)?.[1] ?? '正在识别中')
@@ -390,6 +391,7 @@ const selectionTrack = computed(() => {
   if (id && id===trackId.value && editingSelection.value.every(row=>row.ownerTrackId===id)) return track.value
 })
 const aiOpen = ref(false)
+const tabClip = ref<TabClip>()
 const caps = ref<RecognitionCapabilities>()
 const capsError = ref(false)
 const recognitionMethod = ref<'WHISPER' | 'OPENAI_ASR' | 'AGENT' | 'TEST'>('WHISPER')
@@ -433,7 +435,12 @@ watch(replaceTrack, (track, previous) => {
   if (track && !previous) replaceActions.value?.querySelector('button')?.focus()
   if (!track && previous) recognizeActions.value?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus()
 }, { flush:'post' })
-watch(aiOpen, open => { if (!open) replaceTrack.value = undefined })
+watch(aiOpen, open => {
+  if (!open) {
+    replaceTrack.value = undefined
+    tabClip.value = undefined
+  }
+})
 const rangeMode = ref<'whole' | 'current' | 'custom'>('whole')
 const recognitionStart = ref('00:00')
 const recognitionEnd = ref('')
@@ -1254,9 +1261,9 @@ async function updateCover() {
 
 watch([() => route.query.recognize, loaded], ([mode,ready]) => {
   if (ready && mode==='audio' && desktopAudioExcerpt && video.value?.localFileKey) void openAi()
+  if (ready && mode==='online' && onlineOnly.value && !aiOpen.value) void openAi()
 })
 async function openAi() {
-  if (onlineOnly.value) { notices.show('自动识别需要在桌面版关联本地视频。已有字幕可直接导入。'); return }
   const linked = !!video.value?.localFileKey
   if (recognitionRunning.value) { progressOpen.value = true; return }
   if (linked && !desktopAudioExcerpt) { notices.show('请用新版映语桌面版截取音轨并识别。'); return }
@@ -1280,6 +1287,14 @@ async function openAi() {
   sourceLanguage.value = recognizedSpokenLanguage.value
   const defaultTarget=subtitleLanguage(nativeLanguage.value,'zh-CN')
   targetLanguage.value = subtitleLanguage(String(preferences.translationTargetLanguage ?? ''),defaultTarget)
+  const onlineRequest = onlineOnly.value && route.query.recognize === 'online'
+  if (onlineRequest) {
+    const level = String(route.query.strength)
+    if (['FAST','BALANCED','PRECISE','ULTRA'].includes(level)) agentStrength.value = level as AgentStrength
+    sourceLanguage.value = subtitleLanguage(String(route.query.spoken ?? ''),sourceLanguage.value)
+    recognizedSpokenLanguage.value = sourceLanguage.value
+    targetLanguage.value = subtitleLanguage(String(route.query.translateTo ?? ''),targetLanguage.value)
+  }
   if (targetLanguage.value===sourceLanguage.value) targetLanguage.value=''
   recognitionMethod.value = 'WHISPER'
   engineMode.value = 'ASR'
@@ -1301,7 +1316,7 @@ async function openAi() {
   try {
     supported = await api<RecognitionCapabilities>('/ai/recognition-capabilities')
     if (request !== capabilityRequest || !aiOpen.value) return
-    if (linked) {
+    if (linked || onlineOnly.value) {
       supported={ ...supported, available:!!supported.audioExcerptEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
         testEngineEnabled:false, agentEnabled:supported.agentEnabled && (supported.whisperEnabled || supported.providerAsrEnabled),
         modes:supported.modes.filter(mode=>mode==='ASR') }
@@ -1344,9 +1359,13 @@ async function openAi() {
   }
   caps.value = supported
   const providerPreferred = recognitionDefaults.value.speechEngine === 'OPENAI_ASR' && supported.providerAsrEnabled
-  recognitionMethod.value = supported.agentEnabled ? 'AGENT'
+  recognitionMethod.value = supported.agentEnabled && (!onlineOnly.value || agentModels.value.length) ? 'AGENT'
     : providerPreferred ? 'OPENAI_ASR' : supported.whisperEnabled ? 'WHISPER'
     : supported.providerAsrEnabled ? 'OPENAI_ASR' : 'TEST'
+  if (onlineRequest && route.query.translateTo && targetLanguage.value && recognitionMethod.value === 'AGENT') {
+    translateEnabled.value = true
+    advancedRecognition.value = true
+  }
 }
 let idempotency = ''
 let submittedRecognition = ''
@@ -1354,11 +1373,14 @@ async function recognize(confirmed?: Track) {
   if (recognitionPending.value) return
   const method = recognitionMethod.value
   const resource = video.value
+  const clip = onlineOnly.value ? tabClip.value : undefined
+  if (onlineOnly.value && !clip) { recognitionFeedback.value='请先分享视频标签页声音。'; return }
   const agent = method==='AGENT'
-  const start = rangeMode.value === 'current' ? Math.round(current.value)
+  const start = clip ? parseTimecode(recognitionStart.value) : rangeMode.value === 'current' ? Math.round(current.value)
     : rangeMode.value === 'custom' ? parseTimecode(recognitionStart.value) : 0
-  const limit = rangeMode.value === 'custom' && recognitionEnd.value.trim() ? parseTimecode(recognitionEnd.value) : null
-  if (start === undefined || limit === undefined || (limit ?? totalTime.value) <= start || (limit ?? 0) > totalTime.value) {
+  const limit = clip && start!==undefined ? start + clip.ms
+    : rangeMode.value === 'custom' && recognitionEnd.value.trim() ? parseTimecode(recognitionEnd.value) : null
+  if (start === undefined || limit === undefined || (limit ?? totalTime.value) <= start || (limit ?? 0) > (clip ? 604800000 : totalTime.value)) {
     recognitionFeedback.value = '请选择有效时段，结束时间须晚于开始时间且在媒体时长内。'
     return
   }
@@ -1395,7 +1417,7 @@ async function recognize(confirmed?: Track) {
     return
   }
   // Do not extract and send a long desktop excerpt twice just to ask for overwrite confirmation.
-  if (resource?.localFileKey && !confirmed && track.value && primaryRows.value.length) {
+  if ((clip || resource?.localFileKey) && !confirmed && track.value && primaryRows.value.length) {
     replaceTrack.value = track.value
     return
   }
@@ -1428,8 +1450,9 @@ async function recognize(confirmed?: Track) {
     if (directVideo && resource && account) {
       await authorizeLocalRecognition(account,resource)
       if (session.user?.id !== account || request !== generation) return
-    } else if (resource?.localFileKey && account && end) {
-      const audio = await extractLocalAudio(account,resource,start,end)
+    } else if (clip || (resource?.localFileKey && account && end)) {
+      const audio = clip ? new File([clip.audio], 'tab.webm', {type:'audio/webm'})
+        : await extractLocalAudio(account!,resource!,start,end!)
       if (session.user?.id !== account || request !== generation) return
       const form = new FormData()
       form.append('request',new Blob([JSON.stringify(body)],{type:'application/json'}))
@@ -1465,7 +1488,7 @@ async function recognize(confirmed?: Track) {
         draftToReplace.value = error.code==='RECOGNITION_DRAFT_EXISTS' ? track.value?.taskId : undefined
         if (!replaceTrack.value) recognitionFeedback.value = error.message
       }
-    } else if (replaceTrack.value || resource?.localFileKey) recognitionFeedback.value = error instanceof Error ? error.message : '提交失败，请重试。'
+    } else if (clip || replaceTrack.value || resource?.localFileKey) recognitionFeedback.value = error instanceof Error ? error.message : '提交失败，请重试。'
     else notices.failed(error)
   } finally { recognitionPending.value = false }
 }
@@ -1522,7 +1545,7 @@ function highlight(text: string) {
         :style="{ '--player-ratio':layout.playerRatio+'%', '--caption-height':layout.sidebarHeight+'px' }">
         <div class="player-column">
           <OnlinePlayer v-if="onlineOnly && video.online" :key="video.id" :source="video.online" :video="video"
-            :position="current" @updated="openStudy" @seek="seek" @import="importOpen=true" />
+            :position="current" @updated="openStudy" @seek="seek" @import="importOpen=true" @recognize="openAi" />
           <div v-else class="study-panel player-panel">
             <div v-if="!isAudio || !media?.url" class="panel-head player-panel-actions"><UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton><UiButton v-if="!isAudio" variant="icon" title="将当前画面设为封面" aria-label="将当前画面设为封面" :disabled="!media?.url || coverSaving" @click="updateCover"><ImagePlus :size="16" /></UiButton></div>
             <div ref="playerFrame" class="player-frame">
@@ -1647,7 +1670,7 @@ function highlight(text: string) {
             <button class="bare-link" type="button" @click="progressOpen=true"><span>{{ recognitionProgressText }}</span></button>
           </div>
           <div v-if="!trackId" class="caption-empty"><EmptyState :icon="Captions" title="还没有字幕"
-            :message="onlineOnly ? '可直接导入字幕，或在桌面版关联本地视频后识别。' : '使用上方图标导入或识别字幕。'"><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
+            :message="onlineOnly ? '可导入字幕，或点「在线识别」分享视频标签页声音。' : '使用上方图标导入或识别字幕。'"><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
           <div v-else-if="!filtered.length" class="caption-empty muted">{{ loadingRows ? '正在读取字幕…' : find || cueFilter!=='all' ? '没有匹配的字幕' : '暂无字幕条目' }}</div>
           <div v-show="!!filtered.length" ref="list" class="caption-list">
             <div v-for="group in captionGroups" :key="group[0]?.resourceId" :class="{ 'favorite-cue-group':group.length>1 }">
@@ -1856,7 +1879,7 @@ function highlight(text: string) {
       </div>
     </UiDialog>
     <UiDialog v-model="aiOpen" :title="replaceTrack ? '覆盖现有字幕？' : '字幕识别'" :busy="recognitionPending"
-      :description="replaceTrack ? (rangeMode!=='whole' ? '仅替换与所选时段重叠的字幕条目，其他条目保留。跨越区间边界的条目也会被整条替换。' : '识别成功后将替换当前字幕。识别失败会保留原字幕。') : undefined">
+      :description="replaceTrack ? (tabClip || rangeMode!=='whole' ? '仅替换与所选时段重叠的字幕条目，其他条目保留。跨越区间边界的条目也会被整条替换。' : '识别成功后将替换当前字幕。识别失败会保留原字幕。') : undefined">
       <div v-if="replaceTrack" class="form-stack">
         <p v-if="recognitionFeedback" class="error-text" role="alert">{{ recognitionFeedback }}</p>
         <p v-if="draftToReplace" role="alert">新建任务会立即清除未发布的识别草稿。要继续上次识别，请取消并在任务中心重试原任务。</p>
@@ -1869,6 +1892,8 @@ function highlight(text: string) {
       <p v-else-if="!caps" class="muted">正在读取识别配置…</p>
       <template v-else-if="!caps.available"><p class="muted">当前部署尚未启用字幕识别。已持有的字幕可直接导入。</p><div class="dialog-footer"><UiButton variant="primary" @click="aiOpen=false;importOpen=true">导入字幕</UiButton></div></template>
       <form v-else class="form-stack" @submit.prevent="recognize()">
+        <OnlineAudioInput v-if="onlineOnly && video?.online && aiOpen" :key="video.id" :id="video.id"
+          :url="video.online.url" v-model="tabClip" v-model:start="recognitionStart" />
         <div class="recognition-form" :class="{ 'recognition-form-columns':rangeMode==='custom' }">
           <div class="form-stack recognition-settings">
             <label>识别方式<UiSelect v-model="recognitionMethod">
@@ -1934,7 +1959,7 @@ function highlight(text: string) {
                 </template>
               </template>
               <p v-if="modelLoadError && (translateEnabled || recognitionMethod==='AGENT' || recognitionMethod==='OPENAI_ASR')" class="error-text">部分模型暂时无法加载。</p>
-              <label>识别范围<UiSelect v-model="rangeMode"><option value="whole">{{ isAudio ? '整段音频' : '整个视频' }}</option><option value="current">从当前播放位置到结尾</option><option value="custom">指定时间范围</option></UiSelect></label>
+              <label v-if="!onlineOnly">识别范围<UiSelect v-model="rangeMode"><option value="whole">{{ isAudio ? '整段音频' : '整个视频' }}</option><option value="current">从当前播放位置到结尾</option><option value="custom">指定时间范围</option></UiSelect></label>
             </div>
           </div>
           <section v-if="rangeMode==='custom'" class="form-stack recognition-range" aria-label="识别片段预览">
@@ -1952,7 +1977,7 @@ function highlight(text: string) {
         <div ref="recognizeActions" class="dialog-footer">
           <UiButton :disabled="recognitionPending" @click="aiOpen=false">取消</UiButton>
           <UiButton variant="primary" type="submit"
-            :disabled="recognitionPending || (recognitionMethod==='AGENT' && !selectedAgent) || (audioAgent && !agentSpeechId)">
+            :disabled="recognitionPending || (onlineOnly && !tabClip) || (recognitionMethod==='AGENT' && !selectedAgent) || (audioAgent && !agentSpeechId)">
             <Sparkles :size="16" /> {{ recognitionPending ? '正在提交…' : recognitionMethod==='TEST' ? '启动测试识别' : '开始识别' }}
           </UiButton>
         </div>

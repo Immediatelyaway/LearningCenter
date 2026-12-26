@@ -44,7 +44,8 @@ async function submit() {
 <template>
   <UiDialog v-model="open" :title="existing ? '补充完整链接' : '添加视频链接'" :busy="busy">
     <form class="form-stack" @submit.prevent="submit">
-      <p class="muted">{{ existing ? '在原站打开后，复制同一视频的完整网址。保留已有字幕和笔记。' : '支持哔哩哔哩、抖音、YouTube 和 Vimeo 的公开视频。仅保存链接，不下载视频。' }}</p>
+      <p class="muted">{{ existing ? '在原站打开后，复制同一视频的完整网址。保留已有字幕和笔记。' : '支持哔哩哔哩、抖音、YouTube 和 Vimeo。受限视频请在原站登录并确认观看权限。仅保存链接，不下载视频。' }}</p>
+      <p v-if="link.includes('vimeo.com/')" class="muted">非公开分享链接中的访问码会随网址保存，请勿分享给无权查看的人。</p>
       <label>视频链接<textarea v-model="link" required maxlength="4096" rows="3" placeholder="粘贴 https:// 视频网址或分享文本" @input="error=''" /></label>
       <template v-if="!existing">
         <label v-if="short" class="expand-choice"><input type="checkbox" v-model="expand" />访问平台展开短链接，以便在映语内播放</label>

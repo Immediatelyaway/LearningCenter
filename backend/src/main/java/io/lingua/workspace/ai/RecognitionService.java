@@ -101,8 +101,9 @@ public class RecognitionService {
         }
         var media = library.requireVideo(user, video);
         boolean linked = media.get("localFileKey") != null;
-        if (!linked && media.get("online")!=null) {
-            throw ApiException.badRequest("ONLINE_SOURCE_REQUIRED","平台播放器不提供识别所需的音视频文件。请先在桌面版关联本地视频，或直接导入已有字幕。");
+        boolean online = !linked && media.get("online") != null;
+        if (online && !excerpt) {
+            throw ApiException.badRequest("ONLINE_SOURCE_REQUIRED","请在视频详情中选择「在线识别」并授权分享标签页音频，或直接导入字幕。");
         }
         boolean direct = linked && !excerpt && linkedMedia != null
                 && (WhisperAsrAdapter.ENGINE.equals(request.options().get("engine"))
@@ -111,8 +112,8 @@ public class RecognitionService {
         if (linked && !excerpt && !direct) {
             throw ApiException.badRequest("LOCAL_MEDIA_RECOGNITION","请用桌面版提供所选时段的音轨。");
         }
-        if (excerpt && !linked) {
-            throw ApiException.badRequest("LOCAL_MEDIA_REQUIRED","音频片段仅用于桌面版的本地链接资源。");
+        if (excerpt && !linked && !online) {
+            throw ApiException.badRequest("LOCAL_MEDIA_REQUIRED","音频片段只用于本地链接或在线视频。");
         }
         boolean audioOnly = excerpt || "AUDIO".equals(media.get("mediaKind"));
         String engine = request.options().getOrDefault("engine", WhisperAsrAdapter.ENGINE);
@@ -185,7 +186,8 @@ public class RecognitionService {
         if ((duration > 0 && end > duration) || end <= request.startMs()) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "识别时间范围超出媒体时长或无有效区间");
         }
-        if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000)) {
+        if (excerpt && (request.endMs() == null || end - request.startMs() > 3_600_000
+                || online && end > 604_800_000)) {
             throw ApiException.badRequest("INVALID_RECOGNITION_RANGE","请指定有效时段，单次最多 60 分钟。");
         }
         ObjectNode modelConfig = json.createObjectNode();

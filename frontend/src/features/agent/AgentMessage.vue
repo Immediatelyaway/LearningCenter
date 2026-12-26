@@ -97,7 +97,7 @@ const taskReferences = computed(()=>{
 })
 const mainVideoId = computed(()=>id(result.value.videoId ?? details.value.videoId))
 const mainSource = computed(()=>({
-  id:mainVideoId.value,locateLocal:false,recognizeAudio:false,audio:false,
+  id:mainVideoId.value,locateLocal:false,recognizeAudio:false,onlineSetup:undefined,audio:false,
   title:text(details.value.videoTitle) || text(result.value.videoTitle) || '打开视频',
   coverUrl:cover(details.value.coverUrl ?? result.value.coverUrl),
   durationMs:number(details.value.durationMs ?? result.value.durationMs),
@@ -108,6 +108,7 @@ const videos = computed(()=>{
   const rows = Array.isArray(data) ? data.map(object).flatMap(row => {
     const key=id(row.id ?? row.videoId)
     return key ? [{id:key,title:text(row.title)||text(row.name)||'打开视频',coverUrl:cover(row.coverUrl),
+      onlineSetup:row.recognizeOnline===true ? {recognize:'online',strength:text(row.strength),spoken:text(row.language),translateTo:text(row.targetLanguage)} : undefined,
       durationMs:number(row.durationMs),locateLocal:row.locateLocal===true,recognizeAudio:row.recognizeAudio===true,audio:row.mediaKind==='AUDIO',trackId:id(row.trackId),positionMs:number(row.positionMs)}] : []
   }) : []
   return mainSource.value.id && !rows.some(video=>video.id===mainSource.value.id) ? [mainSource.value,...rows] : rows
@@ -300,9 +301,9 @@ const shownFiles=computed(()=>allFiles.value ? props.message.attachments : props
         </RouterLink>
       </li>
       <li v-for="video in visibleVideos" :key="video.id">
-        <RouterLink class="agent-reference" :to="{path:'/study/'+video.id,query:{at:video.positionMs,track:video.trackId || undefined,locate:video.locateLocal ? '1' : undefined,recognize:video.recognizeAudio ? 'audio' : undefined}}">
+        <RouterLink class="agent-reference" :to="{path:'/study/'+video.id,query:{at:video.positionMs,track:video.trackId || undefined,locate:video.locateLocal ? '1' : undefined,recognize:video.recognizeAudio ? 'audio' : undefined,...video.onlineSetup}}">
           <ContextCover class="agent-reference-cover" :url="video.coverUrl" :audio="video.audio" />
-          <div><strong>{{ video.title }}</strong><small>{{ video.locateLocal ? '查找或重新定位源文件' : video.recognizeAudio ? '打开音频识别设置' : (video.audio ? '音频' : '视频')+(video.durationMs ? ' · '+timestamp(video.durationMs) : '') }}</small></div>
+          <div><strong>{{ video.title }}</strong><small>{{ video.onlineSetup ? '打开在线识别，分享标签页声音' : video.locateLocal ? '查找或重新定位源文件' : video.recognizeAudio ? '打开音频识别设置' : (video.audio ? '音频' : '视频')+(video.durationMs ? ' · '+timestamp(video.durationMs) : '') }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>

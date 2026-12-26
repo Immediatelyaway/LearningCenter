@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>在线识别 · 映语</title>
+  <style>
+    :root {color-scheme:light dark;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:light-dark(#202734,#edf1f7)}
+    body {display:grid;place-items:center;min-height:100vh;margin:0;background:light-dark(#f5f7fa,#131721)}
+    main {max-width:500px;padding:32px;background:light-dark(white,#1f2530);border-radius:18px;box-shadow:0 12px 48px #10182410}
+    h1 {margin:0 0 12px;font-size:23px} p {margin:10px 0}
+    #status {font-size:13px;margin:8px 0 0;overflow-wrap:anywhere}
+    .actions {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    button,a {font:inherit;cursor:pointer;padding:7px 14px;border:0;border-radius:8px;color:inherit;background:light-dark(#e9eef6,#343d4c);text-decoration:none}
+    #start,#send {background:light-dark(#181d29,#e6edf6);color:light-dark(white,#172033)}
+    button:disabled {opacity:.55;cursor:default}
+    #stop {background:#b62236;color:white}
+    #timer {font-variant-numeric:tabular-nums}
+    .inline body {display:block;background:transparent;min-height:auto}
+    .inline main {box-shadow:none;background:transparent;padding:0;max-width:none}
+    .inline header {display:none}
+    @media(max-width:500px){main{padding:20px}}
+  </style>
+  <script src="./tab-audio.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>分享视频标签页的声音</h1>
+      <p>在同一个浏览器中打开视频。若平台要求登录，请在原站登录并确认你有观看和转写权限。</p>
+      <a id="source" target="_blank" rel="noopener noreferrer" hidden>前往原站登录或播放 ↗</a>
+      <p>暂停在需要识别的起点，选择视频所在的标签页并勾选“分享标签页音频”，然后按原速连续播放。录制结束后回到这里，把声音交给映语。</p>
+      <p>不录屏，不使用麦克风。单次最多 60 分钟或 15 MiB。请保持映语的识别对话框开启。</p>
+    </header>
+    <div class="actions">
+      <button id="start" disabled>选择标签页并采集</button>
+      <button id="stop" hidden>停止采集</button>
+      <button id="send" hidden>将音频交给映语</button>
+      <button id="reset" hidden>丢弃</button>
+      <span id="timer"></span>
+    </div>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

@@ -136,7 +136,8 @@ class WhisperAsrAdapter {
             throws IOException, InterruptedException {
         var command = new java.util.ArrayList<>(List.of(ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", seconds(from),
                 "-protocol_whitelist", "file,pipe"));
-        if (excerpt) command.addAll(List.of("-f", "mov", "-enable_drefs", "0"));
+        if (excerpt) command.addAll(RecognitionAudio.isWebm(media) ? List.of("-f", "matroska")
+                : List.of("-f", "mov", "-enable_drefs", "0"));
         command.addAll(List.of("-i", media.toString(), "-t", seconds(to - from + padding)));
         if (padding > 0) command.addAll(List.of("-af","adelay=" + padding + ":all=1"));
         command.addAll(List.of("-map", "0:a:0", "-vn", "-ac", "1",

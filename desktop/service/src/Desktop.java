@@ -54,6 +54,7 @@ public class Desktop implements WebMvcConfigurer {
             System.exit(0);
         });
         Path service = Path.of(args[0]).toAbsolutePath();
+        serviceUi = service.resolve("ui");
         whisper = service.resolve(args[1]).resolve("whisper-cli" + args[2]);
         model = service.resolve("ggml-base-q5_1.bin");
         lite = Files.exists(service.resolve("lite"));
@@ -96,6 +97,12 @@ public class Desktop implements WebMvcConfigurer {
     }
 
     @Bean DesktopMedia desktopMedia() { return new DesktopMedia(System.getenv("LINGUA_MEDIA_GRANTS")); }
+
+    @Bean TabAudioBridge tabAudioBridge(io.lingua.workspace.library.LibraryService library) {
+        return new TabAudioBridge(library, serviceUi);
+    }
+
+    private static Path serviceUi;
 
     @Bean io.lingua.workspace.ai.LinkedRecognitionMedia linkedMedia() {
         return (user,key,size) -> {

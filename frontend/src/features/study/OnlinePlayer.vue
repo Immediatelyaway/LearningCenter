@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowUpRight, FileInput, Link2, Play, Square } from 'lucide-vue-next'
+import { ArrowUpRight, FileInput, Link2, Play, Sparkles, Square } from 'lucide-vue-next'
 import { api } from '../../api/http'
 import { desktopLocalMedia, pickLocalMedia } from '../../app/localMedia'
 import type { TabState } from '../../app/windowsDesktop'
@@ -12,7 +12,7 @@ import OnlineVideoDialog from '../library/OnlineVideoDialog.vue'
 import { formatTimecode, parseTimecode } from './timecode'
 
 const props = defineProps<{ video:Video; source:OnlineVideo; position:number }>()
-const emit = defineEmits<{ updated: []; seek:[ms:number]; import:[] }>()
+const emit = defineEmits<{ updated: []; seek:[ms:number]; import:[]; recognize:[] }>()
 const session = useSession()
 const notices = useNotices()
 const time = ref('')
@@ -69,7 +69,8 @@ onUnmounted(() => window.removeEventListener('lingua-tabs', onTabs))
   <div class="study-panel player-panel">
     <div class="panel-head online-actions">
       <strong>{{ source.platform }}</strong>
-      <a :href="source.url" target="_blank" rel="noopener noreferrer">原站打开 <ArrowUpRight :size="15" /></a>
+      <a :href="source.url" target="_blank" rel="noopener noreferrer" title="在平台原站登录并播放">原站打开 / 登录 <ArrowUpRight :size="15" /></a>
+      <UiButton variant="ghost" size="small" @click="playing=false;emit('recognize')"><Sparkles :size="15" />在线识别</UiButton>
       <UiButton v-if="playing" variant="ghost" size="small" @click="playing=false"><Square :size="14" />关闭播放器</UiButton>
       <UiButton variant="ghost" size="small" @click="emit('import')"><FileInput :size="15" />导入字幕</UiButton>
       <UiButton v-if="desktopLocalMedia" variant="ghost" size="small" :disabled="attaching" @click="attach"><Link2 :size="15" />关联本地视频</UiButton>
@@ -85,17 +86,18 @@ onUnmounted(() => window.removeEventListener('lingua-tabs', onTabs))
             <UiButton @click="playing=true"><Play :size="17" />在映语内播放</UiButton>
             <p>点击后加载{{ source.platform }}播放器。若需登录或无法播放，请在原站打开。</p>
           </template>
-          <template v-else>
+          <template v-else-if="source.url.startsWith('https://b23.tv/') || source.url.startsWith('https://v.douyin.com/')">
             <UiButton @click="edit=true">补充完整链接</UiButton>
             <p>短链接已保存。可在原站打开，或补充完整网址以加载播放器。</p>
           </template>
+          <p v-else>请在原站登录并选择对应剧集播放。需要字幕时，可点击「在线识别」。</p>
         </div>
       </div>
     </div>
     <form class="position-bar" @submit.prevent="locate">
       <label>学习位置 <input v-model="time" aria-label="学习位置" placeholder="00:00" maxlength="14" /></label>
       <UiButton size="small" type="submit">定位</UiButton>
-      <small class="muted">{{ playerUrl && source.platform !== '抖音' ? '手动记录位置，定位会重新加载播放器。' : '手动记录位置，请在平台播放器内调整进度。' }}自动识别需要本地视频。</small>
+      <small class="muted">{{ playerUrl && source.platform !== '抖音' ? '手动记录位置，定位会重新加载播放器。' : '手动记录位置，请在平台播放器内调整进度。' }}</small>
     </form>
     <OnlineVideoDialog v-model="edit" :existing="video" @saved="emit('updated')" />
   </div>

@@ -2,6 +2,31 @@ import { expect, test } from '@playwright/test'
 
 test('在线资源按需加载平台，补全短链接并保留同一条学习记录', async ({page}) => {
   const desktop = process.env.TEST_DESKTOP === '1'
+  if (!desktop) await page.addInitScript(() => {
+    // Exercise the browser's own MediaRecorder with synthetic sound only.
+    let attempt = 0
+    const tracks:MediaStreamTrack[] = []
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      if (tracks.some(track=>track.readyState !== 'ended')) throw new Error('Previous stream not released')
+      if (++attempt === 1) throw new DOMException('Cancelled','NotAllowedError')
+      const canvas = document.createElement('canvas')
+      const stream = canvas.captureStream(1)
+      const video = stream.getVideoTracks()[0]
+      video.getSettings = () => ({displaySurface:attempt === 2 ? 'monitor' : 'browser'})
+      tracks.push(video)
+      if (attempt !== 3) {
+        const ctx = new AudioContext()
+        await ctx.resume()
+        const tone = ctx.createOscillator(), output = ctx.createMediaStreamDestination()
+        tone.connect(output)
+        tone.start()
+        const audio = output.stream.getAudioTracks()[0]
+        tracks.push(audio)
+        stream.addTrack(audio)
+      }
+      return stream
+    }
+  })
   if (desktop) await page.addInitScript(() => {
     const events = new EventTarget()
     Object.defineProperty(Reflect.get(window, 'chrome') || window, 'webview', {value:{
@@ -25,6 +50,10 @@ test('在线资源按需加载平台，补全短链接并保留同一条学习�
     '/tasks':{items:[],total:0}, '/folders/1/children':{items:[],total:0}, '/videos/42':video, '/videos/42/playback':{},
     '/videos/42/study-progress':{positionMs:0}, '/library/online-videos':{video,created:true},
     '/videos/42/online-link':video, '/videos/42/local-file':video,
+    '/ai/recognition-capabilities':{available:true,audioExcerptEnabled:true,agentEnabled:true,whisperEnabled:true,modes:['ASR']},
+    '/ai/providers':[{id:'2',name:'Example',enabled:true,apiProtocol:'OPENAI_COMPATIBLE'}],
+    '/ai/providers/2/models':[{id:'3',displayName:'Proofreader',enabled:true,capabilities:['TEXT']}],
+    '/ai/model-bindings':{},
   }
   const calls:Record<string,unknown> = {}
   let loads = 0
@@ -35,6 +64,11 @@ test('在线资源按需加载平台，补全短链接并保留同一条学习�
   await page.route('**/api/v1/**', async r => {
     const request = r.request()
     const path = new URL(request.url()).pathname.slice(7)
+    if (path==='/videos/42/recognitions') {
+      calls[path] = request.postDataBuffer()?.toString('latin1')
+      await r.fulfill({status:400,json:{code:'RETRY',message:'测试提交失败'}})
+      return
+    }
     if (request.postData()) calls[path] = request.postDataJSON()
     if (path === '/videos/42/online-link') Object.assign(video.online,{url:full,embedUrl})
     if (path === '/videos/42/local-file') Object.assign(video,{localFileKey:request.postDataJSON().key,originalFilename:request.postDataJSON().filename})
@@ -77,6 +111,30 @@ test('在线资源按需加载平台，补全短链接并保留同一条学习�
     expect(calls['/videos/42/local-file']).toMatchObject({filename:'demo.mp4',sizeBytes:4000})
   } else {
     await expect(button('关联本地视频')).toHaveCount(0)
+    await button('在线识别').click()
+    const sharing = page.frameLocator('iframe[title="采集视频标签页声音"]')
+    const start = sharing.getByRole('button',{name:'选择标签页并采集'})
+    await expect(button('开始识别')).toBeDisabled()
+    await start.click()
+    await expect(sharing.getByRole('status')).toContainText('已取消')
+    for (let i=0;i<2;i++) {
+      await start.click()
+      await expect(sharing.getByRole('status')).toContainText('没有收到标签页声音')
+    }
+    await start.click()
+    await expect(sharing.getByRole('status')).toHaveText('正在采集标签页声音')
+    await expect(sharing.locator('#timer')).toHaveText(/0:0[2-9]/)
+    await sharing.getByRole('button',{name:'停止采集'}).click()
+    await sharing.getByRole('button',{name:'将音频交给映语'}).click()
+    await expect(page.getByText(/已收到 .* 音频/)).toBeVisible()
+    expect(calls['/videos/42/recognitions']).toBeUndefined()
+    await button('开始识别').click()
+    await expect(page.getByText('测试提交失败')).toBeVisible()
+    const payload=calls['/videos/42/recognitions']
+    for (const part of ['"startMs":90000','"engine":"AGENT"','"mode":"ASR"','"agentModelId":"3"','audio/webm']) {
+      expect(payload).toContain(part)
+    }
+    await button('取消').click()
     await page.setViewportSize({width:390,height:840})
     await expect(button('在映语内播放')).toBeInViewport()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
