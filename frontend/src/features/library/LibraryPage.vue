@@ -8,6 +8,7 @@ import { Captions, ChevronRight, ListChecks, Columns3, Download, ImagePlus, Fold
 import { api, errorText, query } from '../../api/http'
 import { fileSize, mediaStatus, subtitleStatus, timestamp } from '../../app/format'
 import LibraryAddMenu from './LibraryAddMenu.vue'
+import OnlineVideoDialog from './OnlineVideoDialog.vue'
 import LibraryUploadDialog from './LibraryUploadDialog.vue'
 import { useLibraryIntake } from './useLibraryIntake'
 import { resourceAccept } from './resourceFiles'
@@ -39,6 +40,7 @@ const library = useLibrary()
 const session = useSession()
 const tasks = useTasks()
 const notices = useNotices()
+const onlineOpen = ref(false)
 const folderId = computed(() => String(route.params.folderId || library.tree.rootId))
 const trash = computed(() => route.path === '/trash')
 const addMediaHint = lite ? '可添加视频和音频。' : '可添加视频、音频、Word（.docx）、PDF、Markdown 和 TXT 文档。'
@@ -505,7 +507,8 @@ function openFilePicker(event: KeyboardEvent) {
       <UiButton :variant="expandedFilters ? 'primary' : 'default'" @click="filterOpen=true"><SlidersHorizontal :size="16" /> 筛选</UiButton>
       <span class="toolbar-spacer" />
       <LibraryAddMenu :creating-document="creatingDocument" :saving="saving" :linking="linking"
-        @document="createDocument" @folder="editFolder()" @link="linkFiles()" @upload="stageUpload" />
+        @document="createDocument" @folder="editFolder()" @link="linkFiles()" @online="onlineOpen=true" @upload="stageUpload" />
+      <OnlineVideoDialog v-model="onlineOpen" :folder-id="folderId" @saved="actOn" />
       <template v-if="!subtitleSearch">
         <UiButton :variant="selecting?'primary':'default'" :aria-pressed="selecting" @click="toggleSelection"><ListChecks :size="16" /> {{ selecting ? '完成选择' : '选择' }}</UiButton>
         <LibraryViewSwitch :model-value="view" @update:model-value="saveView" />
@@ -566,7 +569,7 @@ function openFilePicker(event: KeyboardEvent) {
       <button v-if="!trash && context.item.type==='folder'" @click="editFolder(context.item,'appearance'); context=undefined">自定义外观…</button>
       <button v-if="!trash && context.item.type==='folder'" @click="toggleQuickAccess(context.item)">{{ library.isPinned(context.item.id) ? '从快捷访问移除' : '添加到快捷访问' }}</button>
       <button v-if="!trash && context.item.type==='video'" @click="openVideoDetails(context.item).catch(notices.failed); context=undefined">{{ context.item.mediaKind==='AUDIO' ? '编辑音频详情' : '编辑视频详情' }}</button>
-      <button v-if="!trash && context.item.type==='video' && !context.item.localFileKey" @click="download(context.item).catch(notices.failed); context=undefined"><Download :size="15" /> 下载原文件</button>
+      <button v-if="!trash && context.item.type==='video' && !context.item.localFileKey && !context.item.online" @click="download(context.item).catch(notices.failed); context=undefined"><Download :size="15" /> 下载原文件</button>
       <button v-if="!trash" @click="move([context.item]); context=undefined">移动到…</button>
       <button v-if="trash" @click="restore([context.item]); context=undefined">恢复</button>
       <button class="error-text" @click="prepareTrash([context.item],trash); context=undefined">{{ trash ? '永久删除' : '移入回收站' }}</button>
@@ -618,7 +621,13 @@ function openFilePicker(event: KeyboardEvent) {
       <label>备注<textarea v-model="videoDetail.note" rows="4" maxlength="15000" /></label>
       <details>
         <summary>文件信息</summary>
-        <dl class="detail-grid"><dt>原文件</dt><dd>{{ videoDetail.originalFilename }}</dd><dt>文件大小</dt><dd>{{ fileSize(videoDetail.sizeBytes) }}</dd><template v-if="videoDetail.mediaKind!=='AUDIO'"><dt>分辨率</dt><dd>{{ videoDetail.width && videoDetail.height ? videoDetail.width + ' × ' + videoDetail.height : '—' }}</dd></template></dl>
+        <dl class="detail-grid">
+          <template v-if="videoDetail.online"><dt>在线来源</dt><dd><a :href="videoDetail.online.url" target="_blank" rel="noopener noreferrer">{{ videoDetail.online.platform }} ↗</a></dd></template>
+          <template v-if="!videoDetail.online || videoDetail.localFileKey">
+            <dt>原文件</dt><dd>{{ videoDetail.originalFilename }}</dd><dt>文件大小</dt><dd>{{ fileSize(videoDetail.sizeBytes) }}</dd>
+            <template v-if="videoDetail.mediaKind!=='AUDIO'"><dt>分辨率</dt><dd>{{ videoDetail.width && videoDetail.height ? videoDetail.width + ' × ' + videoDetail.height : '—' }}</dd></template>
+          </template>
+        </dl>
       </details>
       <div class="tag-list"><label v-for="tag in library.tags" :key="tag.id" class="inline-field"><input v-model="videoTags" type="checkbox" :value="tag.id" />{{ tag.name }}</label></div>
       <div class="dialog-footer"><UiButton :disabled="savingDetails" @click="openTag()">新建标签</UiButton><UiButton type="submit" variant="primary" :disabled="savingDetails">保存</UiButton></div>

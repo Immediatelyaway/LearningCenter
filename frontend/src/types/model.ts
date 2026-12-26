@@ -12,7 +12,11 @@ export interface Preferences {
 }
 export interface Tag { id: Id; name: string; color: string }
 export interface Folder { id: Id; type: 'folder'; name: string; parentId: Id | null; hasChildren: boolean; icon?: string | null; color?: string | null }
+export interface OnlineVideo {
+  platform: string; url: string; embedUrl?: string | null; startSeconds: number
+}
 export interface Video {
+  online?: OnlineVideo | null
   id: Id; type: 'video'; mediaKind?: 'VIDEO' | 'AUDIO'; name: string; title: string; folderId: Id; originalFilename: string
   durationMs: number; sizeBytes: number; width: number; height: number; mediaStatus: string
   subtitleStatus: string; note: string; tags: Tag[]; createdAt: string; updatedAt: string

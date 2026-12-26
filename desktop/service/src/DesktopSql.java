@@ -33,6 +33,8 @@ public class DesktopSql {
                 org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, bookmarks);
                 var practiceItems = new org.springframework.core.io.ClassPathResource("db/migration/V37__practice_items.sql");
                 org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, practiceItems);
+                var onlineVideos = new org.springframework.core.io.ClassPathResource("db/migration/V38__online_video.sql");
+                org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c, onlineVideos);
                 for (String name : List.of("extractValue","containsJson","quoteJson","arraySize","removeKey","setKey","answerCount"))
                     st.execute("CREATE ALIAS IF NOT EXISTS " + name + " FOR 'io.lingua.embedded.DesktopSql." + name + "'");
             }

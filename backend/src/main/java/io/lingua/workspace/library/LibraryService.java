@@ -45,13 +45,14 @@ public class LibraryService {
         SELECT v.id,v.title,v.folder_id,v.original_filename,v.mime_type,v.duration_ms,v.width,v.height,
              v.media_kind,v.local_file_key,v.audio_sample_rate,v.audio_channels,v.size_bytes,v.media_status,v.note,v.favorited,
              v.updated_at,v.created_at,v.deleted_at,m.id AS cover_id,m.storage_key AS cover_key,
-             s.position_ms,s.completed,s.last_studied_at,
+             s.position_ms,s.completed,s.last_studied_at,o.source_url,o.start_seconds,
              CASE WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='READY') THEN 'READY'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='PARTIAL') THEN 'PARTIAL'
                   WHEN EXISTS(SELECT 1 FROM subtitle_track t WHERE t.video_id=v.id AND t.status='DRAFT') THEN 'DRAFT'
                   ELSE 'NONE' END subtitle_status
         FROM video v LEFT JOIN media_asset m ON m.video_id=v.id AND m.asset_type='COVER'
            LEFT JOIN study_progress s ON s.video_id=v.id AND s.user_id=v.user_id
+           LEFT JOIN online_video o ON o.video_id=v.id
         """;
     private static final String SUBTREE = """
         WITH RECURSIVE subtree(id,depth) AS (
@@ -217,7 +218,8 @@ public class LibraryService {
         }
         if (search.keyword() != null && !search.keyword().isBlank()) {
             params.put("keyword", search.keyword().trim());
-            sql.append(" AND (LOCATE(LOWER(:keyword),LOWER(v.title))>0 OR LOCATE(LOWER(:keyword),LOWER(v.note))>0)");
+            sql.append(" AND (LOCATE(LOWER(:keyword),LOWER(v.title))>0 OR LOCATE(LOWER(:keyword),LOWER(v.note))>0"
+                + " OR EXISTS(SELECT 1 FROM online_video o WHERE o.video_id=v.id AND LOCATE(LOWER(:keyword),LOWER(o.source_url))>0))");
         }
         if (search.tagIds() != null && !search.tagIds().isEmpty()) {
             List<Long> ids = search.tagIds().stream().distinct().toList();
@@ -440,6 +442,79 @@ public class LibraryService {
         return requireVideo(user,id);
     }
 
+    private Long existingOnline(long user,long folder,String url) {
+        return db.sql("""
+            SELECT v.id,o.source_url FROM video v JOIN online_video o ON o.video_id=v.id
+            WHERE v.user_id=:user AND v.folder_id=:folder AND v.deleted_at IS NULL AND o.source_url=:url
+            """).param("user",user).param("folder",folder).param("url",url)
+            .query((rs,n)->url.equals(rs.getString(2))?rs.getLong(1):null)
+            .list().stream().filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    @Transactional
+    public Map<String,Object> linkOnlineVideo(long user,Long destination,String name,OnlineVideo link) {
+        lockUser(user);
+        long folder=folderId(user,destination);
+        Long previous=existingOnline(user,folder,link.url());
+        if (previous!=null) return Map.of("video",requireVideo(user,previous),"created",false);
+        String suggested=link.defaultTitle();
+        String unique=availableName("video",user,folder,title(name==null || name.isBlank()?suggested:name,200));
+        var holder=new GeneratedKeyHolder();
+        db.sql("""
+            INSERT INTO video(user_id,folder_id,title,original_filename,size_bytes,media_kind,media_status)
+            VALUES (:user,:folder,:title,:filename,0,'VIDEO','READY')
+            """).param("user",user).param("folder",folder).param("title",unique)
+            .param("filename",suggested).update(holder);
+        long id=holder.getKey().longValue();
+        db.sql("INSERT INTO online_video(video_id,source_url,start_seconds) VALUES (?,?,?)")
+            .params(id,link.url(),link.startSeconds()).update();
+        return Map.of("video",requireVideo(user,id),"created",true);
+    }
+
+    @Transactional
+    public Map<String,Object> completeLink(long user,long id,OnlineVideo link) {
+        lockUser(user);
+        var video=requireVideo(user,id);
+        if (!(video.get("online") instanceof OnlineVideo old) || old.embedUrl()!=null || link.embedUrl()==null
+                || !old.platform().equals(link.platform())) {
+            throw ApiException.badRequest("FULL_LINK_REQUIRED","请填写同一平台的视频详情页完整链接。");
+        }
+        if (existingOnline(user,Long.parseLong(video.get("folderId").toString()),link.url())!=null)
+            throw ApiException.conflict("VIDEO_ALREADY_ADDED","当前文件夹已有这个视频。请核对完整链接。");
+        db.sql("UPDATE online_video SET source_url=?,start_seconds=? WHERE video_id=?")
+            .params(link.url(),link.startSeconds(),id).update();
+        if (video.get("localFileKey")==null) {
+            String title = old.defaultTitle().equals(video.get("title"))
+                    ? availableName("video",user,Long.parseLong(video.get("folderId").toString()),link.defaultTitle())
+                    : video.get("title").toString();
+            db.sql("UPDATE video SET original_filename=?,title=? WHERE id=? AND user_id=?")
+                .params(link.defaultTitle(),title,id,user).update();
+        }
+        return requireVideo(user,id);
+    }
+
+    @Transactional
+    public Map<String,Object> attachLocal(long user,long id,LibraryController.LocalFile file) {
+        lockUser(user);
+        var video=requireVideo(user,id);
+        if (video.get("online")==null || video.get("localFileKey")!=null)
+            throw ApiException.conflict("ALREADY_LINKED","仅支持为未关联源文件的在线视频添加本地视频。");
+        String filename=file.filename().strip();
+        if (filename.contains("/") || filename.contains("\\") || filename.codePoints().anyMatch(Character::isISOControl)
+                || MediaKind.fromFilename(filename)!=MediaKind.VIDEO)
+            throw ApiException.badRequest("INVALID_LOCAL_FILENAME","请选择对应的本地视频。");
+        try {
+            db.sql("""
+                UPDATE video SET local_file_key=:key,original_filename=:filename,size_bytes=:size,duration_ms=:duration
+                WHERE id=:id AND user_id=:user
+                """).param("key",file.key()).param("filename",filename).param("size",file.sizeBytes())
+                .param("duration",file.durationMs()).param("id",id).param("user",user).update();
+        } catch (DuplicateKeyException ex) {
+            throw ApiException.conflict("FILE_ALREADY_LINKED","该源文件已关联到其他资源。");
+        }
+        return requireVideo(user,id);
+    }
+
     public List<Map<String,Object>> localFiles(long user, String query) {
         return db.sql(VIDEO + """
             WHERE v.user_id=:user AND v.deleted_at IS NULL AND v.local_file_key IS NOT NULL
@@ -647,7 +722,7 @@ public class LibraryService {
     private void deleteVideos(long user,List<Long> videos) {
         cleanup.enqueue(db.sql("""
             SELECT CONCAT('recognition-audio/',id,'.m4a') FROM async_task WHERE user_id=:user AND resource_id IN (:ids)
-                AND type='AI_RECOGNITION' AND JSON_EXTRACT(input_json,'$.audioExcerpt')=true
+                AND type='AI_RECOGNITION' AND JSON_UNQUOTE(JSON_EXTRACT(input_json,'$.audioExcerpt'))='true'
             """).param("user",user).param("ids",videos).query(String.class).list());
         cleanup.enqueue(db.sql("SELECT storage_key FROM media_asset WHERE user_id=:user AND video_id IN (:ids)")
             .param("user",user).param("ids",videos).query(String.class).list());
@@ -830,6 +905,8 @@ public class LibraryService {
         result.put("mimeType",row.getString("mime_type")); result.put("durationMs",row.getObject("duration_ms",Long.class));
         result.put("mediaKind",row.getString("media_kind"));
         result.put("localFileKey",row.getString("local_file_key"));
+        if (row.getString("source_url")!=null)
+            result.put("online",OnlineVideo.stored(row.getString("source_url"),row.getInt("start_seconds")));
         result.put("audioSampleRate",row.getObject("audio_sample_rate",Integer.class)); result.put("audioChannels",row.getObject("audio_channels",Integer.class));
         result.put("width",row.getObject("width",Integer.class)); result.put("height",row.getObject("height",Integer.class));
         result.put("sizeBytes",row.getLong("size_bytes")); result.put("mediaStatus",row.getString("media_status"));

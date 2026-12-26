@@ -49,6 +49,7 @@ import { useStudyLayout } from './useStudyLayout'
 import TimelineTrack from './TimelineTrack.vue'
 import AudioWaveform from './AudioWaveform.vue'
 import { useStudyMedia, type Playback } from './useStudyMedia'
+import OnlinePlayer from './OnlinePlayer.vue'
 import ClipRangePreview from './ClipRangePreview.vue'
 import AgentRecognitionControls, { type AgentStrength } from './AgentRecognitionControls.vue'
 import type { TimeRange } from './ranges'
@@ -81,6 +82,7 @@ const playerFrame = ref<HTMLElement>()
 const list = ref<HTMLElement>()
 const video = ref<Video>()
 const isAudio = computed(() => video.value?.mediaKind==='AUDIO')
+const onlineOnly = computed(() => !!video.value?.online && !video.value.localFileKey)
 const studyTotalMs = useVideoPlaybackActivity(player, () => video.value?.id)
 const minuteFormat = new Intl.NumberFormat('zh-CN')
 const coverSaving = ref(false)
@@ -253,7 +255,7 @@ const agentScene=computed<StudyScene>(() => {
   return {id:videoId.value,title:video.value?.title ?? '',time:timestamp(current.value),
     caption:[row?.learningText,row?.nativeText].filter(Boolean).join('\n'),selection:focused && row ? selectionText.value : '',
     before:index>0 ? rows.value[index-1].learningText : '',after:index>=0 ? rows.value[index+1]?.learningText : '',
-    playback:(playing.value?'播放中':'暂停')+' '+rate.value+'×'}
+    playback:onlineOnly.value ? '平台播放器，时间为手动学习位置' : (playing.value?'播放中':'暂停')+' '+rate.value+'×'}
 })
 function shareScene(){
   if (session.user && video.value?.id===videoId.value) rememberScene(session.user.id,agentScene.value)
@@ -500,6 +502,11 @@ async function initialize() {
   rate.value = saved?.lastStudiedAt ? Number(saved.playbackRate) : Number(session.preferences.preferences.playbackRate || 1)
   volume.value = saved?.lastStudiedAt ? saved.volume : playbackPreferences.value.playbackVolume / 100
   media.value = playback
+  if (detail.online && !detail.localFileKey) {
+    const resume = saved?.lastStudiedAt && playbackPreferences.value.resumePlayback
+    seek(Number(route.query.at ?? (resume ? saved.positionMs : detail.online.startSeconds * 1000)))
+    loaded.value = true
+  }
   if (detail.localFileKey && desktopLocalMedia) void resolveLocalSource('playback')
   await loadRows()
   if (request === generation) {
@@ -670,6 +677,12 @@ function seek(ms: number) {
   setPlaybackPosition(ms)
 }
 function setPlaybackPosition(ms: number) {
+  if (onlineOnly.value && Number.isFinite(ms)) {
+    current.value = Math.max(0, ms)
+    // A platform iframe emits no pause/timeupdate events. Persist explicit jumps while this page is still active.
+    if (loaded.value) void saveProgress(true)
+    return
+  }
   if (!player.value || !Number.isFinite(ms)) return
   const position = Math.max(0, Math.min(duration.value || video.value?.durationMs || ms, ms))
   player.value.currentTime = position / 1000
@@ -1243,6 +1256,7 @@ watch([() => route.query.recognize, loaded], ([mode,ready]) => {
   if (ready && mode==='audio' && desktopAudioExcerpt && video.value?.localFileKey) void openAi()
 })
 async function openAi() {
+  if (onlineOnly.value) { notices.show('自动识别需要在桌面版关联本地视频。已有字幕可直接导入。'); return }
   const linked = !!video.value?.localFileKey
   if (recognitionRunning.value) { progressOpen.value = true; return }
   if (linked && !desktopAudioExcerpt) { notices.show('请用新版映语桌面版截取音轨并识别。'); return }
@@ -1507,7 +1521,9 @@ function highlight(text: string) {
       <div ref="board" class="study-board" :class="isAudio ? 'audio-board' : 'captions-'+layout.position"
         :style="{ '--player-ratio':layout.playerRatio+'%', '--caption-height':layout.sidebarHeight+'px' }">
         <div class="player-column">
-          <div class="study-panel player-panel">
+          <OnlinePlayer v-if="onlineOnly && video.online" :key="video.id" :source="video.online" :video="video"
+            :position="current" @updated="openStudy" @seek="seek" @import="importOpen=true" />
+          <div v-else class="study-panel player-panel">
             <div v-if="!isAudio || !media?.url" class="panel-head player-panel-actions"><UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton><UiButton v-if="!isAudio" variant="icon" title="将当前画面设为封面" aria-label="将当前画面设为封面" :disabled="!media?.url || coverSaving" @click="updateCover"><ImagePlus :size="16" /></UiButton></div>
             <div ref="playerFrame" class="player-frame">
               <template v-if="isAudio">
@@ -1630,7 +1646,8 @@ function highlight(text: string) {
           <div v-if="recognitionRunning" class="recognition-progress">
             <button class="bare-link" type="button" @click="progressOpen=true"><span>{{ recognitionProgressText }}</span></button>
           </div>
-          <div v-if="!trackId" class="caption-empty"><EmptyState :icon="Captions" title="还没有字幕" message="使用上方图标导入或识别字幕。"><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
+          <div v-if="!trackId" class="caption-empty"><EmptyState :icon="Captions" title="还没有字幕"
+            :message="onlineOnly ? '可直接导入字幕，或在桌面版关联本地视频后识别。' : '使用上方图标导入或识别字幕。'"><button class="bare-link" :disabled="recognitionRunning" @click="emptyTrackOpen=true">创建空字幕轨道</button></EmptyState></div>
           <div v-else-if="!filtered.length" class="caption-empty muted">{{ loadingRows ? '正在读取字幕…' : find || cueFilter!=='all' ? '没有匹配的字幕' : '暂无字幕条目' }}</div>
           <div v-show="!!filtered.length" ref="list" class="caption-list">
             <div v-for="group in captionGroups" :key="group[0]?.resourceId" :class="{ 'favorite-cue-group':group.length>1 }">

@@ -265,13 +265,26 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         return bar
     }
 
+    private func onlinePlayer(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
+        switch url.host {
+        case "player.bilibili.com": return url.path == "/player.html"
+        case "open.douyin.com": return url.path == "/player/video"
+        case "www.youtube-nocookie.com": return url.path.hasPrefix("/embed/")
+        case "player.vimeo.com": return url.path.hasPrefix("/video/")
+        default: return false
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else {
             decisionHandler(.cancel)
             return
         }
-        if origin.contains(url) && (url.scheme != "blob" || action.targetFrame?.isMainFrame != true) {
+        if action.targetFrame?.isMainFrame == false, !action.shouldPerformDownload, onlinePlayer(url) {
+            decisionHandler(.allow)
+        } else if origin.contains(url) && (url.scheme != "blob" || action.targetFrame?.isMainFrame != true) {
             decisionHandler(action.shouldPerformDownload ? .download : .allow)
         } else if origin.contains(url) && action.shouldPerformDownload {
             decisionHandler(.download)
@@ -286,6 +299,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if !response.isForMainFrame, response.canShowMIMEType, let url = response.response.url, onlinePlayer(url) {
+            decisionHandler(.allow)
+            return
+        }
         guard let url = response.response.url, origin.contains(url) else {
             decisionHandler(.cancel)
             return

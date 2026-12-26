@@ -101,6 +101,9 @@ public class RecognitionService {
         }
         var media = library.requireVideo(user, video);
         boolean linked = media.get("localFileKey") != null;
+        if (!linked && media.get("online")!=null) {
+            throw ApiException.badRequest("ONLINE_SOURCE_REQUIRED","平台播放器不提供识别所需的音视频文件。请先在桌面版关联本地视频，或直接导入已有字幕。");
+        }
         boolean direct = linked && !excerpt && linkedMedia != null
                 && (WhisperAsrAdapter.ENGINE.equals(request.options().get("engine"))
                 || "VIDEO".equals(media.get("mediaKind")) && AgentRecognitionEngine.ENGINE.equals(request.options().get("engine")));

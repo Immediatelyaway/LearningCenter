@@ -198,22 +198,39 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(webView,error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
+    private func onlinePlayer(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
+        switch url.host {
+        case "player.bilibili.com": return url.path == "/player.html"
+        case "open.douyin.com": return url.path == "/player/video"
+        case "www.youtube-nocookie.com": return url.path.hasPrefix("/embed/")
+        case "player.vimeo.com": return url.path.hasPrefix("/video/")
+        default: return false
+        }
+    }
+
     func webView(_ webView:WKWebView, decidePolicyFor action:WKNavigationAction,
                  decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         let local = url.scheme == origin?.scheme && url.host == origin?.host && url.port == origin?.port
-        if local || url.scheme == "blob" {
+        if action.targetFrame?.isMainFrame == false, !action.shouldPerformDownload, onlinePlayer(url) {
+            decisionHandler(.allow)
+        } else if local || url.scheme == "blob" {
             if action.shouldPerformDownload { decisionHandler(.download); return }
             if action.targetFrame == nil { decisionHandler(.cancel); webView.load(action.request); return }
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
-            if action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) {
+            if action.sourceFrame.isMainFrame, action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) {
                 UIApplication.shared.open(url)
             }
         }
     }
     func webView(_ webView:WKWebView, decidePolicyFor response:WKNavigationResponse, decisionHandler:@escaping (WKNavigationResponsePolicy)->Void) {
+        if !response.isForMainFrame, let url = response.response.url, onlinePlayer(url) {
+            decisionHandler(response.canShowMIMEType ? .allow : .cancel)
+            return
+        }
         decisionHandler(response.canShowMIMEType ? .allow : .download)
     }
     func webView(_ webView:WKWebView, navigationAction:WKNavigationAction, didBecome download:WKDownload) { download.delegate = self }

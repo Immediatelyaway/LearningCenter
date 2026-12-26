@@ -62,6 +62,26 @@ public class LibraryController {
         return library.linkLocalFile(Auth.userId(p),input);
     }
 
+    public record OnlineInput(Long folderId, @NotBlank @Size(max=4096) String link, @Size(max=200) String title,
+                              boolean expandShortLink) {}
+
+    @PostMapping("/library/online-videos")
+    public Map<String,Object> addOnline(Principal p, @Valid @RequestBody OnlineInput input) {
+        long user = Auth.userId(p);
+        var link = OnlineVideo.parse(input.link());
+        return library.linkOnlineVideo(user,input.folderId(),input.title(),input.expandShortLink()?link.expand():link);
+    }
+
+    @PutMapping("/videos/{id}/online-link")
+    public Map<String,Object> completeLink(Principal p, @PathVariable long id, @Valid @RequestBody OnlineInput input) {
+        return library.completeLink(Auth.userId(p),id,OnlineVideo.parse(input.link()));
+    }
+
+    @PutMapping("/videos/{id}/local-file")
+    public Map<String,Object> attachLocal(Principal p, @PathVariable long id, @Valid @RequestBody LocalFile input) {
+        return library.attachLocal(Auth.userId(p),id,input);
+    }
+
     @GetMapping("/videos/{id}")
     public Map<String,Object> video(Principal p,@PathVariable long id) {
         return library.requireVideo(Auth.userId(p),id);

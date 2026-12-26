@@ -179,14 +179,15 @@ async function saveNote() {
       <component :is="audio ? 'div' : 'details'" :open="audio ? undefined : detailsOpen" @toggle="detailsOpen = ($event.currentTarget as HTMLDetailsElement).open">
         <summary v-if="!audio"><ChevronDown :size="15" /> 更多信息</summary>
         <dl class="study-overview-details">
-          <dt>原文件</dt><dd>{{ video.originalFilename }}</dd>
+          <template v-if="video.online"><dt>在线来源</dt><dd><a :href="video.online.url" target="_blank" rel="noopener noreferrer">{{ video.online.platform }} ↗</a></dd></template>
+          <template v-if="!video.online || video.localFileKey"><dt>原文件</dt><dd>{{ video.originalFilename }}</dd></template>
           <template v-if="video.durationMs">
             <dt>时长</dt><dd>{{ timestamp(video.durationMs) }}</dd>
           </template>
           <template v-if="video.width && video.height">
             <dt>分辨率</dt><dd>{{ video.width }} × {{ video.height }}</dd>
           </template>
-          <dt>文件大小</dt><dd>{{ fileSize(video.sizeBytes) }}</dd>
+          <template v-if="!video.online || video.localFileKey"><dt>文件大小</dt><dd>{{ fileSize(video.sizeBytes) }}</dd></template>
           <template v-if="audio && video.audioSampleRate"><dt>采样率</dt><dd>{{ video.audioSampleRate.toLocaleString('zh-CN') }} Hz</dd></template>
           <template v-if="audio && video.audioChannels"><dt>声道</dt><dd>{{ video.audioChannels }} 声道</dd></template>
           <template v-if="video.tags?.length">

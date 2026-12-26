@@ -55,10 +55,12 @@ const isSelectable = (item: LibraryItem) => props.selectionMode && (!props.video
 function kindLabel(item:LibraryItem) {
   if (item.type==='folder') return '文件夹'
   if (item.type==='document') return documentFormats[item.format] || '文档'
+  if (item.online && !item.localFileKey) return item.online.platform
   return item.originalFilename?.split('.').at(-1)?.toUpperCase()
 }
 function cardMeta(item:LibraryItem) {
   if (item.type!=='video') return kindLabel(item)
+  if (item.online) return item.online.platform + (item.localFileKey ? ' · 已关联本地' : ' · 在线')
   return item.localFileKey ? '本地链接' : subtitleStatus[item.subtitleStatus] || mediaStatus[item.mediaStatus]
 }
 </script>
@@ -104,14 +106,14 @@ function cardMeta(item:LibraryItem) {
                     <span class="list-title-meta"><strong>{{ item.name }}</strong>
                       <small v-if="item.type==='document' && !displayDetails">{{ kindLabel(item) }}</small>
                       <small v-else-if="item.type==='video' && item.mediaStatus!=='READY'">{{ mediaStatus[item.mediaStatus] || item.mediaStatus }}</small>
-                      <small v-else-if="item.type==='video' && item.localFileKey">本地链接</small>
+                      <small v-else-if="item.type==='video' && (item.online || item.localFileKey)">{{ cardMeta(item) }}</small>
                       <small v-else-if="item.type==='video' && !trash && !displayDetails && item.durationMs">{{ item.lastStudiedAt ? relativeTime(item.lastStudiedAt)+' · ' : '' }}{{ timestamp(item.positionMs) }} / {{ timestamp(item.durationMs) }}</small>
                     </span>
                   </button>
                   <UiButton v-if="actions" class="touch-menu" variant="icon" aria-label="更多操作" @click.stop="$emit('menu',item,$event)"><Ellipsis :size="18" /></UiButton>
                 </div>
                 <template v-else-if="column.key==='type'">{{ kindLabel(item) }}</template>
-                <template v-else-if="column.key==='size'">{{ item.type==='video' ? fileSize(item.sizeBytes) : '—' }}</template>
+                <template v-else-if="column.key==='size'">{{ item.type==='video' && (!item.online || item.localFileKey) ? fileSize(item.sizeBytes) : '—' }}</template>
                 <template v-else-if="column.key==='duration'">{{ item.type==='video' && item.durationMs ? timestamp(item.durationMs) : '—' }}</template>
                 <template v-else-if="column.key==='tags'">
                   <div v-if="item.type==='video'" class="tag-list"><span v-for="tag in item.tags" :key="tag.id" class="tag" :style="{ '--tag-color':tag.color }">{{ tag.name }}</span></div><span v-else>—</span>
