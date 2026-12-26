@@ -38,15 +38,16 @@ function color(value:string) {
   return rgb((n>>16)/255,((n>>8)&255)/255,(n&255)/255)
 }
 
-export async function pdfFile(book:Book, signal:AbortSignal, progress:(n:number)=>void) {
+export async function pdfCanvas(title:string, signal:AbortSignal) {
   const result = await fetch(fontUrl,{signal})
   if (!result.ok) throw new Error('无法加载 PDF 字体，请刷新后重试。')
   const doc = await PDFDocument.create()
-  doc.setTitle(book.title)
+  doc.setTitle(title)
   doc.setCreator('映语')
   doc.registerFontkit(fontkit)
   const font = await doc.embedFont(unpackFont(new Uint8Array(await result.arrayBuffer())), {
-    subset:false, features:{liga:false,clig:false},
+    // Localized Latin numerals lack a ToUnicode mapping in this font. Keep digits copyable.
+    subset:false, features:{liga:false,clig:false,locl:false},
   })
   const available = new Set(font.getCharacterSet())
   const supports = (ch:string)=>available.has(ch.codePointAt(0)!)
@@ -84,6 +85,11 @@ export async function pdfFile(book:Book, signal:AbortSignal, progress:(n:number)
     return image
   }
 
+  return {doc,font,measure,supports,fallback,color}
+}
+
+export async function pdfFile(book:Book, signal:AbortSignal, progress:(n:number)=>void) {
+  const {doc,font,measure,supports,fallback}=await pdfCanvas(book.title,signal)
   let n=0
   for(const sheet of book.sheets) {
     for(const marks of pages(book,sheet,measure)) {

@@ -46,7 +46,10 @@ export function useDocument(id:string){
       failure.value=''
       dirty.value=false
       conflict.value=false
-    }catch(e){error.value=errorText(e)}
+    }catch(e){
+      if(doc.value)failure.value='重新加载失败，已保留本地修改。'+errorText(e)
+      else error.value=errorText(e)
+    }
   }
   function touch(){
     ++version
@@ -119,9 +122,15 @@ export function useDocument(id:string){
   }
   async function copy(){
     if(saving.value || !doc.value)return
+    const snapshot=version
+    clearTimeout(timeout)
     saving.value=true
     try{
       const item=await api<DocumentInfo>('/documents?summary=true',{method:'POST',body:{title:title.value.slice(0,230)+'（副本）',format:'BLANK',folderId:folderId.value,content:content()}})
+      if(snapshot!==version){
+        failure.value='副本已保存。创建期间的修改仍在原文档中，请另行保存。'
+        return
+      }
       dirty.value=false
       await router.replace('/documents/'+item.id)
     }catch(e){failure.value=errorText(e)}

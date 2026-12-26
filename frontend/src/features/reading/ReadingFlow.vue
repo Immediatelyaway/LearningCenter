@@ -89,12 +89,21 @@ function position(pos:number){
   where.value=pos
   emit('position',pos)
 }
+const progress=ref(0)
+const scrollable=ref(false)
+function seek(event:Event){
+  const el=stage.value
+  if(el)el.scrollTop=(el.scrollHeight-el.clientHeight)*(event.target as HTMLInputElement).valueAsNumber/100
+}
 function track(){
   cancelAnimationFrame(tracking)
   tracking=requestAnimationFrame(()=>{
     if(!windowEl.value || !paper.value || !stage.value)return
     const box=(paged.value?windowEl.value:stage.value).getBoundingClientRect()
     if(!paged.value){
+      const range=stage.value.scrollHeight-stage.value.clientHeight
+      scrollable.value=range>1
+      progress.value=range>0?Math.max(0,Math.min(100,Math.round(100*stage.value.scrollTop/range))):0
       let low=0,high=props.rows.length-1
       while(low<high){
         const mid=(low+high)>>1
@@ -169,6 +178,7 @@ function measure(restore=false){
   cancelAnimationFrame(measuring)
   const applyMeasurement=()=>{
     recalculate()
+    if(!paged.value)track()
     if(restore)void nextTick(()=>jump(where.value))
   }
   // WebKit suspends animation frames while a desktop window is in the background.
@@ -272,7 +282,7 @@ defineExpose({jump,editingAnchor})
         <article ref="paper" class="reading-prose" aria-label="文档正文"
           :style="{transform:paged?'translateX(-'+((page-1)*step)+'px)':'none'}"
           @pointerdown="mouseX=$event.clientX;mouseY=$event.clientY" @pointerup="up"
-          @load.capture="paged && measure()" @keyup="inspect()">
+          @load.capture="paged?measure():track()" @keyup="inspect()">
           <section v-for="row in rows" :key="row.pos" :ref="el=>bind(el,row.pos)" :data-pos="row.pos"
             :class="{'read-heading':row.level,reading:true,
               'read-center':!row.level && row.node.attrs.textAlign==='center',
@@ -304,9 +314,22 @@ defineExpose({jump,editingAnchor})
       <button class="icon-button" aria-label="下一页" :disabled="page+perView>count" @click="turn(page+perView)"><ChevronRight :size="17"/></button>
       <span class="sr-only" aria-live="polite">第 {{labels}} 页</span>
     </nav>
+    <label v-else class="reader-progress" :class="{idle:!scrollable}">
+      <input :style="{'--filled':progress+'%'}" aria-label="阅读进度" type="range" min="0" max="100" :value="progress" :disabled="!scrollable" @input="seek">
+      <span>{{progress}}%</span>
+    </label>
   </div>
 </template>
 <style scoped>
+.reader-progress{display:flex;align-items:center;gap:12px;padding:0 4%;color:var(--ink-secondary);font-size:12px;font-variant-numeric:tabular-nums}
+.reader-progress.idle{visibility:hidden}
+.reader-progress input[type=range]{flex:1;height:24px;min-height:0;min-width:0;padding:0;accent-color:var(--ink-secondary);cursor:pointer;background:transparent;border:0}
+.reader-progress input[type=range]{appearance:none}
+.reader-progress input::-webkit-slider-runnable-track{height:3px;border-radius:4px;background:linear-gradient(to right,var(--ink-secondary) var(--filled),var(--line) var(--filled))}
+.reader-progress input::-webkit-slider-thumb{appearance:none;height:10px;width:10px;border-radius:50%;margin-top:-3.5px;background:var(--ink-secondary)}
+.reader-progress input::-moz-range-track{height:3px;background:var(--line)}
+.reader-progress input::-moz-range-progress{height:3px;background:var(--ink-secondary)}
+.reader-progress span{min-width:4ch;text-align:right}
 .reading-flow{display:flex;flex-direction:column;min-height:0;flex:1}
 .reading-stage{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative;padding:clamp(20px,4vh,52px) clamp(28px,4vw,72px);scroll-padding:32px}
 .paper-window{max-width:var(--measure,780px);margin:auto}

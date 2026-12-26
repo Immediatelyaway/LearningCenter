@@ -7,7 +7,8 @@ import { NodeSelection } from '@tiptap/pm/state'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import EditorBlockMenu from './EditorBlockMenu.vue'
 import type { EditorView } from '@tiptap/pm/view'
-import { Bold, Code2, Highlighter, Italic, Keyboard, List, ListOrdered, Quote, Redo2, Sigma, Strikethrough, Subscript, Superscript, Underline, Undo2, RemoveFormatting, Link2, AlignLeft, AlignCenter, AlignRight, ImagePlus, RotateCcw, Trash2, Table2, Merge } from 'lucide-vue-next'
+import EditorFind from './EditorFind.vue'
+import { ChevronsDown, ChevronsUp, Replace, Bold, Code2, Highlighter, Italic, Keyboard, List, ListOrdered, Quote, Redo2, Sigma, Strikethrough, Subscript, Superscript, Underline, Undo2, RemoveFormatting, Link2, AlignLeft, AlignCenter, AlignRight, ImagePlus, RotateCcw, Trash2, Table2, Merge } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
@@ -26,6 +27,13 @@ const selectedImage=computed(()=>{
   void revision.value
   const current=editor.value?.state.selection
   return current instanceof NodeSelection && current.node.type.name==='image'?current.from:undefined
+})
+// Keep the first paragraph under the pointer when the image controls disappear on mousedown.
+const toolbar=ref<HTMLElement>()
+const expanded=ref(false)
+const toolbarHeight=ref(0)
+watch(selectedImage,(image,old)=>{
+  if(image!=null && old==null)toolbarHeight.value=toolbar.value?.offsetHeight||0
 })
 const width=ref(0),available=ref(0),widthDraft=ref<string>()
 watch(selectedImage,(pos,_,cleanup)=>{
@@ -189,7 +197,13 @@ function jump(pos:number,quote?:string,from?:number){
   if(el instanceof HTMLElement)el.scrollIntoView({block:'center'})
   if(from!=null)ed.commands.focus(undefined,{scrollIntoView:false})
 }
-defineExpose({jump,openEquation})
+const searchOpen=ref(false)
+const finder=ref<InstanceType<typeof EditorFind>>()
+function openFind(){
+  searchOpen.value=true
+  void nextTick(()=>finder.value?.focus())
+}
+defineExpose({jump,openEquation,openFind})
 onMounted(()=>{
   const entry=props.initialPos
   editor.value=new Editor({
@@ -244,9 +258,11 @@ onBeforeUnmount(()=>editor.value?.destroy())
 </script>
 <template>
   <div class="reading-editor" v-if="editor" :data-revision="revision">
-    <div class="writing-bar" role="toolbar" aria-label="编辑工具" @mousedown="($event.target as HTMLElement).closest('button:not([role=combobox])') && $event.preventDefault()">
+    <div ref="toolbar" class="writing-bar" :class="{expanded}" :style="selectedImage!=null && toolbarHeight?{minHeight:'min('+toolbarHeight+'px,25dvh)'}:{}" role="toolbar" aria-label="编辑工具" @mousedown="($event.target as HTMLElement).closest('button:not([role=combobox])') && $event.preventDefault()">
+      <button class="toggle-bar" :aria-expanded="expanded" :aria-label="expanded?'收起编辑工具':'展开编辑工具'" :title="expanded?'收起编辑工具':'展开编辑工具'" @click="expanded=!expanded;toolbar?.scrollTo(0,0)"><ChevronsUp v-if="expanded"/><ChevronsDown v-else/></button>
       <button title="撤销" aria-label="撤销" :disabled="!editor.can().undo()" @click="editor.chain().focus().undo().run()"><Undo2/></button>
       <button title="重做" aria-label="重做" :disabled="!editor.can().redo()" @click="editor.chain().focus().redo().run()"><Redo2/></button>
+      <button title="查找和替换 · Ctrl + H" aria-label="查找和替换" :aria-pressed="searchOpen" @click="searchOpen?searchOpen=false:openFind()"><Replace/></button>
       <i/>
       <template v-if="selectedImage!=null">
         <label class="picture-width">图片宽度
@@ -287,6 +303,7 @@ onBeforeUnmount(()=>editor.value?.destroy())
       </template>
     </div>
     <input ref="picker" type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif" @change="insertImage">
+    <EditorFind v-if="searchOpen" ref="finder" :editor="editor" :doc="editor.state.doc" @close="searchOpen=false;editor.commands.focus()"/>
     <div class="reading-edit-area">
       <div class="editor-container">
         <EditorContent :editor="editor"/>
@@ -316,13 +333,13 @@ onBeforeUnmount(()=>editor.value?.destroy())
       <template #footer><UiButton @click="link=false">取消</UiButton><UiButton variant="primary" :disabled="!!href.trim() && !/^(https?:\/\/|mailto:)/i.test(href.trim())" @click="saveLink">应用</UiButton></template>
     </UiDialog>
     <UiDialog v-model="help" title="快捷键与 Markdown">
-      <dl class="reading-tips"><dt>插入内容块</dt><dd>在空段输入 /，用方向键选择，回车插入，Esc 关闭</dd><dt>段落操作</dt><dd>点击正文左侧的六点按钮，可移动、插入或合并段落</dd><dt>标题</dt><dd># 到 ###### 后加空格</dd><dt>列表与引用</dt><dd>-、1. 或 &gt; 后加空格</dd><dt>文字样式</dt><dd>**粗体**　*斜体*　==高亮==</dd><dt>行内公式</dt><dd>$x^2$　点击公式可继续编辑</dd><dt>加粗、斜体、下划线</dt><dd>⌘ / Ctrl + B、I、U</dd><dt>公式编辑器</dt><dd>⌘ / Ctrl + Shift + M</dd><dt>保存</dt><dd>⌘ / Ctrl + S</dd></dl>
+      <dl class="reading-tips"><dt>插入内容块</dt><dd>在空段输入 /，用方向键选择，回车插入，Esc 关闭</dd><dt>段落操作</dt><dd>点击正文左侧的六点按钮，可移动、插入或合并段落</dd><dt>标题</dt><dd># 到 ###### 后加空格</dd><dt>列表与引用</dt><dd>-、1. 或 &gt; 后加空格</dd><dt>文字样式</dt><dd>**粗体**　*斜体*　==高亮==</dd><dt>行内公式</dt><dd>$x^2$　点击公式可继续编辑</dd><dt>加粗、斜体、下划线</dt><dd>⌘ / Ctrl + B、I、U</dd><dt>公式编辑器</dt><dd>⌘ / Ctrl + Shift + M</dd><dt>查找和替换</dt><dd>⌘ / Ctrl + H</dd><dt>保存</dt><dd>⌘ / Ctrl + S</dd></dl>
     </UiDialog>
   </div>
 </template>
 <style scoped>
-.reading-editor{min-height:0;flex:1;display:flex;flex-direction:column}
-.writing-bar{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:2px;overflow:auto;scrollbar-width:thin;padding:6px 12px;min-height:44px;max-height:min(112px,25dvh);background:var(--surface);color:var(--text);border-bottom:1px solid var(--border)}
+.reading-editor{container:writing / inline-size;min-height:0;min-width:0;flex:1;display:flex;flex-direction:column}
+.writing-bar{align-content:flex-start;display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:2px;overflow:auto;scrollbar-width:thin;padding:6px 12px;min-height:44px;max-height:min(112px,25dvh);background:var(--surface);color:var(--text);border-bottom:1px solid var(--border)}
 .picture-width{display:flex;align-items:center;gap:6px;font-size:13px;padding-inline:5px}
 .picture-width input[type=number]{width:74px;min-height:30px;padding:3px 6px;font-variant-numeric:tabular-nums}
 .writing-bar>*{flex:none}
@@ -349,4 +366,13 @@ onBeforeUnmount(()=>editor.value?.destroy())
 .equation-result{padding:22px 14px;border-radius:10px;text-align:center;font-size:1.3rem;overflow:auto;min-height:80px}
 .reading-tips{grid-template-columns:auto 1fr;font-size:.92rem}
 .reading-tips dd{color:var(--muted)}
+.writing-bar .toggle-bar{display:none}
+@container writing (max-width:690px){
+  .writing-bar{padding:5px 7px;max-height:35dvh}
+  .writing-bar:not(.expanded){flex-wrap:nowrap;min-height:49px!important;max-height:49px;overflow-y:hidden}
+  .writing-bar .toggle-bar{display:flex;position:sticky;left:-7px;z-index:1;background:var(--surface);box-shadow:2px 0 0 var(--surface)}
+  .writing-bar.expanded .toggle-bar{position:static}
+  .writing-bar button{min-width:32px;height:34px}
+  .reading-edit-area{padding-block:18px}
+}
 </style>

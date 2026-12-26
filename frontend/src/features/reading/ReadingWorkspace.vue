@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowLeft, BookOpen, BookOpenText, Bot, Check, ChevronDown, FileText, Highlighter, Languages, NotebookPen, PanelLeft, PanelRight, Pause, PencilLine, Play, ScrollText, Square, Type, Volume2, X } from 'lucide-vue-next'
+import DocumentExport from './export/DocumentExport.vue'
+import type { Source } from './export/content'
+import { Download, Maximize, Minimize, ArrowLeft, BookOpen, BookOpenText, Bot, Check, ChevronDown, FileText, Highlighter, Languages, NotebookPen, PanelLeft, PanelRight, Pause, PencilLine, Play, ScrollText, Square, Type, Volume2, X } from 'lucide-vue-next'
 import { useRoute, useRouter } from 'vue-router'
 import { EditorState } from '@tiptap/pm/state'
 import { useSession } from '../../stores/session'
@@ -37,14 +39,42 @@ const area=ref<HTMLElement>()
 const settings=ref<HTMLElement>()
 const renameInput=ref<HTMLInputElement>()
 const renaming=ref(false)
+const confirmReload=ref(false)
+const reloading=ref(false)
+async function discardChanges(){
+  if(reloading.value)return
+  reloading.value=true
+  await load()
+  reloading.value=false
+  confirmReload.value=false
+  if(!error.value && !conflict.value)finishEdit()
+}
 const newTitle=ref('')
 const stylesOpen=ref(false)
+const exportSource=shallowRef<Source>()
+const exportSelected=ref(false)
+const focused=ref(false)
+let previousPanel=false
+function toggleFocus(){
+  if(focused.value)panel.value=previousPanel && !narrow.value
+  else {previousPanel=panel.value;panel.value=false}
+  focused.value=!focused.value
+  stylesOpen.value=false
+  popup.value=undefined
+}
+function openExport(selected=false){
+  if(!doc.value)return
+  exportSelected.value=selected && !!selection.value
+  exportSource.value={title:title.value,doc:doc.value,notes:notes.value,words:words.value,translations:translations.value,selection:selection.value}
+  stylesOpen.value=false
+  popup.value=undefined
+}
 const router=useRouter()
 const route=useRoute()
 const editing=ref(route.query.edit==='1')
 const formulaPos=ref<number>()
 const tab=ref<ReaderTab>('outline')
-const narrow=ref(window.innerWidth<1030)
+const narrow=ref(window.innerWidth<920)
 const panel=ref(!narrow.value && !editing.value)
 const translationOpen=ref(false)
 const translating=ref(false)
@@ -63,7 +93,7 @@ watch(panelLeft,rememberPane)
 watch(columns,(el,_,onCleanup)=>{
   if(!el)return
   available.value=el.clientWidth
-  const observer=new ResizeObserver(()=>{available.value=el.clientWidth})
+  const observer=new ResizeObserver(()=>{if(el.clientWidth){available.value=el.clientWidth; resize()}})
   observer.observe(el)
   onCleanup(()=>observer.disconnect())
 },{flush:'post'})
@@ -94,11 +124,13 @@ const font=ref<number>(!legacyDefaults && Number.isInteger(pref.font) && fonts[p
 const theme=ref(themes.find(t=>t.key===pref.theme)?.key || (document.documentElement.dataset.theme==='dark'?'system':'warm'))
 const size=ref(legacyDefaults?16:Math.max(14,Math.min(30,Number(pref.size)||16)))
 const leading=ref(!legacyDefaults && [1.5,1.8,2.1].includes(pref.leading)?Number(pref.leading):1.5)
-function resetType(){font.value=3;size.value=16;leading.value=1.5}
+const measures=[{name:'紧凑',value:31},{name:'标准',value:39},{name:'宽松',value:54}]
+const measure=ref<number>(measures.some(m=>m.value===pref.measure)?pref.measure:39)
+function resetType(){measure.value=39;font.value=3;size.value=16;leading.value=1.5}
 const selectedTranslations=computed(()=>doc.value ? placeSelectionTranslations(doc.value,translations.value) : [])
 const translationMode=ref<TranslationMode>(['parallel','below'].includes(mark.mode)?mark.mode:'off')
-const typography=computed(()=>[font.value,size.value,leading.value].join('-'))
-const styled=computed(()=>({'--reading-font':fonts[font.value].value,'--reading-size':size.value+'px','--reading-leading':leading.value,'--measure':Math.min(950,size.value*39)+'px'}))
+const typography=computed(()=>[font.value,size.value,leading.value,measure.value].join('-'))
+const styled=computed(()=>({'--reading-font':fonts[font.value].value,'--reading-size':size.value+'px','--reading-leading':leading.value,'--measure':Math.min(1200,size.value*measure.value)+'px'}))
 const total=computed(()=>blocks.value.reduce((n,row)=>n+row.text.length,0))
 const status=computed(()=>failure.value?'保存失败':saving.value?'保存中…':dirty.value?'待保存':'已保存')
 const heading=computed(()=>{
@@ -106,7 +138,7 @@ const heading=computed(()=>{
   return ''
 })
 const readingWord=computed(()=>!!selection.value && selection.value.text.length<=100 && /[\p{L}]/u.test(selection.value.text))
-watch([layout,font,theme,size,leading],()=>remember(prefKey,{typographyVersion:2,layout:layout.value,font:font.value,theme:theme.value,size:size.value,leading:leading.value}))
+watch([layout,font,theme,size,leading,measure],()=>remember(prefKey,{typographyVersion:2,measure:measure.value,layout:layout.value,font:font.value,theme:theme.value,size:size.value,leading:leading.value}))
 watch([position,translationMode],()=>remember(markKey,{pos:position.value,mode:translationMode.value}))
 function reveal(pos:number){
   const expanded=revealChapter(pos,chapterIndex.value,collapsedChapters.value)
@@ -153,7 +185,7 @@ function select(value:Passage|null,rect?:DOMRect){
   selectionRect=rect
   selection.value=value
   popup.value=value && rect?{
-    left:Math.max(10,Math.min(window.innerWidth-336,rect.left+rect.width/2-156)),
+    left:Math.max(10,Math.min(window.innerWidth-370,rect.left+rect.width/2-180)),
     top:rect.top<62?Math.min(rect.bottom+10,window.innerHeight-52):rect.top-48,
   }:undefined
 }
@@ -230,8 +262,9 @@ function applyTitle(){
 }
 function shortcut(e:KeyboardEvent){
   if(e.defaultPrevented || document.querySelector('[role="dialog"]'))return
-  if(e.key==='Escape'){if(stylesOpen.value)stylesOpen.value=false;else if(popup.value)select(null);else panel.value=false}
+  if(e.key==='Escape'){if(stylesOpen.value)stylesOpen.value=false;else if(popup.value)select(null);else if(focused.value)toggleFocus();else panel.value=false}
   if(e.metaKey || e.ctrlKey){
+    if(editing.value && e.key.toLowerCase()==='h'){e.preventDefault();editor.value?.openFind();return}
     if(e.key.toLowerCase()==='s'){e.preventDefault();void save()}
     if(e.key.toLowerCase()==='f'){
       e.preventDefault();show('outline')
@@ -246,7 +279,7 @@ function outside(e:Event){
 }
 function dismissPop(){popup.value=undefined}
 function resize(){
-  const small=window.innerWidth<1030
+  const small=available.value<920
   if(small && !narrow.value)panel.value=false
   narrow.value=small
   dismissPop()
@@ -265,7 +298,7 @@ onBeforeUnmount(()=>{
 })
 </script>
 <template>
-  <div class="reader-root">
+  <div class="reader-root" :class="{focused}">
     <header class="reading-top">
       <RouterLink class="icon-button" :to="folderId ? '/library/'+folderId : '/library'" aria-label="返回资料库" title="返回资料库" ><ArrowLeft :size="18"/></RouterLink>
       <template v-if="doc">
@@ -289,10 +322,13 @@ onBeforeUnmount(()=>{
               <div class="setting-line"><span>纸张</span><button v-for="t in themes" :key="t.key" :title="t.name" :aria-label="t.name" class="paper-dot" :style="{background:t.color}" :aria-pressed="theme===t.key" @click="theme=t.key"><Check v-if="theme===t.key" :size="14" :color="t.key==='night'?'white':'#252736'"/></button></div>
               <div class="setting-line"><span>字体</span><button v-for="(item,i) in fonts" :key="i" :style="{fontFamily:item.value}" :aria-pressed="font===i" @click="font=i">{{item.name}}</button></div>
               <label class="setting-line"><span>字号</span><input v-model.number="size" type="range" min="14" max="30" aria-label="正文字号"/><output>{{size}}</output></label>
+              <div class="setting-line"><span>行宽</span><button v-for="m in measures" :key="m.value" :aria-pressed="measure===m.value" @click="measure=m.value">{{m.name}}</button></div>
               <div class="setting-line"><span>行距</span><button v-for="value in [1.5,1.8,2.1]" :key="value" :aria-pressed="leading===value" @click="leading=value">{{value}}</button></div>
               <div class="type-footer"><small>{{total.toLocaleString()}} 字符 · {{blocks.length}} 个段落</small><button type="button" @click="resetType">恢复默认排版</button></div>
             </section>
           </div>
+          <button class="read-action" title="导出文档" aria-label="导出文档" @mousedown.prevent @click="openExport()"><Download/><span>导出</span></button>
+          <button class="read-action" :title="focused?'退出专注模式 (Esc)':'专注模式'" :aria-label="focused?'退出专注模式':'专注模式'" :aria-pressed="focused" @click="toggleFocus"><Minimize v-if="focused"/><Maximize v-else/></button>
           <button class="read-action" :title="panel?'收起阅读侧栏':'打开阅读侧栏'" :aria-label="panel?'收起阅读侧栏':'打开阅读侧栏'" :aria-expanded="panel" @click="panel=!panel"><PanelLeft v-if="panelLeft"/><PanelRight v-else/></button>
         </div>
       </template>
@@ -301,7 +337,7 @@ onBeforeUnmount(()=>{
       <span>{{failure}}</span>
       <button v-if="!conflict" @click="save">重试</button>
       <button @click="copy" :disabled="saving">另存为副本</button>
-      <button v-if="conflict" @click="load().then(()=>{ if(!error)finishEdit() })">放弃本地更改并重载</button>
+      <button v-if="conflict" @click="confirmReload=true">放弃本地更改并重载</button>
     </div>
     <div v-if="error" class="empty-state"><p class="error-text">{{error}}</p><UiButton @click="load">重新加载</UiButton></div>
     <div v-else-if="!doc" class="empty-state" role="status">正在打开文档…</div>
@@ -336,15 +372,26 @@ onBeforeUnmount(()=>{
       <button title="添加批注" @click="note()"><NotebookPen :size="15"/>批注</button>
       <button title="切换高亮" aria-label="切换高亮" @click="highlight"><Highlighter :size="15"/></button>
       <button title="朗读选中内容" aria-label="朗读选中内容" @click="read(position,selection);popup=undefined"><Volume2 :size="15"/></button>
+      <button title="导出选段" aria-label="导出选段" @click="openExport(true)"><Download :size="15"/></button>
       <button title="智能体批注" aria-label="智能体批注" @click="annotate"><Bot :size="16"/></button>
     </div>
+    <DocumentExport v-if="exportSource" :source="exportSource" :selected="exportSelected" :dirty="dirty" @close="exportSource=undefined"/>
+    <UiDialog v-model="confirmReload" title="放弃本地更改？" :busy="reloading">
+      <p>重新加载会丢弃当前未保存的修改。你可以先导出文稿，或另存为副本。</p>
+      <template #footer>
+        <UiButton :disabled="reloading" @click="confirmReload=false">取消</UiButton>
+        <UiButton :disabled="reloading" @click="confirmReload=false;openExport()">先导出</UiButton>
+        <UiButton variant="primary" :disabled="reloading" @click="discardChanges">确认重载</UiButton>
+      </template>
+    </UiDialog>
     <UiDialog v-model="renaming" title="重命名文档"><input ref="renameInput" v-model="newTitle" style="width:100%" aria-label="文档标题" maxlength="240" @keydown.enter.prevent="applyTitle"/>
       <template #footer><UiButton @click="renaming=false">取消</UiButton><UiButton variant="primary" :disabled="!newTitle.trim()" @click="applyTitle">保存</UiButton></template>
     </UiDialog>
   </div>
 </template>
 <style scoped>
-.reader-root{display:flex;flex-direction:column;height:100%;min-height:0;--ui-font:Inter,ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+.reader-root.focused{position:fixed;inset:0;z-index:26;height:100dvh;background:var(--surface);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.reader-root{container:reader / inline-size;min-width:0;display:flex;flex-direction:column;height:100%;min-height:0;--ui-font:Inter,ui-sans-serif,system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 .reading-top,.reading-actions,.read-action,.view-edit,.view-edit button,.reading-title small,.rename-title,.speech-bar,.passage-menu,.passage-menu button{display:flex;align-items:center}
 .reading-top{position:relative;z-index:5;gap:12px;flex:none;height:64px;padding:0 20px 0 14px;background:var(--surface);border-bottom:1px solid var(--border)}
 .reading-title{min-width:0;flex:1}
@@ -372,7 +419,7 @@ onBeforeUnmount(()=>{
 .speech-bar .icon-button{color:inherit;background:none}
 .speech-bar :deep(.select-trigger){padding:2px 7px;min-height:29px}
 .reading-settings{position:relative}
-.type-pop{position:absolute;right:0;top:44px;width:min(320px,calc(100vw - 36px));display:grid;gap:14px;padding:12px 18px 16px;border-radius:14px;box-shadow:var(--shadow);background:var(--surface);border:1px solid var(--border)}
+.type-pop{max-height:calc(100dvh - 110px);overflow:auto;position:absolute;right:0;top:44px;width:min(320px,calc(100vw - 36px));display:grid;gap:14px;padding:12px 18px 16px;border-radius:14px;box-shadow:var(--shadow);background:var(--surface);border:1px solid var(--border)}
 .type-pop header,.setting-line,.layout-modes{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .setting-line>span{font-size:.91rem;color:var(--muted);flex:none;width:46px}
 .setting-line button,.layout-modes button{flex:1;border-radius:7px;min-height:30px;font-size:.91rem}
@@ -388,27 +435,31 @@ onBeforeUnmount(()=>{
 .passage-menu{position:fixed;z-index:30;gap:1px;border-radius:10px;background:#242632;color:white;padding:4px;box-shadow:0 4px 16px #151a2826;max-width:calc(100vw - 16px);overflow-x:auto}
 .passage-menu button{height:32px;gap:4px;padding:0 8px;flex:none;font-size:12px;border-radius:6px}
 .passage-menu button:hover{background:#ffffff24}
-.save-error{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:9px 18px;background:var(--danger-wash);color:var(--danger);font-size:.9rem}
+.save-error{display:flex;flex-wrap:wrap;max-height:30dvh;overflow:auto;gap:12px;align-items:center;flex-wrap:wrap;padding:9px 18px;background:var(--danger-wash);color:var(--danger);font-size:.9rem}
 .save-error button{text-decoration:underline}
-@media(max-width:1029px){
+@container reader (max-width:919px){
   .reader-aside{position:absolute;z-index:4;inset:0 0 0 auto;width:min(350px,94%);box-shadow:var(--shadow)}
   .on-left .reader-aside{inset:0 auto 0 0}
   .reading-scrim{position:absolute;inset:0;background:var(--sidebar-scrim);z-index:3}
   .read-action span{display:none}
 }
-@media(max-width:750px){
+@container reader (max-width:750px){
   .reading-top{padding:0 6px;gap:3px;height:57px}
   .read-action,.view-edit button{padding-inline:6px}
   .reading-actions{margin:0;gap:0}
   .view-edit button span,.reading-title small span{display:none}
   .type-pop{position:fixed;inset:60px 10px auto auto}
 }
-@media(max-width:500px){
+@container reader (max-width:540px){
   .reading-top{height:auto;flex-wrap:wrap;padding-block:6px}
   .reading-title{max-width:calc(100% - 42px);flex:1 0 75%}
   .view-edit{margin-left:8px}
   .view-edit button span{display:inline}
   .reading-actions{margin-left:auto}
   .type-pop{top:90px}
+}
+@container reader (max-width:380px){
+  .view-edit button span{display:none}
+  .view-edit{margin-left:0}
 }
 </style>
