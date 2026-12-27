@@ -2,6 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { ClipboardCheck, Clock3, LayoutGrid, List, Play } from 'lucide-vue-next'
 import { api, errorText, query } from '../../api/http'
+import { lite } from '../../app/edition'
 import { dateTime, timestamp } from '../../app/format'
 import { useSession } from '../../stores/session'
 import type { Page, StudyProgress } from '../../types/model'
@@ -73,8 +74,8 @@ onUnmounted(()=>{pending?.abort();clearInterval(timer)})
             <strong>{{ item.title }}</strong>
             <small class="muted">{{ dateTime(item.lastStudiedAt) }}</small>
           </RouterLink>
-          <div class="actions">
-            <RouterLink class="test-link" :to="'/recent/'+item.videoId+'/test'" :title="item.practiceCount?'从本片收藏继续自测':'查看如何加入本片收藏'">
+          <div v-if="!lite || view==='list'" class="actions">
+            <RouterLink v-if="!lite" class="test-link" :to="'/recent/'+item.videoId+'/test'" :title="item.practiceCount?'从本片收藏继续自测':'查看如何加入本片收藏'">
               <ClipboardCheck :size="16"/>本片自测<span v-if="item.practiceCount">{{ item.practiceCount }} 题</span>
             </RouterLink>
             <RouterLink v-if="view==='list'" class="ui-button primary" :to="target(item)"><Play :size="14"/>继续播放</RouterLink>
@@ -104,6 +105,7 @@ article { display:grid;min-width:0;align-items:center }
 .name strong { overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:1rem }
 .name small { font-size:.82rem }
 .cards .name { padding:11px 13px 3px }
+.cards .name:last-child { padding-bottom:12px }
 .cards .actions { padding:0 5px 5px }
 .test-link { font-size:.87rem;gap:6px;padding:7px 9px;border-radius:7px;color:var(--accent-ink) }
 .test-link span { font-variant-numeric:tabular-nums;color:var(--muted) }

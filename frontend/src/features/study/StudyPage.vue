@@ -316,7 +316,7 @@ async function linkSentence() {
   try {
     await api('/wordbook/'+savedWordId.value+'/contexts',{method:'POST',body:context.value})
     if (request===lookupGeneration) linkedSentence.value=true
-    notices.show('已将这句原文关联到收藏，并加入本片自测')
+    notices.show(lite ? '本句已关联到收藏' : '已将这句原文关联到收藏，并加入本片自测')
   } catch (e) { notices.failed(e) }
   finally { savingWord.value=false }
 }
@@ -1542,7 +1542,7 @@ function highlight(text: string) {
         </div>
       </div>
       <div class="heading-actions">
-        <RouterLink v-if="video" class="ui-button icon" title="本片自测" aria-label="本片自测" :to="'/recent/'+videoId+'/test'"><ClipboardCheck :size="17" /></RouterLink>
+        <RouterLink v-if="video && !lite" class="ui-button icon" title="本片自测" aria-label="本片自测" :to="'/recent/'+videoId+'/test'"><ClipboardCheck :size="17" /></RouterLink>
         <UiButton v-if="video && !isAudio" variant="icon" title="更改布局" aria-label="更改布局" @click="layoutOpen=true"><LayoutTemplate :size="17" /></UiButton>
         <UiButton v-if="video" variant="icon" :aria-label="studyFullscreen?'退出工作台全屏':'工作台全屏'" :title="studyFullscreen?'退出工作台全屏':'工作台全屏'"
           :aria-pressed="studyFullscreen" @click="studyFullscreen=!studyFullscreen"><component :is="studyFullscreen?Minimize:Maximize" :size="17" /></UiButton>

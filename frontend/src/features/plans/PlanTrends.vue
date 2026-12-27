@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api, query } from '../../api/http'
+import { lite } from '../../app/edition'
 import { useSession } from '../../stores/session'
 import UiDialog from '../../components/UiDialog.vue'
 import { readActivity, type LearningActivity, type LearningPlan } from './plans'
@@ -11,8 +12,8 @@ const props=defineProps<{date:string;today:string;activity?:LearningActivity;pla
 defineEmits<{select:[day:string];inspect:[id:string,date:string]}>()
 const settings=defineModel<boolean>('settings',{required:true})
 const pref='lingua.charts.'+useSession().user?.id
-const charts={plans:'当月计划进度',answers:'自测表现',week:'按星期看学习时长'}
-const enabled=ref<string[]>(['plans','answers'])
+const charts={plans:'当月计划进度',...(!lite && {answers:'自测表现'}),week:'按星期看学习时长'}
+const enabled=ref<string[]>(lite?['plans']:['plans','answers'])
 try {
   const stored=JSON.parse(localStorage.getItem(pref) || 'null')
   if (Array.isArray(stored)) enabled.value=Object.keys(charts).filter(key=>stored.includes(key))
@@ -33,7 +34,7 @@ watch([()=>props.date,()=>props.activity],([end],_,cleanup)=>{
   answers.value=undefined
   previous.value=undefined
   failed.value=false
-  void api<Bucket[]>('/practice/trend'+query({end,timeZone:zone}),{signal}).then(data=>{
+  if(!lite) void api<Bucket[]>('/practice/trend'+query({end,timeZone:zone}),{signal}).then(data=>{
     if(!signal.aborted && Array.isArray(data)) answers.value=data
   }).catch(()=>{if(!signal.aborted)failed.value=true})
   const first=shiftDays(end,-29)
@@ -78,7 +79,8 @@ const overview=computed(()=>Object.entries(materials).map(([key,label])=>{
       <slot />
       <section class="box trend">
         <header>
-          <div class="toggle">
+          <h3 v-if="lite">学习时长</h3>
+          <div v-else class="toggle">
             <button :aria-pressed="metric==='time'" @click="metric='time'">学习时长</button>
             <button :aria-pressed="metric==='count'" @click="metric='count'">自测次数</button>
           </div>
@@ -109,7 +111,7 @@ const overview=computed(()=>Object.entries(materials).map(([key,label])=>{
           <p class="muted" v-if="!plans.length">当月暂无计划</p>
         </div>
       </section>
-      <section class="box" v-if="enabled.includes('answers')">
+      <section class="box" v-if="!lite && enabled.includes('answers')">
         <h3>自测表现 <small class="muted">{{ days }} 天</small></h3>
         <p class="muted" v-if="failed">自测数据暂时不可用</p>
         <table v-else>

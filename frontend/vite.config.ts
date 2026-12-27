@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const release = randomUUID()
 const desktop = process.env.VITE_DESKTOP_EDITION
-const omittedPages = /\/(?:agent\/(?:AgentPage|AgentSidebar)|reading\/(?:ReaderPage|DocumentImport)|practice\/(?:PracticePage|PracticeSidebar))\.vue$/
+const omittedPages = /\/(?:agent\/(?:AgentPage|AgentSidebar)|reading\/(?:ReaderPage|DocumentImport)|practice\/(?:PracticePage|PracticeSidebar|VideoPractice))\.vue$/
 export default defineConfig({
   plugins: [vue(), tailwindcss(), {
     name: 'desktop-lite-exclusions',

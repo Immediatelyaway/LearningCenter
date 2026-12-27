@@ -27,7 +27,7 @@ export const router = createRouter({
     { path: '/plans', component: () => import('../features/plans/LearningPlansPage.vue') },
     { path: '/favorites', component: () => import('../features/favorites/FavoritesPage.vue') },
     { path: '/review', redirect: '/recent' },
-    { path: '/recent/:videoId/test', component: () => import('../features/practice/VideoPractice.vue') },
+    { path: '/recent/:videoId/test', component: () => import('../features/practice/VideoPractice.vue'), beforeEnter: () => lite ? '/recent' : true },
     { path: '/vocabulary', redirect: to => ({ path:'/favorites',query:{ ...to.query,tab:'words' } }) },
     { path: '/dictionary', component: vocabulary },
     { path: '/settings', redirect: '/settings/profile' },
