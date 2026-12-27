@@ -40,12 +40,10 @@ public class CorpusSearchService {
 
     private record Folder(String parentId, String name) {}
     private record Scope(String prefix, String filter, Map<String, Object> parameters) {}
-    private record Candidate(long id, String videoId, String text) {}
     private record Row(long id, String videoId, String title, String folderId, String trackId, long trackRevision,
                        String segmentId, long segmentRevision, String language, long startMs, long endMs, String learningText,
                        String nativeText, String metadata, boolean playable) {}
 
-    private static final int BATCH_SIZE = 512;
     private static final String FROM_READY_TRACKS = """
             FROM video v JOIN subtitle_track t ON t.id=v.corpus_track_id AND t.video_id=v.id AND t.user_id=v.user_id
             """;
@@ -64,12 +62,16 @@ public class CorpusSearchService {
     private final JdbcClient jdbc;
     private final ObjectMapper mapper;
     private final DictionaryService dictionary;
+    private final SegmentMatches cache;
+    private final SegmentScan scanner;
     private final CorpusTokenizer tokenizer = new CorpusTokenizer();
 
-    public CorpusSearchService(JdbcClient jdbc, ObjectMapper mapper, DictionaryService dictionary) {
+    public CorpusSearchService(JdbcClient jdbc, ObjectMapper mapper, DictionaryService dictionary, SegmentMatches cache, SegmentScan scanner) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.dictionary = dictionary;
+        this.cache = cache;
+        this.scanner = scanner;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -92,55 +94,34 @@ public class CorpusSearchService {
             }
         }
         Scope scope = scope(user, language.toLowerCase(Locale.ROOT), input);
-        long covered = jdbc.sql(scope.prefix() + "SELECT COUNT(*) " + FROM_READY_TRACKS + TRACK_FILTER + scope.filter() + """
+        var tracks = jdbc.sql(scope.prefix() + "SELECT t.id,t.revision " + FROM_READY_TRACKS + TRACK_FILTER + scope.filter() + """
                 AND EXISTS (SELECT 1 FROM subtitle_segment s WHERE s.track_id=t.id AND s.status='final'
                     AND LENGTH(s.learning_text)>0)
-                """).params(scope.parameters()).query(Long.class).single();
+                ORDER BY t.id
+                """).params(scope.parameters()).query((rs,n)->new SegmentMatches.Track(rs.getLong(1),rs.getLong(2))).list();
         int page = input.page() == null ? 1 : Math.max(1, input.page());
         int size = input.size() == null ? 20 : Math.clamp(input.size(), 1, 100);
-        if (covered == 0) return new Result(List.of(), 0, 0, 0, 0, page, size, mode, List.copyOf(lemmas));
-
-        return collect(user, scope, page, size, mode, phrase, forms, List.copyOf(lemmas), covered);
+        if (tracks.isEmpty()) return new Result(List.of(), 0, 0, 0, 0, page, size, mode, List.copyOf(lemmas));
+        var key = new SegmentMatches.Key(user,tracks,mode.name(),phrase,List.copyOf(forms));
+        var hits = cache.page(key,page,size,window -> collect(scope,phrase,forms,window));
+        var items = contexts(user,scope,hits.ids(),phrase,forms);
+        return new Result(items,hits.total(),hits.occurrences(),hits.videos(),tracks.size(),page,size,mode,List.copyOf(lemmas));
     }
 
-    private Result collect(long user, Scope scope, int page, int size, Mode mode, List<String> phrase,
-                           Set<String> forms, List<String> lemmas, long covered) {
-        long first = (page - 1L) * size;
-        long total = 0;
-        long occurrences = 0;
-        long cursor = Long.MAX_VALUE;
-        Map<Long, List<CorpusTokenizer.Span>> selected = new HashMap<>();
-        var seen = new HashSet<String>();
-        List<Candidate> candidates;
-        do {
-            candidates = batch(scope, cursor);
-            for (Candidate candidate : candidates) {
-                var spans = tokenizer.matches(candidate.text(), phrase, forms);
-                if (spans.isEmpty()) continue;
-                if (total >= first && selected.size() < size) selected.put(candidate.id(), spans);
-                total++;
-                occurrences += spans.size();
-                seen.add(candidate.videoId());
-            }
-            if (!candidates.isEmpty()) cursor = candidates.getLast().id();
-        } while (candidates.size() == BATCH_SIZE);
-
-        return new Result(contexts(user, scope, selected), total, occurrences, seen.size(), covered, page, size, mode, lemmas);
-    }
-
-    private List<Candidate> batch(Scope scope, long cursor) {
-        return jdbc.sql(scope.prefix() + """
+    private void collect(Scope scope,List<String> phrase,Set<String> forms,SegmentMatches.Window window) {
+        scanner.read(scope.prefix() + """
                 SELECT s.id,v.id AS video_id,s.learning_text
                 """ + FROM_READY_TRACKS + """
                 JOIN subtitle_segment s ON s.track_id=t.id
                 """ + TRACK_FILTER + scope.filter() + """
-                AND s.status='final' AND LENGTH(s.learning_text)>0 AND s.id<:cursor
-                ORDER BY s.id DESC LIMIT :batch
-                """).params(scope.parameters()).param("cursor", cursor).param("batch", BATCH_SIZE)
-                .query((rs, index) -> new Candidate(rs.getLong("id"), rs.getString("video_id"), rs.getString("learning_text"))).list();
+                AND s.status='final' AND LENGTH(s.learning_text)>0 ORDER BY s.id DESC
+                """,scope.parameters(),rs -> {
+                    var spans=tokenizer.matches(rs.getString(3),phrase,forms);
+                    if (!spans.isEmpty()) window.accept(rs.getLong(1),rs.getLong(2),spans.size());
+                });
     }
 
-    private List<Context> contexts(long user, Scope scope, Map<Long, List<CorpusTokenizer.Span>> selected) {
+    private List<Context> contexts(long user, Scope scope, List<Long> selected,List<String> phrase,Set<String> forms) {
         if (selected.isEmpty()) return List.of();
         var folders = loadFolders(user);
         return jdbc.sql(scope.prefix() + """
@@ -151,10 +132,10 @@ public class CorpusSearchService {
                 JOIN subtitle_segment s ON s.track_id=t.id
                 """ + TRACK_FILTER + scope.filter() + """
                 AND s.status='final' AND s.id IN (:selected) ORDER BY s.id DESC
-                """).params(scope.parameters()).param("selected", selected.keySet())
+                """).params(scope.parameters()).param("selected", selected)
                 .query((rs, index) -> {
                     Row row = row(rs);
-                    return context(row, selected.get(row.id()), folders);
+                    return context(row, tokenizer.matches(row.learningText(),phrase,forms), folders);
                 }).list();
     }
 

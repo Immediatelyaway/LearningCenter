@@ -96,6 +96,15 @@ public class DictionaryService {
         return practicePool(topics, levels, size, true, true);
     }
 
+    private static String practiceGroup(String group) {
+        return """
+                JOIN (SELECT DISTINCT ec.entry_id FROM dictionary_entry_category ec
+                      JOIN vocabulary_category c ON c.id=ec.category_id
+                      WHERE ec.study_visible=TRUE AND c.code IN (:%1$s)) picked_%1$s
+                  ON picked_%1$s.entry_id=e.id
+                """.formatted(group);
+    }
+
     // The manual picker needs the complete filtered set to count usable, distinct materials.
     @Transactional(readOnly = true)
     public List<PracticeWord> practicePool(List<String> topics, List<String> levels, int size, boolean words, boolean phrases) {
@@ -112,12 +121,17 @@ public class DictionaryService {
         }
         if (size == 0) {
             parameters.remove("han");
+            // Materialize each distinct set once. H2 can otherwise repeat a large
+            // IN subquery for every sense in a full dictionary count.
+            String groups = (topics.isEmpty() ? "" : practiceGroup("categories"))
+                    + (levels.isEmpty() ? "" : practiceGroup("levels"));
+            String kind = words && phrases ? "" : " AND LOCATE(' ', e.normalized_lemma)" + (phrases ? ">0" : "=0");
             var result = new LinkedHashMap<String,PracticeWord>();
             jdbc.sql("""
                     SELECT e.id,e.lemma,e.audio_us,e.audio_uk,s.definition_native
-                    FROM dictionary_entry e JOIN dictionary_sense s ON s.entry_id=e.id
+                    FROM dictionary_entry e %s JOIN dictionary_sense s ON s.entry_id=e.id
                     WHERE e.language='en' AND s.definition_native <> ''
-                    """ + scoped + " ORDER BY e.id,s.sort_order,s.id")
+                    """.formatted(groups) + kind + " ORDER BY e.id,s.sort_order,s.id")
                     .params(parameters).query((RowCallbackHandler) rs -> {
                         String id = rs.getString(1);
                         String definition = rs.getString(5);
