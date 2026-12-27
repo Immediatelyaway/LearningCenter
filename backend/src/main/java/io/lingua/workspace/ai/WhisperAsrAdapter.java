@@ -53,6 +53,16 @@ class WhisperAsrAdapter {
 
     boolean configured() { return desktop != null || endpoint != null; }
 
+    boolean onDevice() { return desktop != null; }
+
+    List<RecognitionEngine.RawSegment> shadowing(Path wav, long durationMs) throws IOException, InterruptedException {
+        if (!configured()) throw failure("ASR_UNAVAILABLE", "未配置跟读识别服务");
+        long until = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+        return parse(request(wav, "en", () -> {
+            if (System.nanoTime() > until) throw failure("ASR_TIMEOUT", "识别超时，请稍后重试。");
+        }), 0, durationMs);
+    }
+
     String model() { return model; }
 
     LocalCaptionScan scanCaptions(Path media,long from,long to,AgentRecognitionEngine.Profile profile,String language) {
