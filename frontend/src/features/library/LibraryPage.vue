@@ -6,8 +6,11 @@ import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Captions, ChevronRight, ListChecks, Columns3, Download, ImagePlus, FolderOpen, Search, SlidersHorizontal, Tag as TagIcon, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, errorText, query } from '../../api/http'
-import { fileSize, mediaStatus, subtitleStatus, timestamp } from '../../app/format'
+import { fileSize, mediaStatus, subtitleStatus } from '../../app/format'
 import LibraryAddMenu from './LibraryAddMenu.vue'
+import LibraryToday from './LibraryToday.vue'
+import LibraryStart from './LibraryStart.vue'
+import SubtitleResults from './SubtitleResults.vue'
 import OnlineVideoDialog from './OnlineVideoDialog.vue'
 import LibraryUploadDialog from './LibraryUploadDialog.vue'
 import { useLibraryIntake } from './useLibraryIntake'
@@ -138,6 +141,7 @@ const expandedFilters = computed(() => Boolean(tagIds.value.length || allLibrary
 const configuredQuery = computed(() => actualKeyword.value || (searchType.value === 'video' && expandedFilters.value))
 const subtitleSearch = computed(() => !trash.value && searchType.value === 'subtitle')
 const showHits = computed(() => subtitleSearch.value && !!actualKeyword.value)
+const home = computed(()=>!trash.value && !subtitleSearch.value && !configuredQuery.value && !route.params.folderId)
 const folderIndex = computed(() => new Map(library.tree.items.map(folder => [folder.id, folder])))
 const revealDocument = computed(() => typeof route.query.revealDocument==='string' && /^\d{1,18}$/.test(route.query.revealDocument)
   ? route.query.revealDocument : undefined)
@@ -505,8 +509,9 @@ function openFilePicker(event: KeyboardEvent) {
 <template>
   <div class="page library-page" :class="{ 'file-drop-active': hovered, 'choosing-items':selectionMode }" @dragover.prevent="hovered=Boolean($event.dataTransfer?.types.includes('Files') && !trash)" @dragleave.self="hovered=false" @drop.prevent="dropped" @keydown.esc="context=undefined; selecting=false; clearSelection()" @keydown="handleSelectAll" tabindex="-1">
     <div ref="scrollArea" class="library-scroll fill-table-stack">
-    <div class="page-heading">
-      <div><h1>{{ title }}</h1><p>{{ trash ? '管理已移除的文件夹和资源。' : lite ? '管理视频和音频，查找字幕。' : '管理视频、音频和文档，查找字幕。' }}</p></div>
+    <div class="page-heading" :class="{'home-heading':home}">
+      <div><h1>{{ title }}</h1><p v-if="trash">管理已移除的文件夹和资源。</p></div>
+      <LibraryToday v-if="home" />
     </div>
     <div v-if="!trash" class="toolbar library-toolbar">
       <div class="search-bar"><Search :size="17" /><input ref="searchInput" v-model="keyword" :placeholder="subtitleSearch ? '搜索字幕原文或译文…' : '搜索资源名称或备注…'" aria-label="资料库搜索" /><button v-if="keyword" class="icon-button" aria-label="清空搜索" @click="keyword=''"><X :size="14" /></button><UiSelect v-model="searchType" aria-label="搜索范围"><option value="video">资源信息</option><option value="subtitle">字幕内容</option></UiSelect></div>
@@ -515,7 +520,7 @@ function openFilePicker(event: KeyboardEvent) {
       <LibraryAddMenu :creating-document="creatingDocument" :saving="saving" :linking="linking"
         @document="createDocument" @folder="editFolder()" @link="linkFiles()" @online="onlineOpen=true" @upload="stageUpload" />
       <OnlineVideoDialog v-model="onlineOpen" :folder-id="folderId" @saved="openOnline" />
-      <template v-if="!subtitleSearch">
+      <template v-if="!subtitleSearch && (!home || response.items.length || selecting)">
         <UiButton :variant="selecting?'primary':'default'" :aria-pressed="selecting" @click="toggleSelection"><ListChecks :size="16" /> {{ selecting ? '完成选择' : '选择' }}</UiButton>
         <LibraryViewSwitch :model-value="view" @update:model-value="saveView" />
         <UiButton v-if="displayDetails" variant="icon" aria-label="选择详细视图列" title="选择详细视图列" @click="openColumnOptions"><Columns3 :size="17" /></UiButton>
@@ -534,18 +539,19 @@ function openFilePicker(event: KeyboardEvent) {
     <EmptyState v-else-if="failed" :icon="FolderOpen" title="无法读取资料库"><UiButton @click="load">重新加载</UiButton></EmptyState>
     <EmptyState v-else-if="subtitleSearch && !showHits" :icon="Captions" title="输入关键词搜索字幕" />
     <template v-else-if="showHits">
-      <EmptyState v-if="!hits.items.length" :icon="Captions" title="没有匹配的字幕" message="试试其他关键词或扩大检索范围。" />
-      <div v-else class="subtitle-results">
-        <button v-for="hit in hits.items" :key="hit.trackId + hit.segmentId" class="subtitle-result" @click="openHit(hit)">
-          <span class="time-button">{{ timestamp(hit.startMs) }}</span><span class="result-text"><small>{{ hit.title }} · {{ hit.folderPath || folderPath(hit.folderId).map(x=>x.name).join(' / ') }}</small><strong>{{ hit.learningText }}</strong><span>{{ hit.nativeText }}</span></span><ChevronRight :size="17" />
-        </button>
-      </div>
+      <SubtitleResults :results="hits" :page="page" :size="size" :folder-name="id=>folderPath(id).map(x=>x.name).join(' / ')" @open="openHit" />
       <Pager v-model="page" :total="hits.total" :size="size" />
     </template>
     <template v-else>
-      <EmptyState v-if="!response.items.length" :icon="trash ? Trash2 : configuredQuery ? Search : FolderOpen" :title="trash ? '回收站为空' : configuredQuery ? '没有匹配的结果' : '文件夹为空'" :message="trash ? undefined : configuredQuery ? '试试其他关键词或调整筛选条件。' : addMediaHint">
-        <UiButton v-if="!trash && !configuredQuery && desktopLocalMedia" :disabled="saving || linking>0" @click="linkFiles()"><Upload :size="16" /> 选择本地文件</UiButton>
-        <label v-else-if="!trash && !configuredQuery" class="ui-button default" tabindex="0" @keydown.enter.prevent="openFilePicker" @keydown.space.prevent="openFilePicker"><Upload :size="16" /> 选择资源<input type="file" class="sr-only" :accept="resourceAccept" multiple aria-label="选择资源" @change="stageUpload(Array.from(($event.target as HTMLInputElement).files || [])); ($event.target as HTMLInputElement).value=''" /></label>
+      <LibraryStart v-if="home && !response.items.length" :busy="saving || linking>0" :writing="creatingDocument"
+        @link="linkFiles()" @online="onlineOpen=true" @upload="stageUpload" @document="createDocument" />
+      <EmptyState v-else-if="!response.items.length" :icon="trash ? Trash2 : configuredQuery ? Search : FolderOpen"
+        :title="trash ? '回收站为空' : configuredQuery ? '没有匹配的结果' : '文件夹为空'"
+        :message="trash ? undefined : configuredQuery ? '试试其他关键词或调整筛选条件。' : addMediaHint">
+        <div v-if="!trash && !configuredQuery" class="start-actions">
+          <UiButton v-if="desktopLocalMedia" :disabled="saving || linking>0" @click="linkFiles()"><Upload :size="16" /> 选择本地文件</UiButton>
+          <label v-else class="ui-button default" tabindex="0" @keydown.enter.prevent="openFilePicker" @keydown.space.prevent="openFilePicker"><Upload :size="16" /> 选择资源<input type="file" class="sr-only" :accept="resourceAccept" multiple aria-label="选择资源" @change="stageUpload(Array.from(($event.target as HTMLInputElement).files || [])); ($event.target as HTMLInputElement).value=''" /></label>
+        </div>
       </EmptyState>
       <LibraryCollection v-if="response.items.length" :items="response.items" :view="view" :trash="trash" :columns="activeColumns"
         :widths="detailWidths" :order="tableSort" filling @sort="setTableSort" @resize-column="changeColumnWidth" @resized="saveColumns" :selection-mode="selectionMode" :is-selected="isSelected" :drop-target="library.dropTarget"
@@ -659,6 +665,13 @@ function openFilePicker(event: KeyboardEvent) {
     </UiDialog>
   </div>
 </template>
+
+<style scoped>
+.start-actions { display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap }
+.home-heading { align-items:center; flex-wrap:wrap }
+.home-heading h1 { white-space:nowrap }
+@media(max-width:880px){ .library-page .home-heading { flex-direction:column; align-items:flex-start } }
+</style>
 
 
 <style scoped>

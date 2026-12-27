@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { lite, embedded } from './edition'
-import { defineAsyncComponent, onMounted, onUnmounted, provide, ref } from 'vue'
+import { onMounted, onUnmounted, provide, ref } from 'vue'
 import { useRoute, useRouter, RouterView } from 'vue-router'
 import { CheckCircle2, CircleAlert, X } from 'lucide-vue-next'
 import { shouldOpenDesktopGuest } from './desktopGuest'
@@ -17,7 +17,6 @@ const session = useSession()
 const notices = useNotices()
 const importer = ref<InstanceType<typeof DocumentImport>>()
 provide(documentIntake, (files,options) => importer.value?.open(files,options))
-const QuickSetupDialog = defineAsyncComponent(() => import('../features/settings/QuickSetupDialog.vue'))
 function expired() {
   const guest = shouldOpenDesktopGuest(session.user?.email)
   session.clear()
@@ -31,7 +30,6 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
   <RouterView v-if="route.meta.public" />
   <Workspace v-else-if="session.user"><RouterView />
     <DocumentImport v-if="!lite" ref="importer" :key="session.user.id" />
-    <QuickSetupDialog v-if="!embedded && session.preferencesReady && session.preferences.preferences.quickSetupPending === true" :key="session.user.id" />
   </Workspace>
   <div v-else class="loading-app" aria-label="正在打开工作空间"><img src="/mark.svg" alt="" width="36" /></div>
   <ReleaseUpdate v-if="!embedded" :importing="!!importer?.hasWork" />

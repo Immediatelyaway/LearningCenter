@@ -298,7 +298,10 @@ async function updateVideo(videoId:string, completed:boolean) {
   <div class="page learning-plans-page">
     <header class="page-heading plans-heading">
       <h1>学习计划</h1>
-      <UiButton variant="primary" @click="add()"><Plus :size="17" /> 新增计划</UiButton>
+      <div class="plan-actions">
+        <RouterLink to="/review?plan=today" class="ui-button ghost">今日安排</RouterLink>
+        <UiButton variant="primary" @click="add()"><Plus :size="17" /> 新增计划</UiButton>
+      </div>
     </header>
 
     <PlanActivity :year="year" :selected-date="date" :current-year="currentYear" :activity="activity" :loading="activityLoading"
@@ -363,6 +366,8 @@ async function updateVideo(videoId:string, completed:boolean) {
 }
 .plans-heading { display:flex; flex-direction:row; align-items:center; justify-content:space-between; margin:0; }
 .plans-heading h1 { min-width:0; }
+.plan-actions { display:flex; gap:6px; align-items:center }
+@media(max-width:440px) { .plan-actions { gap:0 } .plans-heading { gap:4px; flex-wrap:wrap } .plan-actions .ui-button { padding-inline:7px } }
 .plans-heading :deep(.ui-button) { flex:none; }
 .plan-calendar-region { display:flex; min-width:0; min-height:220px; }
 .plan-calendar-region > :deep(.month-calendar) { flex:1; }

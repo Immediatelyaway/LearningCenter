@@ -20,6 +20,7 @@ export interface FavoriteLine {
   createdAt: string
   videoAvailable: boolean
   playable: boolean
+  localPlayable?: boolean
   mediaKind?: 'AUDIO' | 'VIDEO' | null
   coverUrl?: string | null
 }

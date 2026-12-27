@@ -148,7 +148,7 @@ async function favorite(item: CorpusContext) {
   finally { saving.value.delete(id) }
 }
 
-const { audio, preview, audioLoading, stopAudio, playExcerpt, prepareAudio, startAudio, limitAudio,
+const { audio, preview, audioLoading, readyToPlay, stopAudio, playExcerpt, prepareAudio, startAudio, limitAudio,
   audioError, followPlayback, clearCutoff } = useMediaExcerpt(notices.failed)
 
 function play(item: CorpusContext) {
@@ -209,9 +209,9 @@ onBeforeUnmount(() => request?.abort())
           <p class="corpus-quote"><template v-for="(part,index) in mark(item.learningText,item.matches)" :key="index"><mark v-if="part.found">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
           <p v-if="item.nativeText" class="muted corpus-translation">{{ item.nativeText }}</p>
           <div class="corpus-actions">
-            <UiButton v-if="item.playable" size="small" :aria-pressed="preview?.key === key(item)" :aria-busy="audioLoading === key(item)" @click="play(item)">
-              <Pause v-if="preview?.key === key(item)" :size="15" /><Headphones v-else :size="15" />
-              {{ preview?.key === key(item) ? '停止原声' : audioLoading === key(item) ? '加载原声…' : '听原声' }}
+            <UiButton v-if="item.playable" size="small" :aria-pressed="!readyToPlay && preview?.key === key(item)" :aria-busy="audioLoading === key(item)" @click="play(item)">
+              <Pause v-if="!readyToPlay && preview?.key === key(item)" :size="15" /><Headphones v-else :size="15" />
+              {{ preview?.key === key(item) ? readyToPlay ? '点击播放原声' : '停止原声' : audioLoading === key(item) ? '加载原声…' : '听原声' }}
             </UiButton>
             <RouterLink v-if="item.playable" class="ui-button small ghost"
               :to="studyLink(item)">

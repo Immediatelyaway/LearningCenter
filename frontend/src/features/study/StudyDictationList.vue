@@ -35,7 +35,7 @@ function rowLabel(index: number, line: DictationLine) {
 
 <template>
   <div v-if="loading && !entries.length" class="loading-label muted" role="status">正在读取字幕…</div>
-  <EmptyState v-else-if="!entries.length" :icon="Headphones" title="暂无可听写的句子" message="导入或识别带外语原文的字幕后即可练习。" />
+  <EmptyState v-else-if="!entries.length" :icon="Headphones" title="暂无可听写的句子" message="导入或识别带外语原文的字幕后即可练习。"><slot name="empty" /></EmptyState>
   <section v-else ref="list" class="caption-list" aria-label="听写句子">
     <button v-for="(entry,index) in entries" :key="entry.id"
       v-memo="[entry, entry.id===selectedId, entry.id===selectedId ? activeBlank : -1, attemptFor(entry.line)]"

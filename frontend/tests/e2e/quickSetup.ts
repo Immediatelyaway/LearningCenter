@@ -8,7 +8,6 @@ export async function accountPreferences(page: Page) {
 
 export async function skipQuickSetup(page: Page) {
   if ((await accountPreferences(page)).preferences.quickSetupPending!==true) return
-  const dialog = page.getByRole('dialog', { name:'快速设置', exact:true })
-  await dialog.getByRole('button', { name:'跳过', exact:true }).click()
+  await page.getByRole('button', { name:'跳过快速设置', exact:true }).click()
   await expect.poll(async()=> (await accountPreferences(page)).preferences.quickSetupPending).toBe(false)
 }

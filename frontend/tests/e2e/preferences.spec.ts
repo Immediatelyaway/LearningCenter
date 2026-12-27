@@ -10,6 +10,7 @@ async function register(page: Page) {
   await page.getByLabel('邮箱', { exact:true }).fill(username+'@example.test')
   await page.getByLabel('密码', { exact:true }).fill(password)
   await page.getByRole('button', { name:'创建账户', exact:true }).click()
+  await page.getByRole('button', { name:'快速设置', exact:true }).click()
   await expect(page.getByRole('dialog', { name:'快速设置', exact:true })).toBeVisible()
   return username
 }

@@ -87,6 +87,7 @@ const taskLink = computed(() => ({ path: '/tasks', query: {
 } }))
 const ongoing = computed(() => tasks.active + uploads.running)
 const libraryLinks = computed(() => [
+  { label:'今日复习',icon:BookOpen,to:'/review',active:route.path==='/review' },
   { label:'最近学习',icon:Clock3,to:'/recent',active:route.path==='/recent' },
   { label:'收藏夹',icon:Star,to:section.value==='favorites' ? route.fullPath : '/favorites',active:section.value==='favorites' },
   { label:'搜索字幕',icon:Captions,to:subtitleSearch.value ? route.fullPath : {path:'/library',query:{search:'subtitle'}},active:subtitleSearch.value },

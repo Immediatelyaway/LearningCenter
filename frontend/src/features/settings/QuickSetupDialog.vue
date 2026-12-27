@@ -9,6 +9,7 @@ import { errorText } from '../../api/http'
 import SubtitleLanguageFields from './SubtitleLanguageFields.vue'
 import { accentOptions, preferredStudyLevels, subtitlePreferenceLanguages } from './preferenceOptions'
 
+const emit = defineEmits<{ close:[] }>()
 const session = useSession()
 const notices = useNotices()
 const { source:initialSource, target:initialTarget } = subtitlePreferenceLanguages(session.preferences.preferences)
@@ -41,6 +42,7 @@ async function save() {
 function changeOpen(value: boolean) {
   if (value || !open.value || saving.value) return
   open.value = false
+  emit('close')
   void session.save({ preferences:{ quickSetupPending:false } }).catch(notices.failed)
 }
 </script>

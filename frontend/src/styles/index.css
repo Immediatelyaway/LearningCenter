@@ -29,6 +29,10 @@
   --danger: #b83246;
   --danger-wash: #fff0f3;
   --success: #16764d;
+  --review-again: color-mix(in srgb,var(--danger) 76%,var(--surface));
+  --review-hard: #d9a151;
+  --review-good: #5188b6;
+  --review-easy: var(--success);
   --success-wash: #e8f7ef;
   --shadow: 0 16px 42px #22274426, 0 2px 4px #2227440e;
   --row-height: 54px;
@@ -225,12 +229,6 @@ progress::-moz-progress-bar { background:var(--accent-fill); border-radius:8px; 
 .context-menu { position:fixed; z-index:22; min-width:165px; display:grid; padding:4px; }
 .context-menu button { display:flex; align-items:center; gap:6px; text-align:left; padding:8px 9px; border-radius:6px; }
 .context-menu button:hover { background:var(--hover); }
-.subtitle-results { border:1px solid var(--border); border-radius:11px; overflow:hidden; }
-.subtitle-result { display:flex; align-items:center; text-align:left; gap:13px; width:100%; padding:14px 16px; background:var(--surface); border-bottom:1px solid var(--border); }
-.subtitle-result:hover { background:var(--hover); }
-.subtitle-result:last-child { border-bottom:0; }
-.result-text { display:grid; gap:3px; flex:1; }
-.result-text span { color:var(--muted); }
 .time-button { align-self:start; border-radius:5px; color:var(--accent-ink); background:var(--accent-wash); padding:2px 6px; font-size:.82rem; font-variant-numeric:tabular-nums; }
 .dialog-layer { position:fixed; inset:0; z-index:40; pointer-events:none; }
 .dialog-backdrop { pointer-events:auto; position:fixed; z-index:40; inset:0; background:var(--dialog-scrim); }

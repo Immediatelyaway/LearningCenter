@@ -26,7 +26,7 @@ export const router = createRouter({
     { path: '/practice', component: () => import('../features/practice/PracticePage.vue') },
     { path: '/plans', component: () => import('../features/plans/LearningPlansPage.vue') },
     { path: '/favorites', component: () => import('../features/favorites/FavoritesPage.vue') },
-    { path: '/review', redirect: '/favorites' },
+    { path: '/review', component: () => import('../features/review/ReviewPage.vue') },
     { path: '/vocabulary', redirect: to => ({ path:'/favorites',query:{ ...to.query,tab:'words' } }) },
     { path: '/dictionary', component: vocabulary },
     { path: '/settings', redirect: '/settings/profile' },

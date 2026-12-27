@@ -42,6 +42,34 @@ async function uploadMedia(page: Page, file: Buffer, filename = 'learning-sample
   await expect(page).toHaveURL(/\/study\/\d+$/)
 }
 
+test('home resumes the latest unfinished resource after a more recent one was completed',async({page},info)=>{
+  await register(page)
+  const video=makeVideo(info)
+  const {headerName,token}=(await (await page.request.get('/api/v1/auth/csrf')).json()).data
+  async function study(filename:string,completed:boolean) {
+    await uploadMedia(page,video,filename)
+    const id=page.url().split('/').pop()
+    await page.goto('/library')
+    const saved=await page.request.put('/api/v1/videos/'+id+'/study-progress',{
+      data:{positionMs:completed?7000:3200,completed},headers:{[headerName]:token},
+    })
+    expect(saved.ok()).toBeTruthy()
+    return id
+  }
+  const id=await study('A new habit.mp4',false)
+  await study('A short walk.mp4',true)
+  await page.reload()
+  const resume=page.locator('.library-today .resume')
+  await expect(resume).toContainText('A new habit.mp4')
+  await expect(resume).toContainText('00:03')
+  const recent=await page.request.get('/api/v1/study/recent')
+  expect((await recent.json()).data.total).toBe(2)
+  await page.screenshot({path:info.outputPath('home-resume.png'),animations:'disabled'})
+  await resume.click()
+  await expect(page).toHaveURL(new RegExp('/study/'+id+'[?]'))
+  await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(3.2,1)
+})
+
 test('library list gives unused space to long titles and keeps timestamps readable', async ({page}) => {
   const filename = '【英语中字】' + 'Listening practice '.repeat(5) + '01.mkv'
   await page.setViewportSize({width:1530,height:850})
@@ -319,6 +347,194 @@ test('register, upload a video, import bilingual subtitles, seek and collect a w
   await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1, 1)
   await page.getByRole('link', { name: '返回字幕检索' }).click()
   await expect(page.getByRole('textbox', { name: '资料库搜索' })).toHaveValue('significant')
+  await page.goto('/review?add=WORD')
+  const picker=page.getByRole('dialog',{name:'从收藏加入复习'})
+  await picker.getByRole('checkbox',{name:/significant/}).check()
+  await picker.getByRole('button',{name:'加入复习',exact:true}).click()
+  await page.getByRole('button',{name:/开始复习/}).click()
+  await expect(page.getByRole('button',{name:'跟读原句'})).toHaveCount(0)
+  await page.getByRole('button',{name:/显示答案/}).click()
+  await expect(page.locator('.answer strong').first()).not.toHaveText('考试里经常出现')
+  await expect(page.locator('.answer')).toContainText('A significant challenge.')
+  await page.screenshot({path:testInfo.outputPath('word-context.png'),animations:'disabled'})
+  await page.getByRole('button',{name:'跟读原句'}).click()
+  await expect(page.getByRole('dialog',{name:'台词跟读'})).toContainText('A significant challenge.')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.answer')).toBeVisible()
+})
+
+test('shadow a line with an artificial stream, review the transcript and release the microphone', async ({page},info)=>{
+  const sample=process.env.LINGUA_TEST_SPEECH_WAV
+  // No real microphone. An optional synthetic fixture exercises a configured local ASR service.
+  await page.addInitScript(base64=>{
+    const tracks:MediaStreamTrack[]=[]
+    Object.assign(window,{voiceTracks:tracks})
+    const original=window.fetch
+    window.fetch=async(input,init)=>{
+      if (String(input).endsWith('/speaking/assess') && init?.body instanceof Blob) {
+        Object.assign(window,{wavHeader:Array.from(new Uint8Array(await init.body.slice(0,44).arrayBuffer())),wavSize:init.body.size})
+      }
+      return original(input,init)
+    }
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
+      const ctx=new AudioContext()
+      const destination=ctx.createMediaStreamDestination()
+      const track=destination.stream.getAudioTracks()[0]
+      tracks.push(track)
+      const stop=track.stop.bind(track)
+      track.stop=()=>{stop();void ctx.close().catch(()=>{})}
+      await ctx.resume()
+      if(base64){
+        const source=ctx.createBufferSource()
+        source.buffer=await ctx.decodeAudioData(Uint8Array.from(atob(base64),c=>c.charCodeAt(0)).buffer)
+        source.connect(destination)
+        source.start(ctx.currentTime+.12)
+      } else {
+        const source=ctx.createOscillator()
+        source.connect(destination)
+        source.start()
+      }
+      return destination.stream
+    }})
+  },sample ? readFileSync(sample).toString('base64') : '')
+  let assessments=0
+  page.on('request',req=>{if(req.url().endsWith('/speaking/assess')) assessments++})
+  if (!sample) {
+    await page.route('**/speaking/capabilities',route=>route.fulfill({json:{available:true,onDevice:false}}))
+    await page.route('**/speaking/assess',route=>route.fulfill({json:{text:'I will call tomorrow evening.'}}))
+  }
+  await register(page)
+  await uploadMedia(page,makeVideo(info),'跟读.mp4')
+  const video=page.getByLabel('学习视频',{exact:true})
+  await page.getByRole('button',{name:'导入字幕'}).first().click()
+  await page.getByLabel('选择字幕文件',{exact:true}).setInputFiles({
+    name:'speech.srt',mimeType:'text/plain',
+    buffer:Buffer.from('1\n00:00:01,000 --> 00:00:04,200\nI will call you tomorrow morning.\n我明天早上打电话给你。\n'),
+  })
+  await page.getByRole('button',{name:'确认导入',exact:true}).click()
+  const microphone=page.getByRole('button',{name:'跟读 00:01 的台词'})
+  await microphone.click()
+  const dialog=page.getByRole('dialog',{name:'台词跟读'})
+  const devices=()=>page.evaluate(()=>(window as Window & {voiceTracks?:MediaStreamTrack[]}).voiceTracks?.map(x=>x.readyState))
+  await expect(dialog).toContainText('我明天早上打电话给你。')
+  expect(await devices()).toEqual([])
+  await dialog.getByRole('button',{name:'听原声'}).click()
+  await expect.poll(()=>video.evaluate((el:HTMLVideoElement)=>!el.paused && el.currentTime>1)).toBeTruthy()
+  await dialog.getByRole('button',{name:'开始录音'}).click()
+  const stop=dialog.getByRole('button',{name:/停止录音/})
+  await expect(stop).toBeVisible()
+  expect(await video.evaluate((el:HTMLVideoElement)=>el.paused)).toBeTruthy()
+  expect(await devices()).toEqual(['live'])
+  await page.waitForTimeout(sample?3500:850)
+  await stop.click()
+  await expect(dialog.getByLabel('我的跟读录音')).toBeVisible()
+  expect(await devices()).toEqual(['ended'])
+  expect(assessments).toBe(0)
+  const req=page.waitForRequest('**/speaking/assess')
+  await dialog.getByRole('button',{name:'对照台词'}).click()
+  expect((await req).headers()['content-type']).toContain('audio/wav')
+  const sent=await page.evaluate(()=>{
+    const {wavHeader,wavSize}=window as unknown as {wavHeader:number[];wavSize:number}
+    return {wavHeader,wavSize}
+  })
+  const voice=Buffer.from(sent.wavHeader)
+  expect(voice.toString('ascii',0,4)).toBe('RIFF')
+  expect(voice.readUint32LE(24)).toBe(16000)
+  expect(voice.readUInt32LE(40)).toBe(sent.wavSize-44)
+  await expect(dialog.getByText(/对上 \d+ \/ 6 个词/)).toBeVisible({timeout:25000})
+  if(sample) await expect(dialog.locator('.comparison p')).toContainText(/call you tomorrow morning/i)
+  else await expect(dialog).toContainText('可能漏读 · you')
+  expect(assessments).toBe(1)
+  await page.setViewportSize({width:320,height:600})
+  await expect.poll(()=>dialog.evaluate(el=>Array.from(el.querySelectorAll('.dialog-body,.recorder,.actions,.recorded'))
+    .every(node=>node.scrollWidth<=node.clientWidth+1))).toBeTruthy()
+  await page.screenshot({path:info.outputPath('shadow-320.png')})
+  await dialog.getByRole('button',{name:'清除录音'}).click()
+  await expect(dialog.getByLabel('我的跟读录音')).toHaveCount(0)
+  await dialog.getByRole('button',{name:'开始录音'}).click()
+  await expect(stop).toBeVisible()
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('lingua-tabs',{detail:{current:'study',active:'another'}})))
+  await expect(dialog.getByLabel('我的跟读录音')).toBeVisible()
+  expect(await devices()).toEqual(['ended','ended'])
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('lingua-tabs',{detail:{current:'study',active:'study'}})))
+  await dialog.getByRole('button',{name:'重新录音'}).click()
+  await expect(stop).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(await devices()).toEqual(['ended','ended','ended'])
+  await expect.poll(()=>video.evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeLessThan(.1)
+  expect(assessments).toBe(1)
+})
+
+test('player can retry a refused media request without leaving the lesson',async({page},info)=>{
+  await register(page)
+  let deny=true
+  await page.route('**/api/v1/media/*/content',route=>{
+    const request=route.request()
+    if (deny && (request.resourceType()==='media' || request.headers().range)) {
+      return route.fulfill({status:401,json:{message:'测试播放器未携带登录状态'}})
+    }
+    return route.continue()
+  })
+  await uploadMedia(page,makeVideo(info),'playback-retry.mp4')
+  const warning=page.locator('.media-warning')
+  await expect(warning).toBeVisible()
+  const lesson=page.url()
+  await expect(page.getByRole('button',{name:'导入字幕'}).first()).toBeEnabled()
+  deny=false
+  await warning.getByRole('button',{name:'重试播放'}).click()
+  await expect(warning).toHaveCount(0)
+  await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(0)
+  expect(page.url()).toBe(lesson)
+})
+
+test('search bilingual cues, replay and shadow a favorite during review, recover missing plan media',async({page},info)=>{
+  await register(page)
+  await uploadMedia(page,makeVideo(info),'A new habit.mp4')
+  await page.getByRole('button',{name:'导入字幕'}).first().click()
+  await page.getByLabel('选择字幕文件',{exact:true}).setInputFiles({
+    name:'practice.srt',mimeType:'text/plain',
+    buffer:Buffer.from('1\n00:00:01,000 --> 00:00:03,000\nMake room for a new habit.\n给新习惯腾出时间。\n\n2\n00:00:03,500 --> 00:00:05,000\nWe can make room for a walk.\n可以腾出时间去散步。\n')
+  })
+  await page.getByRole('button',{name:'确认导入',exact:true}).click()
+  const row=page.locator('.caption-row').first()
+  await row.getByRole('button',{name:'收藏台词',exact:true}).click()
+  await expect(row.getByRole('button',{name:'取消收藏台词',exact:true})).toBeVisible()
+  await page.goto('/library?search=subtitle&q=make%20room%20for')
+  await expect(page.locator('.result-text mark')).toHaveText(['Make room for','make room for'])
+  await page.goto('/library?search=subtitle&q='+encodeURIComponent('新习惯'))
+  await expect(page.locator('.result-text mark')).toHaveText(['新习惯'])
+  await page.locator('.subtitle-result').click()
+  await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(1,1)
+  await page.goto('/review?add=LINE')
+  const picker=page.getByRole('dialog',{name:'从收藏加入复习'})
+  await picker.getByLabel('搜索可加入的收藏').fill('习惯')
+  await expect(picker.getByRole('checkbox',{name:/Make room/})).toBeVisible()
+  await picker.getByRole('checkbox',{name:/Make room/}).check()
+  await picker.getByRole('button',{name:'加入复习',exact:true}).click()
+  await page.getByRole('button',{name:/开始复习/}).click()
+  await page.getByRole('button',{name:/显示答案/}).click()
+  await expect(page.locator('.answer .source')).toContainText('A new habit.mp4')
+  await page.getByRole('button',{name:'跟读',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'台词跟读'})
+  await expect(dialog).toContainText('原句 2.0 秒')
+  await dialog.getByRole('button',{name:'听原声'}).click()
+  await expect.poll(()=>page.evaluate(()=>[...document.querySelectorAll('audio')].some(el=>el.currentTime>=.95&&!el.paused))).toBeTruthy()
+  await page.keyboard.press('3')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.session audio')).toHaveCount(0)
+  await page.locator('[data-rating=GOOD]').click()
+  await page.getByRole('button',{name:'查看今日进度'}).click()
+  await expect(page.getByText('今天共评分 1 次')).toBeVisible()
+  await page.getByRole('button',{name:'制定今日计划'}).click()
+  await page.getByRole('button',{name:'使用本地安排'}).click()
+  const task=page.locator('#daily-plan').getByRole('button',{name:/音视频练习/})
+  await expect(task).toBeVisible()
+  await page.route(/\/api\/v1\/videos\/\d+$/,r=>r.fulfill({status:404,json:{message:'素材已删除'}}),{times:1})
+  await task.click()
+  await page.getByRole('link',{name:/选择其他素材/}).click()
+  await expect(page).toHaveURL(/\/library$/)
 })
 
 test('video dictation mirrors keyboard fill-ins, grades each word and loops the selected cue', async ({page}, info) => {

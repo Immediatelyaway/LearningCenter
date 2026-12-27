@@ -330,7 +330,7 @@ test('desktop opens its guest workspace without a manual login and can return to
     }}})
   },identifier)
   await page.goto('/library')
-  await page.getByRole('dialog',{name:'快速设置',exact:true}).getByRole('button',{name:'跳过',exact:true}).click()
+  await page.getByRole('button',{name:'跳过快速设置',exact:true}).click()
   await expect(page.getByRole('heading',{name:'我的资料库',exact:true})).toBeVisible()
   const me = async () => (await (await page.request.get('/api/v1/users/me')).json()).data as {id:string;username:string}
   const guest = await me()

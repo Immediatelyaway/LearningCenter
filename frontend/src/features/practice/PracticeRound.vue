@@ -6,11 +6,9 @@ import { useNotices } from '../../stores/notices'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import { timestamp } from '../../app/format'
-import { api, errorText } from '../../api/http'
-import { desktopLocalMedia, openLocalMedia } from '../../app/localMedia'
+import { errorText } from '../../api/http'
 import { useMediaExcerpt } from '../../components/useMediaExcerpt'
 import { useSession } from '../../stores/session'
-import type { Video } from '../../types/model'
 import { pronunciationBusy, speak } from '../vocabulary/speech'
 import { isListeningMode, isPracticeAnswer, type PracticeQuestion } from './practiceQuestions'
 import PracticeAnswerSheet from './PracticeAnswerSheet.vue'
@@ -101,19 +99,7 @@ const listeningId=ref('')
 const listeningError=ref('')
 const speechRequest=shallowRef<AbortController>()
 const { audio, preview, audioLoading, readyToPlay, playExcerpt, stopAudio, prepareAudio, startAudio, limitAudio,
-  followPlayback, clearCutoff, audioError }=useMediaExcerpt(error=>{ listeningError.value=errorText(error) }, {
-  resolveUrl: async (id,signal)=>{
-    const source=await api<{url?:string | null;localFileKey?:string | null}>('/videos/'+id+'/playback',{signal})
-    if (!source.localFileKey) return source.url
-    if (!desktopLocalMedia || !session.user) throw new Error('请在保存该文件的桌面版中播放原声。')
-    const video=await api<Video>('/videos/'+id,{signal})
-    signal.throwIfAborted()
-    const url=await openLocalMedia(session.user.id,video,'playback')
-    if (!url) throw new Error('请打开来源资源，重新定位本地文件。')
-    return url
-  },
-  retryWithGesture:true,
-})
+  followPlayback, clearCutoff, audioError }=useMediaExcerpt(error=>{ listeningError.value=errorText(error) })
 
 function playingQuestion(id:string) {
   return listeningId.value===id && (!!speechRequest.value || audioLoading.value===id || preview.value?.key===id && !readyToPlay.value)

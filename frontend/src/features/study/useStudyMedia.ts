@@ -1,7 +1,6 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { api } from '../../api/http'
 import { desktopCover, desktopLocalMedia, openLocalMedia, readLocalCover } from '../../app/localMedia'
-import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
 import type { Video } from '../../types/model'
 import { readWaveform } from './waveform'
@@ -10,7 +9,8 @@ export type Playback = { url?: string; coverUrl?: string; downloadUrl?: string; 
 
 export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () => void) {
   const session = useSession()
-  const notices = useNotices()
+  const playbackProblem = ref('')
+  const retryPosition = ref<number>()
   let generation = 0
   const media = ref<Playback>()
   const locatingLocal = ref(false)
@@ -57,14 +57,31 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
     media.value={...media.value,url:temporarySource}
     localHint.value='已在当前页面关联，源文件不会上传。'
   }
-  function playbackFailed() {
+  function playbackFailed(event:Event) {
+    const element=event.currentTarget as HTMLMediaElement
+    if (!element.isConnected || element.error?.code===1) return
     stopListening()
     if (video.value?.localFileKey && media.value) {
       const streaming = media.value.url?.endsWith('/index.m3u8')
       media.value={...media.value,url:undefined}
       if (streaming) { void resolveLocalSource('compatiblePlayback'); return }
       localHint.value='本机无法读取或播放此文件。请确认文件位置和媒体格式。'
-    } else notices.show('浏览器无法打开媒体。',true)
+    } else {
+      playbackProblem.value=element.error?.code===2 ? '网络连接中断，请检查连接后重试。'
+        : element.error?.code===3 ? '浏览器无法解码这段媒体，请尝试其他浏览器或转换格式。'
+        : '当前播放器无法打开媒体。请检查登录状态，或换用其他浏览器。'
+    }
+  }
+  function retryPlayback(element:HTMLMediaElement,position:number) {
+    if (!playbackProblem.value) return
+    retryPosition.value=position>0?position:undefined
+    playbackProblem.value=''
+    element.load()
+    void element.play().catch((error:unknown)=>{
+      if (element.isConnected && !element.error && !(error instanceof DOMException && error.name==='AbortError')) {
+        playbackProblem.value='未能开始播放，请检查浏览器的媒体权限后重试。'
+      }
+    })
   }
   const waveformLoading = ref(false)
   const waveformError = ref('')
@@ -93,6 +110,8 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
 
   function resetSource() {
     ++generation
+    playbackProblem.value=''
+    retryPosition.value=undefined
     localHint.value = ''
     locatingLocal.value = false
     releaseSource()
@@ -102,7 +121,7 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
 
   onBeforeUnmount(resetSource)
   return {
-    media, localHint, locatingLocal, resolveLocalSource, chooseSource, playbackFailed,
+    media, localHint, locatingLocal, resolveLocalSource, chooseSource, playbackFailed, playbackProblem, retryPosition, retryPlayback,
     waveformLoading, waveformError, waveformAttempt, resetSource,
   }
 }

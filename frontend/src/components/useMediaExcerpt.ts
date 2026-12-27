@@ -1,12 +1,29 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { api } from '../api/http'
+import { desktopLocalMedia, openLocalMedia } from '../app/localMedia'
+import { useSession } from '../stores/session'
+import type { Video } from '../types/model'
 
 interface Excerpt { key: string; videoId: string; startMs: number; endMs: number }
 
-export function useMediaExcerpt(onError: (error: unknown) => void, options?: {
-  resolveUrl: (videoId:string, signal:AbortSignal) => Promise<string | undefined | null>
-  retryWithGesture?: boolean
-}) {
+export function canPlayExcerpt(item:{playable:boolean;localPlayable?:boolean}) {
+  return item.playable || (!!item.localPlayable && desktopLocalMedia)
+}
+
+export function useMediaExcerpt(onError: (error: unknown) => void) {
+  const session=useSession()
+  async function resolveUrl(id:string,signal:AbortSignal) {
+    const source=await api<{url?:string | null;localFileKey?:string | null}>('/videos/'+id+'/playback',{signal})
+    if (!source.localFileKey || source.url) return source.url
+    const account=session.user?.id
+    if (!desktopLocalMedia || !account) throw new Error('请在保存该文件的桌面版中播放原声。')
+    const video=await api<Video>('/videos/'+id,{signal})
+    signal.throwIfAborted()
+    if (account!==session.user?.id || video.localFileKey!==source.localFileKey) throw new Error('文件关联已变更，请重新打开。')
+    const url=await openLocalMedia(account,video,'playback')
+    if (!url) throw new Error('请打开来源资源，重新定位本地文件。')
+    return url
+  }
   const audio = ref<HTMLAudioElement>()
   const preview = ref<{ key: string; url: string; start: number; end: number }>()
   const audioLoading = ref('')
@@ -40,8 +57,7 @@ export function useMediaExcerpt(onError: (error: unknown) => void, options?: {
     request = pending
     audioLoading.value = key
     try {
-      const url = options ? await options.resolveUrl(videoId,pending.signal)
-        : (await api<{ url: string | null }>('/videos/' + videoId + '/playback', { signal: pending.signal })).url
+      const url = await resolveUrl(videoId,pending.signal)
       if (pending.signal.aborted) return
       if (!url) throw new Error('该视频的原声暂不可用')
       preview.value = { key, url, start: startMs / 1000, end: endMs / 1000 }
@@ -71,7 +87,7 @@ export function useMediaExcerpt(onError: (error: unknown) => void, options?: {
     try { await element.play() }
     catch (error) {
       if (preview.value === item) {
-        if (options?.retryWithGesture && error instanceof DOMException && error.name==='NotAllowedError') {
+        if (error instanceof DOMException && error.name==='NotAllowedError') {
           readyToPlay.value = true
           return
         }

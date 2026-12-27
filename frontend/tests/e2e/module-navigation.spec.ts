@@ -15,7 +15,7 @@ test('module rails show paired menus and the plan menu refreshes after saving',a
   const sidebar=page.getByRole('complementary',{name:'资源导航',exact:true})
   const links=rail.locator('a[aria-label]')
   expect(await links.evaluateAll(items=>items.map(item=>item.getAttribute('aria-label')))).toEqual([
-    '映语资料库','学习计划','自我检测','词典','智能体','任务中心','设置',
+    '映语资料库','学习计划','自我检测','智能体','任务中心','设置',
   ])
   await expect(rail.locator('.bottom').getByRole('link',{name:'任务中心',exact:true})).toBeVisible()
   await expect(sidebar.getByText('映语',{exact:true})).toBeVisible()
@@ -24,7 +24,9 @@ test('module rails show paired menus and the plan menu refreshes after saving',a
   await expect(sidebar.getByRole('link',{name:'新建文件夹',exact:true})).toHaveCount(0)
   await page.getByRole('button',{name:'新建或添加'}).click()
   await expect(page.getByRole('main').getByRole('button',{name:'新建文件夹',exact:true})).toBeVisible()
-  await rail.getByRole('link',{name:'词典',exact:true}).click()
+  await sidebar.getByRole('link',{name:'今日复习',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'今日复习',exact:true})).toBeVisible()
+  await sidebar.getByRole('link',{name:'公共词库',exact:true}).click()
   await expect(sidebar.getByRole('link',{name:'公共词库',exact:true})).toHaveAttribute('aria-current','page')
   await expect(sidebar.getByRole('link',{name:'个人单词本',exact:true})).toHaveCount(0)
   await rail.getByRole('link',{name:'映语资料库',exact:true}).click()
