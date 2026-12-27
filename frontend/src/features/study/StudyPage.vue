@@ -1732,7 +1732,7 @@ function highlight(text: string) {
         </template>
       </div>
     </div>
-    <UiDialog v-model="timelineOpen" title="字幕时间轴" wide :busy="timelineSaving">
+    <UiDialog v-model="timelineOpen" title="字幕时间轴" size="xl" :busy="timelineSaving">
       <div v-if="totalTime" class="dialog-timeline">
         <div v-if="media?.url && isAudio" class="timeline-audio">
           <audio ref="timelinePlayer" :src="media.url" controls preload="metadata" aria-label="字幕时间轴音频"
@@ -1890,7 +1890,8 @@ function highlight(text: string) {
         </template>
       </div>
     </UiDialog>
-    <UiDialog :model-value="aiOpen" @update:model-value="!$event && closeRecognition()" :title="discardClip ? '丢弃未提交的音频？' : replaceTrack ? '覆盖现有字幕？' : onlineOnly ? '在线识别' : '字幕识别'" :busy="recognitionPending">
+    <UiDialog :model-value="aiOpen" @update:model-value="!$event && closeRecognition()" :title="discardClip ? '丢弃未提交的音频？' : replaceTrack ? '覆盖现有字幕？' : onlineOnly ? '在线识别' : '字幕识别'" :busy="recognitionPending"
+      :size="discardClip || replaceTrack || !caps?.available ? 'md' : onlineOnly || rangeMode==='custom' ? 'xl' : 'lg'">
       <div v-if="discardClip" class="form-stack">
         <p>关闭后需要重新采集这段声音。</p>
         <div class="dialog-footer">
@@ -1911,7 +1912,7 @@ function highlight(text: string) {
       <div v-else-if="capsError" class="form-stack"><p class="error-text">无法读取识别配置。</p><UiButton @click="openAi">重试</UiButton></div>
       <p v-else-if="!caps" class="muted">正在读取识别配置…</p>
       <template v-else-if="!caps.available"><p class="muted">当前部署尚未启用字幕识别。已持有的字幕可直接导入。</p><div class="dialog-footer"><UiButton variant="primary" @click="aiOpen=false;importOpen=true">导入字幕</UiButton></div></template>
-      <form v-else class="form-stack" :class="{ 'online-recognition':onlineOnly }" @submit.prevent="recognize()">
+      <form v-else class="form-stack recognition-dialog" :class="{ 'online-recognition':onlineOnly }" @submit.prevent="recognize()">
         <OnlineAudioInput v-if="onlineOnly && video?.online && aiOpen" :key="video.id" :id="video.id"
           :url="video.online.url" :busy="recognitionPending" v-model="tabClip" v-model:start="recognitionStart" />
         <div class="recognition-form" :class="{ 'recognition-form-columns':rangeMode==='custom' }">
@@ -2039,8 +2040,10 @@ function highlight(text: string) {
 .audio-unavailable { padding:18px 12px; color:var(--muted); }
 .audio-unavailable a { color:var(--accent-ink); margin-inline-start:6px; }
 .timeline-audio audio { width:100%; }
-.dialog-timeline { display:grid; gap:10px; }
+.dialog-timeline { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
 .dialog-timeline .section-heading { flex-wrap:wrap; gap:8px; }
+.dialog-timeline .section-heading strong { overflow-wrap:anywhere; }
+.dialog-timeline .heading-actions { flex-wrap:wrap; }
 .dialog-timeline .section-heading small { margin-left:8px; }
 .timeline-video { position:relative; background:#101114; border-radius:8px; overflow:hidden; }
 .timeline-video video { display:block; width:100%; height:min(41vh,390px); object-fit:contain; }
@@ -2069,15 +2072,14 @@ function highlight(text: string) {
 .word-sense-preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .dialog-recognition-status { margin:0; font-size:.98rem; }
 .recognition-settings,.recognition-range { min-width:0; }
-.online-recognition { grid-template-columns:minmax(0,1fr); align-items:start }
-.online-recognition > .recognition-form { min-width:0 }
+.recognition-dialog { align-items:start }
+.recognition-dialog > .recognition-form { min-width:0 }
 .online-recognition > :is(.error-text,.dialog-footer) { grid-column:1 / -1 }
-.online-recognition > .dialog-footer {
+.recognition-dialog > .dialog-footer {
   position:sticky; bottom:calc(-1 * var(--dialog-pad)); margin:0; padding:12px 0;
   border-top:1px solid var(--border); background:var(--surface); z-index:2;
 }
 @media(min-width:820px) {
-  :global(.dialog-card:has(.online-recognition)) { width:min(890px,calc(100% - 32px)) }
   .online-recognition { grid-template-columns:minmax(0,1.08fr) minmax(0,1fr); column-gap:24px }
 }
 .recognition-range { align-content:start; border-top:1px solid var(--border); padding-top:14px; }
@@ -2085,7 +2087,6 @@ function highlight(text: string) {
 .recognition-range > p { font-size:.84rem; }
 .recognition-form-columns { display:grid; gap:16px; }
 @media (min-width:760px) {
-  :global(.dialog-card:has(.recognition-form-columns)) { width:min(1020px,calc(100% - 32px)); }
   .recognition-form-columns { grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:20px; align-items:start; }
   .recognition-range { border-top:0; padding-top:0; border-left:1px solid var(--border); padding-left:20px; }
   .recognition-range :deep(.clip-preview-frame) { height:clamp(160px,30vh,300px); }

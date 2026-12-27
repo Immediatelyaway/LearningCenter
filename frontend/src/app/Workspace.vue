@@ -222,6 +222,7 @@ onUnmounted(() => { mobile.removeEventListener('change', updateSidebar); tasks.d
         </button>
       </div>
       <div v-if="avatarOpen" class="avatar-pop">
+        <div v-if="embedded" class="phone-entry" @click="avatarOpen=false"><DesktopNavigation /></div>
         <RouterLink class="phone-entry" :to="taskLink" @click="avatarOpen=false"><Activity :size="16"/>任务中心{{ ongoing ? ' · '+ongoing : '' }}</RouterLink>
         <RouterLink class="phone-entry" to="/settings/profile" @click="avatarOpen=false"><Settings2 :size="16"/>设置</RouterLink>
         <strong>{{ session.user?.nickname || session.user?.username }}</strong>

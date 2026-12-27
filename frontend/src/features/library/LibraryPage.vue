@@ -2,7 +2,7 @@
 import { openInTab, windowsDesktop } from '../../app/windowsDesktop'
 import { lite } from '../../app/edition'
 import { useForeground } from '../../app/useForeground'
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Captions, ChevronRight, ListChecks, Columns3, Download, ImagePlus, FolderOpen, Search, SlidersHorizontal, Tag as TagIcon, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, errorText, query } from '../../api/http'
@@ -110,6 +110,7 @@ const folderColor = ref('')
 const folderSaving = ref(false)
 const folderName = ref('')
 const detailsOpen = ref(false)
+const detailsFormId = useId()
 const savingDetails = ref(false)
 const videoDetail = ref<Video>()
 const videoTags = ref<string[]>([])
@@ -589,7 +590,7 @@ function openFilePicker(event: KeyboardEvent) {
       </form>
     </UiDialog>
     <LibraryUploadDialog v-model="batch" v-model:saving="saving" />
-    <UiDialog v-model="filterOpen" title="筛选资料库"><div class="form-stack">
+    <UiDialog v-model="filterOpen" title="筛选资料库" :size="searchType==='video'?'lg':'md'"><div class="form-stack">
       <label class="inline-field"><input v-model="allLibrary" type="checkbox" /> 搜索整个资料库</label>
       <label v-if="searchType==='subtitle'">字幕语言<UiSelect v-model="language"><option value="BOTH">原文和译文</option><option value="LEARNING">仅原文</option><option value="NATIVE">仅译文</option></UiSelect></label>
       <template v-else><div class="form-columns"><label>媒体状态<UiSelect v-model="mediaState"><option value="">全部</option><option v-for="(label,key) in mediaStatus" :key="key" :value="key">{{ label }}</option></UiSelect></label><label>字幕状态<UiSelect v-model="subtitleState"><option value="">全部</option><option v-for="(label,key) in subtitleStatus" :key="key" :value="key">{{ label }}</option></UiSelect></label></div>
@@ -599,8 +600,13 @@ function openFilePicker(event: KeyboardEvent) {
       <div class="form-columns"><label>更新日期从<input v-model="updatedFrom" :max="updatedTo || undefined" type="date" /></label><label>更新日期至<input v-model="updatedTo" :min="updatedFrom || undefined" type="date" /></label></div></template>
       <label v-if="library.tags.length && searchType==='video'">标签匹配<UiSelect v-model="tagMatch"><option value="ANY">任意匹配</option><option value="ALL">全部匹配</option></UiSelect></label>
       <div class="tag-list"><label v-for="tag in library.tags" :key="tag.id" class="inline-field"><input v-model="tagIds" type="checkbox" :value="tag.id" /> <button type="button" class="tag" :style="{'--tag-color':tag.color}" @click.prevent="openTag(tag)">{{ tag.name }}</button></label></div>
-      <div class="dialog-footer"><UiButton @click="openTag()"><TagIcon :size="15" /> 新建标签</UiButton><UiButton @click="clearFilters">清空</UiButton><UiButton variant="primary" @click="filterOpen=false">完成</UiButton></div>
-    </div></UiDialog>
+    </div>
+      <template #footer>
+        <UiButton style="margin-right:auto" @click="openTag()"><TagIcon :size="15" /> 新建标签</UiButton>
+        <UiButton @click="clearFilters">清空</UiButton>
+        <UiButton variant="primary" @click="filterOpen=false">完成</UiButton>
+      </template>
+    </UiDialog>
     <UiDialog v-model="tagOpen" :title="tagEdit ? '编辑标签' : '新建标签'"><form class="form-stack" @submit.prevent="saveTag"><label>名称<input v-model.trim="tagName" required maxlength="60" /></label><label>颜色<input v-model="tagColor" type="color" /></label><div class="dialog-footer"><UiButton v-if="tagEdit" variant="danger" @click="deleteTag">删除标签</UiButton><UiButton variant="primary" type="submit">保存</UiButton></div></form></UiDialog>
     <UiDialog v-model="detailOptionsOpen" title="详细视图列">
       <form class="form-stack" @submit.prevent="applyColumnOptions">
@@ -616,29 +622,34 @@ function openFilePicker(event: KeyboardEvent) {
         <div class="dialog-footer"><UiButton @click="openTag()">新建标签</UiButton><UiButton type="submit" variant="primary" :disabled="!bulkTags.length">应用</UiButton></div>
       </form>
     </UiDialog>
-    <UiDialog v-model="detailsOpen" :title="videoDetail?.mediaKind==='AUDIO' ? '音频详情' : '视频详情'" :busy="savingDetails"><form v-if="videoDetail" class="form-stack" @submit.prevent="saveVideoDetails">
-      <div v-if="videoDetail.mediaKind!=='AUDIO'" class="cover-option">
-        <MediaThumbnail class="cover-preview" :item="videoDetail" :preview="coverPreview" alt="视频封面预览" :size="23" />
-        <label class="ui-button default" tabindex="0" @keydown.enter.prevent="openFilePicker" @keydown.space.prevent="openFilePicker"><ImagePlus :size="16" /> 更换封面<input type="file" class="sr-only" accept="image/png,image/jpeg" aria-label="选择封面图片" @change="chooseCover" /></label>
-        <UiButton v-if="coverFile" variant="ghost" @click="resetCover">撤销</UiButton>
-      </div>
-      <label>{{ videoDetail.mediaKind==='AUDIO' ? '音频名称' : '视频名称' }}<input v-model.trim="videoDetail.title" required maxlength="200" /></label>
-      <label>备注<textarea v-model="videoDetail.note" rows="4" maxlength="15000" /></label>
-      <details>
-        <summary>文件信息</summary>
-        <dl class="detail-grid">
-          <template v-if="videoDetail.online"><dt>在线来源</dt><dd><a :href="videoDetail.online.url" target="_blank" rel="noopener noreferrer">{{ videoDetail.online.platform }} ↗</a></dd></template>
-          <template v-if="!videoDetail.online || videoDetail.localFileKey">
-            <dt>原文件</dt><dd>{{ videoDetail.originalFilename }}</dd><dt>文件大小</dt><dd>{{ fileSize(videoDetail.sizeBytes) }}</dd>
-            <template v-if="videoDetail.mediaKind!=='AUDIO'"><dt>分辨率</dt><dd>{{ videoDetail.width && videoDetail.height ? videoDetail.width + ' × ' + videoDetail.height : '—' }}</dd></template>
-          </template>
-        </dl>
-      </details>
-      <div class="tag-list"><label v-for="tag in library.tags" :key="tag.id" class="inline-field"><input v-model="videoTags" type="checkbox" :value="tag.id" />{{ tag.name }}</label></div>
-      <div class="dialog-footer"><UiButton :disabled="savingDetails" @click="openTag()">新建标签</UiButton><UiButton type="submit" variant="primary" :disabled="savingDetails">保存</UiButton></div>
-    </form></UiDialog>
+    <UiDialog v-model="detailsOpen" size="lg" :title="videoDetail?.mediaKind==='AUDIO' ? '音频详情' : '视频详情'" :busy="savingDetails">
+      <form v-if="videoDetail" :id="detailsFormId" class="form-stack media-information" @submit.prevent="saveVideoDetails">
+        <div v-if="videoDetail.mediaKind!=='AUDIO'" class="cover-option">
+          <MediaThumbnail class="cover-preview" :item="videoDetail" :preview="coverPreview" alt="视频封面预览" :size="23" />
+          <label class="ui-button default" tabindex="0" @keydown.enter.prevent="openFilePicker" @keydown.space.prevent="openFilePicker"><ImagePlus :size="16" /> 更换封面<input type="file" class="sr-only" accept="image/png,image/jpeg" aria-label="选择封面图片" @change="chooseCover" /></label>
+          <UiButton v-if="coverFile" variant="ghost" @click="resetCover">撤销</UiButton>
+        </div>
+        <label>{{ videoDetail.mediaKind==='AUDIO' ? '音频名称' : '视频名称' }}<input v-model.trim="videoDetail.title" required maxlength="200" /></label>
+        <label>备注<textarea v-model="videoDetail.note" rows="4" maxlength="15000" /></label>
+        <details>
+          <summary>文件信息</summary>
+          <dl class="detail-grid">
+            <template v-if="videoDetail.online"><dt>在线来源</dt><dd><a :href="videoDetail.online.url" target="_blank" rel="noopener noreferrer">{{ videoDetail.online.platform }} ↗</a></dd></template>
+            <template v-if="!videoDetail.online || videoDetail.localFileKey">
+              <dt>原文件</dt><dd>{{ videoDetail.originalFilename }}</dd><dt>文件大小</dt><dd>{{ fileSize(videoDetail.sizeBytes) }}</dd>
+              <template v-if="videoDetail.mediaKind!=='AUDIO'"><dt>分辨率</dt><dd>{{ videoDetail.width && videoDetail.height ? videoDetail.width + ' × ' + videoDetail.height : '—' }}</dd></template>
+            </template>
+          </dl>
+        </details>
+        <div class="tag-list"><label v-for="tag in library.tags" :key="tag.id" class="inline-field"><input v-model="videoTags" type="checkbox" :value="tag.id" />{{ tag.name }}</label></div>
+      </form>
+      <template #footer v-if="videoDetail">
+        <UiButton :disabled="savingDetails" @click="openTag()">新建标签</UiButton>
+        <UiButton type="submit" :form="detailsFormId" variant="primary" :disabled="savingDetails">保存</UiButton>
+      </template>
+    </UiDialog>
     <UiDialog v-model="moveOpen" title="移动到文件夹"><form class="form-stack" @submit.prevent="applyMove"><label>目标文件夹<UiSelect v-model="moveTo" required><option :value="library.tree.rootId">我的资料库</option><option v-for="folder in library.tree.items.filter(item=>item.id!==library.tree.rootId)" :key="folder.id" :value="folder.id">{{ folderPath(folder.id).slice(1).map(item=>item.name).join(' / ') }}</option></UiSelect></label><div class="dialog-footer"><UiButton type="submit" variant="primary">移动</UiButton></div></form></UiDialog>
-    <UiDialog v-model="confirmOpen" :title="permanent ? '永久删除' : '移入回收站'"
+    <UiDialog v-model="confirmOpen" size="sm" :title="permanent ? '永久删除' : '移入回收站'"
       :description="permanent ? '删除后无法恢复。' : '之后可以从回收站恢复。'">
       <p>已选择 {{ confirmItems.length }} 项</p>
       <template #footer>
@@ -691,6 +702,8 @@ function openFilePicker(event: KeyboardEvent) {
   background: var(--surface);
   box-shadow: var(--shadow);
 }
+.media-information .inline-field { overflow-wrap:anywhere; }
+.media-information textarea { min-height:6em; }
 .cover-option { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .cover-preview { width: 88px; aspect-ratio: 16 / 10; border-radius: 7px; }
 </style>

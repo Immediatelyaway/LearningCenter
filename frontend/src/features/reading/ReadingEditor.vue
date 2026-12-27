@@ -332,8 +332,19 @@ onBeforeUnmount(()=>editor.value?.destroy())
     <UiDialog v-model="link" title="编辑链接"><input style="width:100%" v-model="href" aria-label="链接地址" placeholder="https:// 或 mailto:，留空移除链接" @keydown.enter.prevent="saveLink" />
       <template #footer><UiButton @click="link=false">取消</UiButton><UiButton variant="primary" :disabled="!!href.trim() && !/^(https?:\/\/|mailto:)/i.test(href.trim())" @click="saveLink">应用</UiButton></template>
     </UiDialog>
-    <UiDialog v-model="help" title="快捷键与 Markdown">
-      <dl class="reading-tips"><dt>插入内容块</dt><dd>在空段输入 /，用方向键选择，回车插入，Esc 关闭</dd><dt>段落操作</dt><dd>点击正文左侧的六点按钮，可移动、插入或合并段落</dd><dt>标题</dt><dd># 到 ###### 后加空格</dd><dt>列表与引用</dt><dd>-、1. 或 &gt; 后加空格</dd><dt>文字样式</dt><dd>**粗体**　*斜体*　==高亮==</dd><dt>行内公式</dt><dd>$x^2$　点击公式可继续编辑</dd><dt>加粗、斜体、下划线</dt><dd>⌘ / Ctrl + B、I、U</dd><dt>公式编辑器</dt><dd>⌘ / Ctrl + Shift + M</dd><dt>查找和替换</dt><dd>⌘ / Ctrl + H</dd><dt>保存</dt><dd>⌘ / Ctrl + S</dd></dl>
+    <UiDialog v-model="help" title="快捷键与 Markdown" size="lg">
+      <dl class="reading-tips">
+        <dt>插入内容块</dt><dd>在空段输入 <kbd>/</kbd>，用方向键选择，回车插入，<kbd>Esc</kbd> 关闭</dd>
+        <dt>段落操作</dt><dd>点击正文左侧的六点按钮，可移动、插入或合并段落</dd>
+        <dt>标题</dt><dd><code>#</code> 到 <code>######</code> 后加空格</dd>
+        <dt>列表与引用</dt><dd><code>-</code>、<code>1.</code> 或 <code>&gt;</code> 后加空格</dd>
+        <dt>文字样式</dt><dd><code>**粗体**</code>　<code>*斜体*</code>　<code>==高亮==</code></dd>
+        <dt>行内公式</dt><dd><code>$x^2$</code>　点击公式可继续编辑</dd>
+        <dt class="shortcut-group">加粗、斜体、下划线</dt><dd><kbd>⌘ / Ctrl</kbd> + <kbd>B</kbd>、<kbd>I</kbd>、<kbd>U</kbd></dd>
+        <dt>公式编辑器</dt><dd><kbd>⌘ / Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd></dd>
+        <dt>查找和替换</dt><dd><kbd>⌘ / Ctrl</kbd> + <kbd>H</kbd></dd>
+        <dt>保存</dt><dd><kbd>⌘ / Ctrl</kbd> + <kbd>S</kbd></dd>
+      </dl>
     </UiDialog>
   </div>
 </template>
@@ -359,13 +370,28 @@ onBeforeUnmount(()=>editor.value?.destroy())
 .editor-container :deep(.ProseMirror){min-height:60vh;outline:none;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;padding-bottom:18vh}
 .editor-container :deep(.selectedCell){outline:2px solid var(--reading-link);outline-offset:-2px;background:var(--accent-wash)}
 .editor-container :deep(.is-editor-empty:first-child:before){content:attr(data-placeholder);color:var(--ink-secondary);pointer-events:none;float:left;height:0}
-.equation-body,.reading-tips{display:grid;gap:12px}
-.equation-body textarea{font:15px/1.55 ui-monospace,monospace}
+.equation-body,.reading-tips{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.equation-body textarea{font:15px/1.55 ui-monospace,monospace;min-width:0;resize:vertical}
 .equation-options{display:flex;gap:5px;flex-wrap:wrap}
 .equation-options button,.equation-result{background:var(--soft)}
-.equation-result{padding:22px 14px;border-radius:10px;text-align:center;font-size:1.3rem;overflow:auto;min-height:80px}
-.reading-tips{grid-template-columns:auto 1fr;font-size:.92rem}
-.reading-tips dd{color:var(--muted)}
+.equation-result{padding:22px 14px;border-radius:10px;text-align:center;font-size:1.3rem;overflow:auto;min-height:80px;max-height:36dvh}
+.equation-result :deep(.katex-display){min-width:max-content;margin-block:.35em}
+.reading-tips{grid-template-columns:auto minmax(0,1fr);font-size:.92rem;line-height:1.65;column-gap:24px;margin:0}
+.reading-tips dt{font-weight:600}
+.reading-tips dd{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.reading-tips :is(kbd,code){display:inline-block;background:var(--soft);color:var(--text);padding:1px 6px;border-radius:5px;font-size:.91em}
+.reading-tips kbd{font-family:inherit;border:1px solid var(--border)}
+.reading-tips .shortcut-group,.reading-tips .shortcut-group + dd{padding-top:12px;border-top:1px solid var(--border)}
+@media(max-width:540px){
+  .reading-tips{grid-template-columns:minmax(0,1fr);gap:4px}
+  .reading-tips dd{margin-bottom:8px}
+  .reading-tips .shortcut-group + dd{padding-top:0;border:0}
+}
+@media(prefers-reduced-motion:no-preference){
+  .writing-bar button,.selection-tools button,.equation-options button{transition:background-color 120ms ease,color 120ms ease}
+  .writing-bar{animation:tools-in 120ms ease-out}
+  @keyframes tools-in{from{opacity:0}}
+}
 .writing-bar .toggle-bar{display:none}
 @container writing (max-width:690px){
   .writing-bar{padding:5px 7px;max-height:35dvh}

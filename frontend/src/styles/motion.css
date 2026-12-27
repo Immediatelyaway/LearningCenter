@@ -1,0 +1,35 @@
+/* Keep geometry stable for popper placement, canvas hit testing and sticky footers. */
+@keyframes ui-fade-in {
+  from { opacity:0 }
+  to { opacity:1 }
+}
+@keyframes ui-menu-in {
+  from { opacity:0; translate:0 -3px }
+  to { opacity:1; translate:0 0 }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  .dialog-backdrop,.mobile-sidebar-backdrop { animation:ui-fade-in 140ms ease-out }
+  .dialog-card { animation:ui-fade-in 160ms ease-out }
+  .main-view > .page { animation:ui-fade-in 130ms ease-out }
+  :is(.select-menu,.actions-popup,.sidebar-folder-menu,.context-menu,.avatar-pop,.word-popover) {
+    animation:ui-menu-in 135ms cubic-bezier(.2,.7,.2,1);
+  }
+  :is(.rail-link,.page-tab,.tab-add,.tab-close,.side-link,.side-tree-item,
+      .select-trigger,.select-option,.segmented button,.context-menu button,
+      .actions-popup > [role=menuitem],.avatar-pop a,.avatar-pop button) {
+    transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease;
+  }
+  .select-trigger > svg:last-child { transition:rotate 140ms ease-out }
+  .select-trigger[data-state=open] > svg:last-child { rotate:180deg }
+  .toast-enter-active { transition:opacity 160ms ease,translate 180ms ease-out }
+  .toast-leave-active { transition:opacity 110ms ease-in,translate 110ms ease-in }
+  .toast-enter-from,.toast-leave-to { opacity:0; translate:0 6px }
+  .toast-move { transition:transform 160ms ease-out }
+}
+@media (max-width:880px) and (prefers-reduced-motion:no-preference) {
+  .resource-sidebar:not(.sidebar-resizing) { transition:width 180ms ease,padding-inline 180ms ease,visibility 180ms }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ui-button,.icon-button { transition:none }
+}

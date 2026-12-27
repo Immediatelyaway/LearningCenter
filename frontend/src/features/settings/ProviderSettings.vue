@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { lite, embedded } from '../../app/edition'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { BarChart3, Bot, Captions, Languages, Laptop, Link2, Mic, Plus, Eye, EyeOff, Trash2 } from 'lucide-vue-next'
 import { api } from '../../api/http'
@@ -73,6 +73,7 @@ const bindings = ref<Record<string,string>>({})
 const bindingsLoaded = ref(false)
 const bindingSaving = ref(false)
 const modelOpen = ref(false)
+const modelFormId = useId()
 const modelSaving = ref(false)
 const modelForm = ref<Model>({id:'',modelIdentifier:'',displayName:'',enabled:true,capabilities:['TEXT']})
 const confirm = ref('')
@@ -501,8 +502,8 @@ onMounted(()=>{
       </section>
     </div>
   </div>
-  <UiDialog v-model="modelOpen" :busy="modelSaving" :title="modelForm.id ? '编辑模型' : localProvider ? '添加本地模型' : '添加模型'">
-    <form class="form-stack" @submit.prevent="saveModel">
+  <UiDialog v-model="modelOpen" size="lg" :busy="modelSaving" :title="modelForm.id ? '编辑模型' : localProvider ? '添加本地模型' : '添加模型'">
+    <form :id="modelFormId" class="form-stack model-form" @submit.prevent="saveModel">
       <label v-if="discovered.length && !modelForm.id">已读取的模型<UiSelect :model-value="modelForm.modelIdentifier" @update:model-value="modelForm.modelIdentifier=$event || ''">
         <option value="">手动填写</option>
         <option v-for="model in discovered" :key="model.modelIdentifier" :value="model.modelIdentifier">{{ model.displayName }}</option>
@@ -520,11 +521,11 @@ onMounted(()=>{
       <div class="tag-list"><label v-for="(label,key) in capabilityLabels" :key="key" class="inline-field"><input v-model="modelForm.capabilities" type="checkbox" :value="key" />{{ label }}</label></div>
       <small v-if="modelForm.capabilities.includes('ASR')">语音模型需要支持带分段时间戳的接口。OpenAI 可使用 whisper-1。</small>
       <label class="inline-field"><input v-model="modelForm.enabled" type="checkbox" /> 启用模型</label>
-      <div class="dialog-footer">
-        <UiButton v-if="modelForm.id" variant="danger" :disabled="modelSaving" @click="removeModel">删除模型</UiButton>
-        <UiButton variant="primary" :disabled="modelSaving" type="submit">保存模型</UiButton>
-      </div>
     </form>
+    <template #footer>
+      <UiButton v-if="modelForm.id" variant="danger" :disabled="modelSaving" @click="removeModel">删除模型</UiButton>
+      <UiButton variant="primary" :disabled="modelSaving" type="submit" :form="modelFormId">保存模型</UiButton>
+    </template>
   </UiDialog>
   <UiDialog :model-value="!!confirm" :title="confirm==='key'?'清除 API Key':'删除供应商'" @update:model-value="!$event && (confirm='')"><p>{{ confirm==='key'?'继续后需要重新输入密钥才能调用此供应商。':'该供应商的模型及用途绑定会同时移除。' }}</p><div class="dialog-footer"><UiButton @click="confirm=''">取消</UiButton><UiButton variant="danger" @click="applyConfirm">确认</UiButton></div></UiDialog>
 </template>
@@ -541,8 +542,13 @@ onMounted(()=>{
 .setup-steps span { color:var(--accent-ink); background:var(--accent-wash); border-radius:5px; font-size:.75rem; padding:2px 5px; align-self:center; font-weight:650; }
 .setup-steps strong { font-size:.9rem; }
 .setup-steps small { grid-column:2; font-size:.8rem; color:var(--muted); }
+.model-form .tag-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:6px 12px; }
+.model-form .inline-field { cursor:pointer; min-height:30px; }
 .role-picks { display:flex; flex-wrap:wrap; gap:6px; }
 .role-picks button { border:1px solid var(--border); border-radius:7px; padding:7px 10px; font-size:.84rem; }
+@media(prefers-reduced-motion:no-preference) {
+  .role-picks button { transition:color .13s,background-color .13s,border-color .13s; }
+}
 .setup-steps button:hover,.role-picks button:hover { background:var(--hover); }
 .role-picks [aria-pressed=true] { background:var(--accent-wash); color:var(--accent-ink); border-color:var(--accent-ink); }
 

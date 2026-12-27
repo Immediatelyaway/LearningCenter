@@ -183,4 +183,9 @@ defineExpose({
 .tools-outline button.major { font-weight:650; }
 .tools-outline button span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
 .tools-outline mark { background:#fbe89c; color:#503807; }
+@media(prefers-reduced-motion:no-preference){
+  .reader-tools > nav > button[aria-pressed=true]::after{animation:tool-tab-in 140ms ease-out}
+  .reader-tools > nav > button,.outline-target,.outline-fold{transition:color 120ms ease,background-color 120ms ease}
+  @keyframes tool-tab-in{from{opacity:0;transform:scaleX(.5)}}
+}
 </style>

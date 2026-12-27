@@ -155,6 +155,43 @@ test('focus, width, scrolling, phone and tablet toolbars',async({page})=>{
   expect(await page.locator('.reading-editor').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
 })
 
+test('reader dialogs respect motion preferences, available height and keyboard focus',async({page})=>{
+  await page.setViewportSize({width:1280,height:820})
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await fixture(page)
+  const trigger=button(page,'导出文档')
+  const modal=page.getByRole('dialog',{name:'导出文档'})
+  await trigger.click()
+  await expect(modal).toBeVisible()
+  expect((await modal.boundingBox())!.width).toBeGreaterThan(720)
+  await expect(modal).not.toHaveCSS('animation-name','none')
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await trigger.press('Enter')
+  await expect(modal).toHaveCSS('animation-name','none')
+  for(const [width,height] of [[620,276],[320,420],[390,700]]){
+    await page.setViewportSize({width,height})
+    const area=modal.locator('.dialog-body')
+    expect(await area.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(modal.getByRole('button',{name:'关闭',exact:true})).toBeInViewport({ratio:1})
+    await expect(button(page,'导出 PDF')).toBeInViewport({ratio:1})
+    const footer=modal.locator('.dialog-footer-bar')
+    const before=await footer.boundingBox()
+    await area.evaluate(el=>el.scrollTop=el.scrollHeight)
+    expect(await footer.boundingBox()).toEqual(before)
+  }
+  await button(page,'取消').click()
+  await expect(trigger).toBeFocused()
+  await button(page,'阅读设置').click()
+  await expect(button(page,'恢复默认排版')).toBeInViewport({ratio:1})
+  await button(page,'关闭阅读设置').click()
+  await button(page,'翻译与对照').click()
+  const translation=page.getByRole('dialog',{name:'翻译与对照'})
+  await expect(translation).toBeVisible()
+  expect(await translation.locator('.dialog-body').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+})
+
 test('local edits remain exportable after conflict and failed reload',async({page})=>{
   await fixture(page)
   await page.route('**/api/v1/documents/4321*',route=>route.fulfill({

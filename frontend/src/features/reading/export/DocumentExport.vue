@@ -7,7 +7,7 @@ import UiSelect from '../../../components/UiSelect.vue'
 import { fileName, manuscript, type Options, type Source } from './content'
 import { textFile } from './text'
 
-const props=defineProps<{source:Source;selected:boolean;dirty:boolean}>()
+const props=defineProps<{source:Source;selected:boolean;dirty:boolean;returnFocus?:HTMLElement}>()
 const emit=defineEmits<{close:[]}>()
 const formats=[
   {key:'pdf',name:'PDF',icon:FileText,mime:'application/pdf',hint:'适合阅读与打印，自动分页。公式以 LaTeX 源码显示。'},
@@ -59,7 +59,7 @@ async function download(){
 </script>
 
 <template>
-  <UiDialog :model-value="true" title="导出文档" wide :busy="busy" @update:model-value="!$event && emit('close')">
+  <UiDialog :model-value="true" title="导出文档" wide :busy="busy" :return-focus="returnFocus" @update:model-value="!$event && emit('close')">
     <fieldset class="export-fields" :disabled="busy">
       <div class="formats" aria-label="导出格式">
         <button v-for="item in formats" :key="item.key" :aria-pressed="format.key===item.key" @click="format=item;error=''">
@@ -98,9 +98,9 @@ async function download(){
 </template>
 
 <style scoped>
-.export-fields{margin:0;padding:0;border:none;min-width:0;display:grid;gap:14px}
+.export-fields{margin:0;padding:0;border:none;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 .formats,.paper{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
-.formats button{position:relative;display:grid;justify-items:center;gap:7px;font-size:14px;font-weight:600;padding:15px 0;border-radius:10px;border:1px solid var(--border)}
+.formats button{position:relative;display:grid;justify-items:center;gap:7px;font-size:14px;font-weight:600;padding:15px 0;border-radius:10px;border:1px solid var(--border);min-width:0}
 .formats button:hover{background:var(--hover)}
 .formats button[aria-pressed=true]{color:var(--accent-ink);border-color:currentColor;background:var(--accent-wash)}
 .tick{position:absolute;top:7px;right:7px}
@@ -109,9 +109,24 @@ small,.empty,.filename span{font-size:13px;color:var(--muted);line-height:1.6}
 .filename span,.options,.options label{display:flex;align-items:center;gap:7px}
 .filename input{min-width:0;flex:1}
 .options{flex-wrap:wrap;gap:10px 20px}
-.options label{font-size:14px}
+.options label{font-size:14px;min-height:26px}
+.options label:not(.empty){cursor:pointer}
 .options input{margin:0;accent-color:var(--text)}
 .excerpt{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;background:var(--soft);border-radius:8px;padding:0 10px;font-size:14px}
-.paper{grid-template-columns:1fr 1fr}
-@media(max-width:520px){.formats{grid-template-columns:1fr 1fr}.formats button{padding:9px;display:flex;align-items:center}}
+.paper{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:520px){
+  .formats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .formats button{padding:9px;display:flex;align-items:center}
+  .options{gap:5px 16px}
+  .options label{min-height:32px}
+}
+@media(max-width:395px){
+  .formats button{display:grid;gap:4px}
+  .export-fields{gap:10px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .formats button{transition:border-color 130ms ease,background-color 130ms ease,color 130ms ease}
+  .tick{animation:tick-in 140ms ease-out}
+  @keyframes tick-in{from{opacity:0;transform:scale(.75)}}
+}
 </style>

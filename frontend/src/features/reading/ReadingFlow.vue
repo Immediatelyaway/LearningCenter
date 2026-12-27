@@ -24,6 +24,8 @@ const width=ref(0)
 const paged=computed(()=>props.layout!=='scroll')
 const spread=computed(()=>props.layout==='spread' && width.value>=660)
 const perView=computed(()=>spread.value?2:1)
+// Use a full line for each language if a column would be too narrow to read.
+const parallel=computed(()=>props.translationMode==='parallel' && width.value/perView.value>=560)
 const step=ref(0)
 const where=ref(props.initialPos)
 const labels=computed(()=>spread.value && page.value<count.value?page.value+' – '+(page.value+1):String(page.value))
@@ -277,7 +279,7 @@ defineExpose({jump,editingAnchor})
 
 <template>
   <div class="reading-flow">
-    <div ref="stage" class="reading-stage" :class="{paged,spread,parallel:translationMode==='parallel'}" @scroll.passive="!paged && track()">
+    <div ref="stage" class="reading-stage" :class="{paged,spread,parallel}" @scroll.passive="!paged && track()">
       <div class="paper-window" ref="windowEl">
         <article ref="paper" class="reading-prose" aria-label="文档正文"
           :style="{transform:paged?'translateX(-'+((page-1)*step)+'px)':'none'}"
@@ -361,7 +363,11 @@ defineExpose({jump,editingAnchor})
 .parallel .paired{display:grid;gap:clamp(16px,2.5vw,42px);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .parallel .translation-block{border-left:1px solid var(--line);padding-top:0;padding-left:1.15em}
 .parallel .selection-translation{border:0;padding:0}
-@media(max-width:600px){.parallel .paired{gap:10px}.parallel .translation-block{padding-left:10px}}
+@media(prefers-reduced-motion:no-preference){
+  .heading-fold{transition:opacity 120ms ease,background-color 120ms ease}
+  .reader-progress,.reading-pages{animation:page-tools-in 140ms ease-out}
+  @keyframes page-tools-in{from{opacity:0}}
+}
 .is-speaking{background:var(--voice-wash);border-radius:4px;box-shadow:0 0 0 4px var(--voice-wash)}
 .reading-pages{display:flex;align-items:center;justify-content:center;gap:14px;flex:none;padding:5px 0 9px;border-top:1px solid var(--line);color:var(--ink-secondary);font-size:.89rem;font-variant-numeric:tabular-nums}
 .reading-pages .icon-button{color:inherit}

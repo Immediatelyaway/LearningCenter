@@ -35,11 +35,11 @@ onUnmounted(() => window.removeEventListener('session-expired', expired))
   </Workspace>
   <div v-else class="loading-app" aria-label="正在打开工作空间"><img src="/mark.svg" alt="" width="36" /></div>
   <ReleaseUpdate v-if="!embedded" :importing="!!importer?.hasWork" />
-  <div class="notice-stack" aria-live="polite">
+  <TransitionGroup name="toast" tag="div" class="notice-stack" aria-live="polite">
     <div v-for="notice in notices.items" :key="notice.id" :class="['notice', { 'notice-error': notice.error }]">
       <component :is="notice.error ? CircleAlert : CheckCircle2" :size="18" />
       <span>{{ notice.text }}</span>
       <button class="icon-button" aria-label="关闭通知" @click="notices.close(notice.id)"><X :size="15" /></button>
     </div>
-  </div>
+  </TransitionGroup>
 </template>

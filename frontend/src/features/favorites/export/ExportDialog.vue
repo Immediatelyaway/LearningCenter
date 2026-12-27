@@ -118,7 +118,7 @@ async function download() {
 </script>
 
 <template>
-  <UiDialog v-model="open" title="导出收藏" :busy="busy">
+  <UiDialog v-model="open" title="导出收藏" size="xl" :busy="busy">
     <div class="export-picker" :class="{zoom}">
       <div class="proof">
         <div class="proof-toolbar">
@@ -210,22 +210,22 @@ async function download() {
 </template>
 
 <style scoped>
-:global(.dialog-card:has(.export-picker)) { width:min(904px,calc(100vw - 24px)); }
 .export-picker { display:grid; grid-template-columns:minmax(0,1fr) minmax(388px,1.05fr); gap:24px; }
-.export-picker.zoom { grid-template-columns:1fr; }
+.export-picker.zoom { grid-template-columns:minmax(0,1fr); }
 .proof { min-width:0; background:var(--soft); border-radius:10px; padding:0 16px 16px; display:flex; flex-direction:column; align-items:center; }
 .proof-toolbar { display:flex; width:100%; gap:12px; align-items:center; height:40px; color:var(--muted); font-size:.83rem; }
+.zoom .proof-toolbar { position:sticky; top:0; z-index:1; background:var(--soft); }
 .proof-toolbar span,.export-count { margin-inline-end:auto; }
 .flip,.legacy a { color:var(--accent-ink); text-decoration:underline; text-underline-offset:3px; }
 .paper { width:100%; position:relative; aspect-ratio:595/842; background:white; box-shadow:0 2px 10px #16254112,0 0 0 1px #121d3310; }
 .paper svg { width:100%; display:block; font-family:Arial,"Microsoft YaHei",sans-serif; }
 .empty { position:absolute; inset:0; display:grid; align-content:center; justify-items:center; padding:16px; font-size:.92rem; color:#516077; }
 .empty .flip {color:#264d82;}
-.settings { min-width:0; display:flex; flex-direction:column; gap:17px; }
+.settings { min-width:0; padding:0; margin:0; border:0; display:flex; flex-direction:column; gap:17px; }
 .settings h3,.title-input { font-size:.92rem; font-weight:600; }
 .settings h3 { margin-bottom:8px; }
 .title-input { display:grid; gap:6px; }
-.title-input input { font-weight:400; }
+.title-input input { min-width:0; font-weight:400; }
 .formats { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; background:var(--soft); padding:4px; border-radius:9px; }
 .formats button { display:flex; gap:6px; justify-content:center; align-items:center; border-radius:6px; color:var(--muted); min-height:33px; font-size:.9rem; }
 .formats button[aria-pressed=true] { background:var(--surface); color:var(--text); box-shadow:0 1px 4px #121d331a; font-weight:600; }
@@ -243,15 +243,27 @@ async function download() {
 .filter { margin-top:7px; overflow-wrap:anywhere; }
 .legacy,.export-count { color:var(--muted); font-size:.83rem; }
 .legacy { padding-top:10px; border-top:1px solid var(--border); gap:12px; }
+@media(prefers-reduced-motion:no-preference) {
+  .formats button,.choices button { transition:color .13s,background-color .13s,border-color .13s,box-shadow .13s; }
+}
+@media(min-width:801px) {
+  .export-picker:not(.zoom) .proof { align-self:start; }
+  .export-picker:not(.zoom) .paper { width:min(100%,max(196px,calc((var(--app-height,100dvh) - 255px) * .70665))); }
+}
+@media(min-width:801px) and (min-height:550px) {
+  .export-picker:not(.zoom) .proof { position:sticky; top:0; }
+}
 @media(max-width:800px) {
-  .export-picker { grid-template-columns:1fr; gap:16px; }
-  .export-picker:not(.zoom) .paper { width:min(100%,188px); }
+  .export-picker { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .export-picker:not(.zoom) .paper { width:min(100%,clamp(112px,20dvh,188px)); }
   .proof { padding-inline:12px; }
   .choices button { padding:10px 7px; gap:7px; }
   .choices button>svg:first-child { width:30px; }
   .checks { gap:6px 13px; }
 }
 @media(max-width:420px) {
+  .proof-toolbar { gap:5px; }
+  .formats button { gap:4px; }
   .choices button { align-items:start; flex-direction:column; }
   .choices button>svg:first-child { width:26px; }
   .settings { gap:13px; }

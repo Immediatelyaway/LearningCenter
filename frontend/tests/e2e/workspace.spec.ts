@@ -1307,6 +1307,10 @@ test('the accent applies to the dark library navigation, view, folder cover and 
   await page.getByRole('button', { name: '创建', exact: true }).click()
   await page.getByRole('button', { name: '图标视图' }).click()
   await expect(page.getByRole('button', { name: '主题样本', exact: true })).toBeVisible()
+  // Read the selected colors after the view switch has finished transitioning.
+  await page.locator('.side-tree-item.active, .segmented .selected').evaluateAll(async elements => {
+    await Promise.all(elements.flatMap(element => element.getAnimations().map(animation => animation.finished)))
+  })
   const colors = await page.evaluate(() => {
     const read = (selector: string, property: 'color' | 'backgroundColor') =>
       getComputedStyle(document.querySelector(selector)!)[property]
@@ -1318,7 +1322,7 @@ test('the accent applies to the dark library navigation, view, folder cover and 
       view:read('.segmented .selected','color'),
       folder:read('.folder-thumbnail .folder-glyph','color'),
       folderBackground:read('.folder-thumbnail','backgroundColor'),
-      action:read('.heading-actions .ui-button.primary','backgroundColor'),
+      action:read('.library-toolbar .add-trigger','backgroundColor'),
       fill:root.getPropertyValue('--accent-fill').trim(),
     }
   })

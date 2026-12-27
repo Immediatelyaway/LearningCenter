@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ChatMenu from './ChatMenu.vue'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { MessageSquare, Search, Star, X } from 'lucide-vue-next'
@@ -71,10 +71,13 @@ function shortcut(event: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown',shortcut))
 onUnmounted(() => document.removeEventListener('keydown',shortcut))
 
-function focusSearch(event: Event) {
-  event.preventDefault()
-  input.value?.focus()
-}
+// Rendering the first results can focus the dialog before the autofocus event runs.
+watch(input, field => {
+  if (!field) return
+  void nextTick(() => {
+    if (open.value && field === input.value) field.focus({ preventScroll:true })
+  })
+}, { flush:'post' })
 function restoreFocus(event: Event) {
   if (!opener?.isConnected || opener.closest('[inert]')) return
   event.preventDefault()
@@ -116,7 +119,7 @@ function moveResult(event: KeyboardEvent) {
       <div class="dialog-layer">
         <DialogOverlay class="dialog-backdrop" />
         <DialogContent class="dialog-card agent-search-card"
-          @open-auto-focus="focusSearch" @close-auto-focus="restoreFocus">
+          @open-auto-focus.prevent @close-auto-focus="restoreFocus">
           <DialogTitle class="sr-only">搜索聊天</DialogTitle>
           <DialogDescription class="sr-only">查找聊天标题和对话内容</DialogDescription>
           <div class="agent-search-input">
@@ -152,12 +155,12 @@ function moveResult(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.agent-search-card { top:clamp(22px,17dvh,150px); transform:translateX(-50%); width:min(610px,calc(100% - 28px)); max-height:min(73dvh,520px); border-radius:13px; }
+.agent-search-card { top:calc(var(--app-top) + var(--safe-top) + clamp(12px,var(--app-height) * .14,132px)); transform:translateX(-50%); width:min(720px,calc(100% - 28px)); max-height:min(calc(var(--dialog-height) * .8),570px); border-radius:13px; }
 .agent-search-input { display:flex; align-items:center; gap:12px; padding:9px 12px 9px 17px; color:var(--muted); border-bottom:1px solid var(--border); }
 .agent-search-input input { flex:1; min-width:0; min-height:36px; padding:0; border:0; background:transparent; font-size:1.12rem; }
 .agent-search-input input:focus { outline:none; }
 .agent-search-input :is(svg,.icon-button) { flex:none; }
-.agent-search-body { height:min(46dvh,360px); min-height:70px; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain; padding:10px 8px; }
+.agent-search-body { height:min(calc(var(--app-height) * .5),415px); min-height:0; overflow:auto; scrollbar-gutter:stable; overscroll-behavior:contain; padding:10px 8px; }
 .agent-search-body > h2 { padding:2px 10px 6px; color:var(--muted); font-size:.79rem; font-weight:540; }
 .agent-search-body ul { display:grid; gap:1px; }
 .agent-search-body a { display:flex; align-items:center; gap:9px; min-height:40px; padding:7px 10px; color:var(--text); border-radius:7px; }

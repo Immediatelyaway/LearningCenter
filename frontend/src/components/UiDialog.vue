@@ -1,23 +1,26 @@
 <script setup lang="ts">
-import { nextTick, useSlots, watch } from 'vue'
+import { nextTick, onBeforeUnmount, useSlots, watch } from 'vue'
 import { DialogRoot, DialogTrigger, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogClose, DialogDescription } from 'reka-ui'
 import { X } from 'lucide-vue-next'
 
 const props = defineProps<{
   title: string; description?: string; wide?: boolean; stable?: boolean; busy?: boolean;
+  size?: 'sm' | 'md' | 'lg' | 'xl'
   returnFocus?: HTMLElement; fallbackFocus?: HTMLElement
 }>()
 const emit = defineEmits<{ escapeKeyDown: [event: KeyboardEvent] }>()
 const open = defineModel<boolean>({ required: true })
 const slots = useSlots()
 let opener: HTMLElement | undefined
+let unmounting = false
+onBeforeUnmount(() => { unmounting = true })
 
 watch(open, active => {
   if (active) opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-}, { flush:'sync' })
+}, { flush:'sync', immediate:true })
 
 function restoreFocus(event: Event) {
-  if (event.defaultPrevented || open.value) return
+  if (event.defaultPrevented || (open.value && !unmounting)) return
   const focused = document.activeElement
   const closingScope = event.currentTarget
   if (focused?.closest('[role="dialog"]') && !(closingScope instanceof HTMLElement && closingScope.contains(focused))) return
@@ -27,7 +30,11 @@ function restoreFocus(event: Event) {
   )
   if (target) {
     event.preventDefault()
-    void nextTick(() => { if (!open.value) target.focus({ preventScroll:true }) })
+    void nextTick(() => {
+      if (open.value && !unmounting) return
+      const activeDialog = document.activeElement?.closest('[role="dialog"]')
+      if (!activeDialog || activeDialog.contains(target)) target.focus({ preventScroll:true })
+    })
   }
 }
 function escape(event: KeyboardEvent) {
@@ -42,7 +49,7 @@ function escape(event: KeyboardEvent) {
     <DialogPortal v-if="open">
       <div class="dialog-layer">
         <DialogOverlay class="dialog-backdrop" />
-        <DialogContent :class="['dialog-card', { wide, 'stable-dialog':stable }]" @close-auto-focus="restoreFocus"
+        <DialogContent :class="['dialog-card', { wide, 'stable-dialog':stable }]" :data-size="size ?? (wide ? 'lg' : 'md')" @close-auto-focus="restoreFocus"
           @escape-key-down="escape" @interact-outside="busy && $event.preventDefault()">
           <div class="dialog-top">
             <header class="dialog-heading">

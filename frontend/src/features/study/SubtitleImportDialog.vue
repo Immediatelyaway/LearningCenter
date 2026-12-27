@@ -137,10 +137,10 @@ async function confirmImport() {
 </script>
 
 <template>
-  <UiDialog v-model="open" title="导入字幕" :description="replacesTrack ? '确认导入后，新字幕会替换当前轨道的内容。' : undefined" wide stable :busy="importing">
+  <UiDialog v-model="open" title="导入字幕" :description="replacesTrack ? '确认导入后，新字幕会替换当前轨道的内容。' : undefined" size="xl" stable :busy="importing">
     <form class="form-stack" @submit.prevent="confirmImport">
       <div class="import-file">
-        <label class="import-file-picker">
+        <label class="import-file-picker inline-field">
           <Captions :size="19" aria-hidden="true" />
           <span>{{ file?.name || '选择字幕文件' }}</span>
           <input class="sr-only" type="file" accept=".json,.srt,.vtt" aria-label="选择字幕文件" :disabled="importing" @change="pick" />
@@ -197,12 +197,18 @@ async function confirmImport() {
 .import-file-picker span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .import-file > a { flex:none; }
 .import-settings { min-width:0; padding:0; border:0; }
+.import-settings .form-columns { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .import-previews { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-.import-previews section { height:min(205px,27dvh); overflow:auto; padding:8px 10px; background:var(--soft); border-radius:7px; }
-.import-previews h3 { font-size:.89rem; margin-bottom:6px; }
+.import-previews section { height:clamp(145px,27dvh,250px); overflow:auto; padding:0 10px 8px; background:var(--soft); border-radius:7px; }
+.import-previews h3 { position:sticky; top:0; background:var(--soft); padding:8px 0; font-size:.89rem; }
 .import-previews h3 small,.import-cue small { color:var(--muted); }
 .import-previews pre,.import-cue p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .import-previews pre { font-size:.78rem; }
 .import-cue { padding-block:5px; border-bottom:1px solid var(--border); font-size:.84rem; }
-@media(max-width:570px) { .import-previews { grid-template-columns:1fr; } }
+@media(min-width:840px) {
+  .import-settings { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .import-settings > label { grid-column:1/-1; }
+}
+@media(max-width:570px) { .import-previews { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:400px) { .import-settings .form-columns { grid-template-columns:minmax(0,1fr); } }
 </style>

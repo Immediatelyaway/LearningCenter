@@ -255,7 +255,7 @@ async function confirm(){
       <button v-if="!running && savedCount===rows.length" class="icon-button" aria-label="关闭导入通知" @click="reset"><X :size="15"/></button>
     </section>
   </Teleport>
-  <UiDialog v-model="opened" title="导入文档" :description="reviewing?'确认后才会将文稿保存到资料库。':'将文档转换为可编辑的映语文稿。'" :busy="running" wide>
+  <UiDialog v-model="opened" title="导入文档" :description="reviewing?'确认后才会将文稿保存到资料库。':'将文档转换为可编辑的映语文稿。'" :busy="running" :size="reviewing?'xl':'lg'">
     <template v-if="reviewing">
       <ImportReview :key="rows.indexOf(reviewing)" :item="reviewing"/>
       <p v-if="reviewing.error" class="error-text" role="alert">{{reviewing.error}}</p>
@@ -329,8 +329,13 @@ async function confirm(){
 .doc-queue{max-height:30vh;overflow:auto;padding:0;margin-top:12px}
 .doc-queue li{border-bottom:1px solid var(--border);padding:6px 0}
 .doc-queue li div{display:flex;align-items:center;gap:7px}
-.doc-queue strong{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.92rem}
+.doc-queue strong{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.92rem}
+.doc-queue [role=status]{max-width:52%;overflow-wrap:anywhere}
 .doc-queue p{margin-top:3px}
 .doc-queue .error-text{color:var(--danger)}
-.spin{animation:reading-spin 1s linear infinite}@keyframes reading-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:no-preference){
+  .doc-drop{transition:background-color 140ms ease,border-color 140ms ease}
+  .spin{animation:reading-spin 1s linear infinite}
+  @keyframes reading-spin{to{transform:rotate(1turn)}}
+}
 </style>

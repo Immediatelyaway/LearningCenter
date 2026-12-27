@@ -103,9 +103,9 @@ onBeforeUnmount(()=>{if(!props.editor.isDestroyed)props.editor.unregisterPlugin(
     <button title="区分大小写" aria-label="区分大小写" :aria-pressed="sensitive" @click="sensitive=!sensitive">Aa</button>
     <button aria-label="上一处" :disabled="!matches.length" @click="step(-1)"><ChevronUp :size="16"/></button>
     <button aria-label="下一处" :disabled="!matches.length" @click="step(1)"><ChevronDown :size="16"/></button>
-    <input aria-label="替换内容" v-model="replacement" placeholder="替换为（留空删除）" @keydown.enter.prevent="!$event.isComposing && replace(false)">
+    <input class="replacement" aria-label="替换内容" v-model="replacement" placeholder="替换为（留空删除）" @keydown.enter.prevent="!$event.isComposing && replace(false)">
     <button :disabled="!matches.length" @click="replace(false)">替换</button>
-    <button :disabled="!matches.length" @click="replace(true)">全部替换</button>
+    <button class="replace-all" :disabled="!matches.length" @click="replace(true)">全部替换</button>
     <small role="status" v-if="message">{{message}}</small>
     <button aria-label="关闭查找" class="close-find" @click="emit('close')"><X :size="16"/></button>
   </div>
@@ -117,6 +117,20 @@ onBeforeUnmount(()=>{if(!props.editor.isDestroyed)props.editor.unregisterPlugin(
 .find-row button{display:flex;align-items:center;height:30px;padding-inline:6px;border-radius:6px}
 .find-row button:hover,.find-row button[aria-pressed=true]{background:var(--hover)}
 .close-find{margin-left:auto}
+@container writing (max-width:685px){
+  .find-row{display:grid;grid-template-columns:minmax(0,1fr) repeat(5,auto);padding:6px 8px}
+  .find-row input{width:100%;max-width:none;min-width:0}
+  .find-row small{font-variant-numeric:tabular-nums;text-align:center}
+  .find-row button{justify-content:center;min-height:32px}
+  .replacement{grid-column:1/3}
+  .replace-all{grid-column:4/6}
+  .close-find{grid-column:6;grid-row:1}
+  .find-row [role=status]{grid-column:1/-1;text-align:start}
+}
+@media(prefers-reduced-motion:no-preference){
+  .find-row{animation:find-in 120ms ease-out}
+  @keyframes find-in{from{opacity:0}}
+}
 :global(.reading-editor .found-current){background:#f7ae44!important;color:#242118!important}
 :global(.reading-editor .found-other){background:#fae8a6!important;color:#242118!important}
 </style>

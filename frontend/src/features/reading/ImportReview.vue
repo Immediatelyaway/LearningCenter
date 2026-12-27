@@ -146,7 +146,7 @@ function excerpt(change:Suggestion){
 .import-check{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
 .review-title,.review-title span,.switcher{display:flex;align-items:center;gap:7px}
 .review-title{justify-content:space-between;flex-wrap:wrap}
-.review-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-title strong{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .import-check p,.import-check small,.review-title span,.switcher{font-size:.85rem;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
 .import-check .error-text{color:var(--danger)}
 .suggestions small{display:block}
@@ -156,15 +156,17 @@ function excerpt(change:Suggestion){
 .suggestions b{color:var(--accent-ink);margin-right:5px}
 .check-paper{--ui-font:inherit;--reading-size:16px;--reading-leading:1.72;--reading-font:Georgia,"Songti SC",serif;--ink:var(--text);--ink-secondary:var(--muted);--voice-wash:var(--hover);--line:var(--border);--reading-link:var(--accent-ink);background:var(--soft);border-radius:9px;max-height:35dvh;padding:15px 20px;overflow:auto;overflow-wrap:anywhere}
 .check-paper :deep(> * + *){margin-top:.6em}
-.switcher{justify-content:center}
-.scan-check{display:grid;grid-template-columns:1fr 1fr;gap:10px;height:min(52dvh,525px)}
-.scan-check>div{overflow:auto;border:1px solid var(--border);background:var(--soft)}
+.switcher{justify-content:center;flex-wrap:wrap}
+.scan-check{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:12px;height:clamp(230px,54dvh,710px)}
+.scan-check>div{overflow:auto;border:1px solid var(--border);border-radius:9px;background:var(--soft)}
 .original-image{width:100%;display:block;cursor:zoom-in;padding:0}
 .original-image img{width:100%;max-width:none;display:block}
 .original-image.zoom{width:190%;cursor:zoom-out}
 .scan-check .check-paper{max-height:none;min-width:0}
 .switcher .page-number{width:64px;min-height:28px;text-align:center;padding:2px 4px}
-:global(.dialog-card.wide:has(.import-check .scan-check)){width:min(1120px,calc(100vw - 32px))}
-.scan-check textarea{min-width:0;resize:none;line-height:1.65;font-size:.97rem}
-@media(max-width:620px){.scan-check{grid-template-columns:100%;grid-template-rows:1fr 1fr}}
+.scan-check textarea{min-width:0;min-height:0;resize:none;line-height:1.65;font-size:.97rem}
+@media(max-width:680px){
+  .scan-check{height:max(340px,56dvh);grid-template-columns:100%;grid-template-rows:repeat(2,minmax(0,1fr))}
+  .check-paper{padding:12px}
+}
 </style>

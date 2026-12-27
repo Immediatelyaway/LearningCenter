@@ -21,4 +21,5 @@ export function trackKeyboard() {
   viewport.addEventListener('scroll', sync)
   document.addEventListener('focusin', sync)
   document.addEventListener('focusout', sync)
+  sync()
 }

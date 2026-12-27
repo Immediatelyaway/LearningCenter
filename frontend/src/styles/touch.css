@@ -16,15 +16,10 @@
 .avatar-pop { overflow-wrap:anywhere; max-width:min(300px,78vw); max-height:calc(var(--app-height) - 78px); overflow:auto }
 @media (pointer:coarse) {
   .workspace { position:relative }
-  .dialog-layer .dialog-card {
-    --dialog-pad:16px;
-    top:calc(var(--app-top) + (var(--app-height) + var(--safe-top) - var(--safe-bottom)) / 2);
-    max-height:calc(var(--app-height) - var(--safe-top) - var(--safe-bottom) - 16px);
-    max-width:calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
-  }
-  .dialog-heading>div { min-width:0; overflow-wrap:anywhere }
+  .dialog-layer .dialog-card { --dialog-pad:16px; --dialog-gap:8px }
   .dialog-heading .icon-button { width:40px; height:40px; margin:-7px -7px 0 0 }
   .dialog-footer { gap:6px }
+  .dialog-footer > .ui-button:not(.icon) { min-height:42px }
   body :is(input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,select) { font-size:16px!important }
   .rail-link,.workspace .icon-button,.workspace .ui-button.icon { width:40px; height:40px }
   .ui-button:not(.icon),.select-option,.context-menu button,.side-link,.side-tree-item,.avatar-pop a,.avatar-pop button { min-height:42px }
@@ -58,11 +53,12 @@
   .auth-preview { display:none }
 }
 @media (max-width:720px) {
+  :root:not(.typing) .workspace:not(.immersive) ~ .notice-stack { --notice-inset:calc(68px + var(--safe-bottom)) }
   .workspace { flex-direction:column; --tab-height:58px; padding-bottom:0 }
   .workspace-main { min-height:0 }
   .workspace .rail {
     order:1; flex:none; width:auto; height:calc(var(--tab-height) + var(--safe-bottom));
-    display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px;
+    display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:3px;
     border:0; border-top:1px solid var(--border); padding:5px 7px calc(5px + var(--safe-bottom)); background:var(--surface);
   }
   .rail .rail-links { display:contents }
@@ -75,6 +71,8 @@
   .rail .phone-more { color:var(--muted) }
   .rail .phone-more.selected { color:var(--on-accent); background:var(--accent-fill) }
   .rail .avatar-pop { left:auto; right:8px; bottom:calc(100% + 6px); width:224px }
+  .rail .avatar-pop .phone-entry .desktop-nav { width:100%; justify-content:space-around; margin:0 }
+  .rail .avatar-pop .desktop-nav button { justify-content:center; width:48px; height:40px }
   .rail .avatar-pop .phone-entry+strong { border-top:1px solid var(--border); padding-top:8px }
   .workspace .resource-sidebar { left:var(--safe-left); --effective-sidebar-width:min(318px,86vw); z-index:15 }
   .workspace .mobile-sidebar-backdrop { z-index:14 }
@@ -106,17 +104,30 @@
   .dialog-footer .ui-button { padding-inline:9px }
 }
 @media (max-height:500px) {
-  .workspace .rail { overflow-y:auto }
-  .workspace .rail>.rail-primary { overflow:visible; flex-shrink:0 }
-  .workspace .rail .avatar-pop { position:fixed; top:6px; bottom:auto; max-height:calc(var(--app-height) - 12px); left:calc(var(--safe-left) + 54px) }
+  @media (min-width:721px) {
+    .workspace .rail { overflow-y:auto }
+    .workspace .rail>.rail-primary { overflow:visible; flex-shrink:0 }
+    .workspace .rail .avatar-pop { position:fixed; top:6px; bottom:auto; max-height:calc(var(--app-height) - 12px); left:calc(var(--safe-left) + 54px) }
+  }
   .workspace:has(.study-page)>.rail,.workspace:has(.study-page) .sidebar-expand { display:none }
   .workspace-main .study-page .study-title { padding:0 }
   .main-view .study-page { padding-block:4px }
   .main-view .study-page .page-heading { margin-bottom:4px }
   .study-header .study-time { display:none }
   .dialog-layer .dialog-card { --dialog-pad:10px }
-  .dialog-card .dialog-heading p { max-height:3em; overflow:auto }
 }
+:root.typing .dialog-layer .dialog-card {
+  --dialog-gap:6px; --dialog-pad:10px; max-height:var(--dialog-height);
+}
+:root.typing .agent-search-card {
+  top:calc(var(--app-top) + var(--safe-top) + 6px);
+}
+@media (max-height:500px) {
+  .dialog-heading { padding-bottom:6px }
+  .dialog-footer-bar { padding-block:7px }
+}
+:root.typing .dialog-heading { padding-bottom:6px }
+:root.typing .dialog-footer-bar { padding-block:7px }
 @media (max-width:720px) {
   .workspace .rail .bottom>.rail-link { display:none }
   .workspace-main:has(.learning-plans-page,.practice-create-page) .sidebar-expand { position:absolute; top:12px; left:10px; margin:0; z-index:2 }

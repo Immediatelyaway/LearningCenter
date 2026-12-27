@@ -29,7 +29,7 @@ function copy(value:string) {
 </template>
 <style>
 [data-reka-popper-content-wrapper]:has(> .actions-popup) { z-index:1000 !important; }
-.actions-popup { pointer-events:auto !important; z-index:1000; min-width:168px; padding:5px; }
+.actions-popup { pointer-events:auto !important; z-index:1000; min-width:168px; padding:5px; max-height:var(--reka-context-menu-content-available-height,calc(var(--app-height) - 16px)); max-width:min(360px,calc(100vw - 16px)); overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
 .actions-popup > [role=menuitem] { display:flex; align-items:center; gap:10px; padding:8px 10px; font-size:.88rem; border-radius:6px; cursor:default; outline:none; }
 .actions-popup [data-highlighted] { background:var(--hover); }
 .actions-popup [data-disabled] { opacity:.45; }

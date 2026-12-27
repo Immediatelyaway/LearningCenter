@@ -51,6 +51,7 @@ async function discardChanges(){
 }
 const newTitle=ref('')
 const stylesOpen=ref(false)
+const exportButton=ref<HTMLButtonElement>()
 const exportSource=shallowRef<Source>()
 const exportSelected=ref(false)
 const focused=ref(false)
@@ -327,7 +328,7 @@ onBeforeUnmount(()=>{
               <div class="type-footer"><small>{{total.toLocaleString()}} 字符 · {{blocks.length}} 个段落</small><button type="button" @click="resetType">恢复默认排版</button></div>
             </section>
           </div>
-          <button class="read-action" title="导出文档" aria-label="导出文档" @mousedown.prevent @click="openExport()"><Download/><span>导出</span></button>
+          <button ref="exportButton" class="read-action" title="导出文档" aria-label="导出文档" aria-haspopup="dialog" @mousedown.prevent @click="openExport()"><Download/><span>导出</span></button>
           <button class="read-action" :title="focused?'退出专注模式 (Esc)':'专注模式'" :aria-label="focused?'退出专注模式':'专注模式'" :aria-pressed="focused" @click="toggleFocus"><Minimize v-if="focused"/><Maximize v-else/></button>
           <button class="read-action" :title="panel?'收起阅读侧栏':'打开阅读侧栏'" :aria-label="panel?'收起阅读侧栏':'打开阅读侧栏'" :aria-expanded="panel" @click="panel=!panel"><PanelLeft v-if="panelLeft"/><PanelRight v-else/></button>
         </div>
@@ -375,7 +376,7 @@ onBeforeUnmount(()=>{
       <button title="导出选段" aria-label="导出选段" @click="openExport(true)"><Download :size="15"/></button>
       <button title="智能体批注" aria-label="智能体批注" @click="annotate"><Bot :size="16"/></button>
     </div>
-    <DocumentExport v-if="exportSource" :source="exportSource" :selected="exportSelected" :dirty="dirty" @close="exportSource=undefined"/>
+    <DocumentExport v-if="exportSource" :source="exportSource" :selected="exportSelected" :dirty="dirty" :return-focus="exportButton" @close="exportSource=undefined"/>
     <UiDialog v-model="confirmReload" title="放弃本地更改？" :busy="reloading">
       <p>重新加载会丢弃当前未保存的修改。你可以先导出文稿，或另存为副本。</p>
       <template #footer>
@@ -419,7 +420,7 @@ onBeforeUnmount(()=>{
 .speech-bar .icon-button{color:inherit;background:none}
 .speech-bar :deep(.select-trigger){padding:2px 7px;min-height:29px}
 .reading-settings{position:relative}
-.type-pop{max-height:calc(100dvh - 110px);overflow:auto;position:absolute;right:0;top:44px;width:min(320px,calc(100vw - 36px));display:grid;gap:14px;padding:12px 18px 16px;border-radius:14px;box-shadow:var(--shadow);background:var(--surface);border:1px solid var(--border)}
+.type-pop{max-height:calc(100dvh - 122px);overflow:auto;overscroll-behavior:contain;position:absolute;right:0;top:44px;width:360px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:12px 18px 16px;border-radius:14px;box-shadow:var(--shadow);background:var(--surface);border:1px solid var(--border)}
 .type-pop header,.setting-line,.layout-modes{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .setting-line>span{font-size:.91rem;color:var(--muted);flex:none;width:46px}
 .setting-line button,.layout-modes button{flex:1;border-radius:7px;min-height:30px;font-size:.91rem}
@@ -429,13 +430,13 @@ onBeforeUnmount(()=>{
 .paper-dot[aria-pressed=true]{outline:1px solid var(--text);outline-offset:2px}
 .setting-line input{flex:1;min-width:0}
 .setting-line output{min-width:2em;text-align:end}
-.type-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.type-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .type-footer button{font-size:.8rem;color:var(--muted);padding:3px 5px;border-radius:5px}
 .type-pop small{color:var(--faint);font-size:.8rem}
 .passage-menu{position:fixed;z-index:30;gap:1px;border-radius:10px;background:#242632;color:white;padding:4px;box-shadow:0 4px 16px #151a2826;max-width:calc(100vw - 16px);overflow-x:auto}
 .passage-menu button{height:32px;gap:4px;padding:0 8px;flex:none;font-size:12px;border-radius:6px}
 .passage-menu button:hover{background:#ffffff24}
-.save-error{display:flex;flex-wrap:wrap;max-height:30dvh;overflow:auto;gap:12px;align-items:center;flex-wrap:wrap;padding:9px 18px;background:var(--danger-wash);color:var(--danger);font-size:.9rem}
+.save-error{display:flex;flex-wrap:wrap;max-height:30dvh;overflow:auto;gap:12px;align-items:center;overflow-wrap:anywhere;padding:9px 18px;background:var(--danger-wash);color:var(--danger);font-size:.9rem}
 .save-error button{text-decoration:underline}
 @container reader (max-width:919px){
   .reader-aside{position:absolute;z-index:4;inset:0 0 0 auto;width:min(350px,94%);box-shadow:var(--shadow)}
@@ -445,10 +446,11 @@ onBeforeUnmount(()=>{
 }
 @container reader (max-width:750px){
   .reading-top{padding:0 6px;gap:3px;height:57px}
-  .read-action,.view-edit button{padding-inline:6px}
+  .read-action,.view-edit button{padding-inline:6px;min-width:34px;justify-content:center}
   .reading-actions{margin:0;gap:0}
   .view-edit button span,.reading-title small span{display:none}
-  .type-pop{position:fixed;inset:60px 10px auto auto}
+  .reading-settings{position:static}
+  .type-pop{right:8px;top:calc(100% + 4px);width:min(360px,calc(100% - 16px))}
 }
 @container reader (max-width:540px){
   .reading-top{height:auto;flex-wrap:wrap;padding-block:6px}
@@ -456,10 +458,24 @@ onBeforeUnmount(()=>{
   .view-edit{margin-left:8px}
   .view-edit button span{display:inline}
   .reading-actions{margin-left:auto}
-  .type-pop{top:90px}
+  .type-pop{max-height:calc(100dvh - 160px);padding:10px 14px 14px;gap:11px}
+  .setting-line button,.read-action{min-height:34px}
 }
-@container reader (max-width:380px){
+@container reader (max-width:398px){
   .view-edit button span{display:none}
   .view-edit{margin-left:0}
+}
+@container reader (max-width:340px){
+  .setting-line{gap:4px}
+  .setting-line>span{width:38px}
+  .passage-menu button{padding-inline:6px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .read-action,.view-edit button,.type-pop button,.passage-menu button{transition:background-color 130ms ease,color 130ms ease}
+  .reading-sheet{transition:background-color 160ms ease}
+  .type-pop,.speech-bar{animation:reader-reveal 140ms ease-out}
+  .reader-aside,.reading-scrim,.passage-menu{animation:reader-fade 130ms ease-out}
+  @keyframes reader-reveal{from{opacity:0;transform:translateY(-4px)}}
+  @keyframes reader-fade{from{opacity:0}}
 }
 </style>

@@ -126,7 +126,7 @@ defineExpose({translateSelection:()=>translate(true)})
 </script>
 
 <template>
-  <UiDialog :model-value="active" title="翻译与对照" @update:model-value="!$event && emit('close')">
+  <UiDialog :model-value="active" title="翻译与对照" size="lg" @update:model-value="!$event && emit('close')">
   <section class="translate-options">
     <header class="tools-heading"><h3>译文显示</h3><small v-if="wholeCount || selectedTranslations.length">已译 {{ wholeCount+selectedTranslations.length }} 段</small></header>
     <div class="views">
@@ -135,6 +135,7 @@ defineExpose({translateSelection:()=>translate(true)})
         <component :is="view.icon" :size="18" />{{ view.label }}
       </button>
     </div>
+    <p v-if="translationMode==='parallel'" class="tools-help pair-help">页面较窄时，译文自动显示在对应原文下方。</p>
     <div class="pair">
       <label>原文
         <UiSelect v-model="from" :disabled="!!busy">
@@ -161,6 +162,7 @@ defineExpose({translateSelection:()=>translate(true)})
     <p v-else class="tools-help">翻译时，所选原文将发送给对应的翻译服务。</p>
     <p v-if="from===to" class="error-text">请将原文和译文设为不同的语言。</p>
     <p v-if="modelId==='free' && from==='auto'" class="error-text">使用 MyMemory 前请指定原文语言。</p>
+    <blockquote v-if="selection" class="tools-quote selection-preview" dir="auto" aria-label="当前选段">{{selection.text}}</blockquote>
     <div class="actions">
       <UiButton v-if="!busy" :variant="selection?'default':'primary'" :disabled="blocked || !blocks.length" @click="translate(false)">
         <Languages :size="16" />{{ alreadyTranslated ? '重新翻译全文' : cached.length ? '继续翻译' : '翻译全文' }}
@@ -198,19 +200,32 @@ defineExpose({translateSelection:()=>translate(true)})
 .views button { display:grid; justify-items:center; gap:4px; border:1px solid transparent; border-radius:7px; font-size:.84rem; padding:8px 0 6px; color:var(--muted); }
 .views button[aria-pressed=true] { color:var(--accent-ink); background:var(--surface); border-color:var(--border); box-shadow:0 1px 3px #00000008; }
 .views button:hover { color:var(--text); }
+.translate-options .pair-help { margin:-10px 0 14px; }
 .pair { display:grid; gap:4px; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:end; margin-bottom:12px; }
-label { display:grid; min-width:0; gap:5px; color:var(--muted); font-size:.86rem; }
+label { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:5px; color:var(--muted); font-size:.86rem; }
 .actions { display:flex; flex-wrap:wrap; gap:6px; margin-block:12px; }
 .actions .ui-button { flex:1; }
 .translate-options { font-size:.92rem; line-height:1.6; min-width:0; }
-.tools-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:10px; }
+.tools-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
 .tools-heading h3 { font-size:.94rem; font-weight:650; }
 .tools-heading small,.tools-help,.tools-link { color:var(--muted); font-size:.85rem; }
 .tools-help,.error-text { margin-top:7px; overflow-wrap:anywhere; }
 .tools-link { display:inline-flex; align-items:center; gap:4px; }
 .tools-link:hover { color:var(--accent-ink); text-decoration:underline; }
-.tools-quote { padding-inline-start:10px; border-inline-start:2px solid var(--strong-border); color:var(--muted); overflow-wrap:anywhere; overflow:auto; max-height:8.5em; }
+.tools-quote { margin:0; padding-inline-start:10px; border-inline-start:2px solid var(--strong-border); color:var(--muted); overflow-wrap:anywhere; overflow:auto; max-height:8.5em; }
+.selection-preview { margin-block:14px 10px; max-height:5em; white-space:pre-wrap; }
 .translate-options :deep(.select-trigger) { min-height:34px; font-size:.89rem; }
 article { border-top:1px solid var(--border); padding-top:15px; margin-top:16px; }
 article p { overflow-wrap:anywhere; line-height:1.8; white-space:pre-wrap; margin-block:9px; }
+@media(min-width:680px){
+  .pair { gap:12px; }
+  .actions { justify-content:flex-end; gap:10px; }
+  .actions .ui-button { flex:none; min-width:132px; }
+}
+@media(max-width:400px){
+  .pair :deep(.select-trigger) { padding-inline:7px; }
+}
+@media(prefers-reduced-motion:no-preference){
+  .views button { transition:background-color 130ms ease,border-color 130ms ease,color 130ms ease; }
+}
 </style>

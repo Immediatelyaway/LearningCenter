@@ -28,6 +28,7 @@ const folder = ref('')
 const keyword = ref('')
 const term = ref('')
 const page = ref(1)
+const pathBar = ref<HTMLElement>()
 const view = ref<LibraryView>('list')
 const order=ref('name,asc')
 const widths=ref<Partial<Record<typeof detailColumns[number]['key'],number>>>({})
@@ -92,6 +93,9 @@ async function load() {
   finally { if (!signal.aborted) busy.value=false }
 }
 watch([opened,folderId,term,page,order],load)
+watch([pathBar,path],([bar])=>{
+  if(bar)bar.scrollLeft=bar.scrollWidth
+},{flush:'post'})
 onUnmounted(() => request?.abort())
 function activate(item: LibraryItem) {
   if (item.type==='folder') return moveTo(item.id)
@@ -105,12 +109,12 @@ function apply() {
 </script>
 
 <template>
-  <UiDialog v-model="opened" :title="single ? '选择资源' : '选择视频'" :description="description" wide>
+  <UiDialog v-model="opened" :title="single ? '选择资源' : '选择视频'" :description="description" size="xl">
     <template v-if="!single" #trigger><UiButton :disabled="disabled" @click="initialize"><FolderOpen :size="16" /> 选择视频<small v-if="selected.length">{{ selected.length }}</small></UiButton></template>
     <div class="video-picker choosing-items">
       <form class="toolbar" @submit.prevent="search">
         <label class="search-bar"><Search :size="16" /><input v-model="keyword" type="search" :aria-label="single ? '搜索资源' : '搜索视频'" placeholder="搜索当前目录及子目录…" @search="search" /></label>
-        <UiButton type="submit">搜索</UiButton><span class="toolbar-spacer" />
+        <UiButton type="submit">搜索</UiButton>
         <LibraryViewSwitch v-model="view" />
       </form>
       <div class="video-picker-items dialog-scroll-region" :aria-busy="busy">
@@ -121,32 +125,42 @@ function apply() {
           :is-selected="item => item.type==='video' && draft.includes(item.id)" @activate="activate" />
       </div>
       <div class="picker-pages"><Pager v-model="page" :total="result.total" :size="size" /></div>
-      <nav class="picker-path" aria-label="目录路径">
+      <nav ref="pathBar" class="picker-path" aria-label="目录路径">
         <template v-for="(item,index) in path" :key="item.id">
           <ChevronRight v-if="index" :size="13" aria-hidden="true" />
-          <button type="button" :aria-current="index===path.length-1 ? 'location' : undefined" @click="moveTo(item.id)">
+          <button type="button" :title="index ? item.name : '资料库'" :aria-current="index===path.length-1 ? 'location' : undefined" @click="moveTo(item.id)">
             <FolderGlyph :icon="item.icon || folders.get(item.id)?.icon" :color="item.color || folders.get(item.id)?.color" :size="15" /> <span>{{ index ? item.name : '资料库' }}</span>
           </button>
         </template>
       </nav>
     </div>
-    <div class="dialog-footer"><span class="muted picker-count">已选 {{ draft.length }} 个{{ single ? '资源' : '视频' }}</span>
+    <template #footer>
+      <span class="muted picker-count" role="status">已选 {{ draft.length }} 个{{ single ? '资源' : '视频' }}</span>
       <UiButton variant="ghost" :disabled="!draft.length" @click="draft=[]">清空</UiButton>
       <UiButton variant="primary" :disabled="single && draft.length!==1" @click="apply">{{ applyLabel }}</UiButton>
-    </div>
+    </template>
   </UiDialog>
 </template>
 
 <style scoped>
-.video-picker { display:grid; gap:8px; }
-.video-picker-items { --dialog-region-height:340px; display:flex; flex-direction:column; }
+.video-picker { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; container:picker / inline-size; }
+.video-picker .toolbar { margin:0; }
+.video-picker .search-bar { flex:1; min-width:0; }
+.video-picker-items { --dialog-region-height:clamp(220px,calc(var(--app-height, 100dvh) - 335px),520px); display:flex; flex-direction:column; }
 .video-picker-items :deep(.table-wrap) { flex:1; min-height:0; }
 .video-picker-items :deep(.file-grid) { flex:none; }
 .picker-pages { min-height:32px; }
 .picker-pages :deep(.pager) { margin:0; }
 .video-picker-items > p { padding:14px 5px; }
 .picker-path { border-top:1px solid var(--border); display:flex; align-items:center; gap:4px; overflow:auto; padding-top:8px; }
-.picker-path button { display:inline-flex; gap:5px; align-items:center; flex:none; padding:4px; color:var(--muted); }
+.picker-path button { display:inline-flex; gap:5px; align-items:center; flex:none; max-width:min(100%,42ch); padding:4px; color:var(--muted); }
+.picker-path button span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.picker-path :deep(svg) { flex:none; }
 .picker-path button:hover,.picker-path button[aria-current] { color:var(--accent-ink); }
 .picker-count { margin-inline-end:auto; }
+@container picker (max-width:430px) {
+  .video-picker .toolbar :deep(.segmented) { margin-inline-start:auto; }
+  .video-picker .search-bar { flex-basis:calc(100% - 92px); }
+  .video-picker-items { --dialog-region-height:clamp(172px,calc(var(--app-height, 100dvh) - 365px),390px); }
+}
 </style>

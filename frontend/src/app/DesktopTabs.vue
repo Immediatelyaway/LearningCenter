@@ -36,6 +36,22 @@ function title() {
 }
 const observer=new MutationObserver(title)
 watch(()=>route.fullPath,title,{flush:'post'})
+function revealCurrentTab(){
+  const el=strip.value
+  const current=el?.querySelector('.page-tab.current')
+  if(!el || !current || !el.clientWidth || tabs.value?.active!==tabs.value?.current)return
+  const tab=current.getBoundingClientRect(), viewport=el.getBoundingClientRect()
+  // Only scroll the tab strip. Scrolling its ancestors can move the page being read.
+  if(tab.left<viewport.left)el.scrollLeft-=viewport.left-tab.left
+  else if(tab.right>viewport.right)el.scrollLeft+=tab.right-viewport.right
+}
+watch(strip,(el,_,cleanup)=>{
+  if(!el)return
+  const resize=new ResizeObserver(revealCurrentTab)
+  resize.observe(el)
+  cleanup(()=>resize.disconnect())
+},{flush:'post'})
+function closeMenu(){menu.value=undefined}
 function receive(e:Event) {
   const state=(e as CustomEvent<TabState>).detail
   const visible=state.active===state.current
@@ -46,7 +62,7 @@ function receive(e:Event) {
     tasks.disconnect()
     document.querySelectorAll('video,audio').forEach(el=>(el as HTMLMediaElement).pause())
   } else if(visible && !wasVisible) tasks.connect()
-  if(visible) void nextTick(()=>strip.value?.querySelector('[aria-selected=true]')?.scrollIntoView({inline:'nearest',block:'nearest'}))
+  if(visible) void nextTick(revealCurrentTab)
 }
 function show(e:MouseEvent,id?:string,link?:HTMLAnchorElement) {
   e.preventDefault()
@@ -88,6 +104,7 @@ function keyboard(e:KeyboardEvent) {
 }
 onMounted(()=>{
   window.addEventListener('lingua-tabs',receive)
+  window.addEventListener('resize',closeMenu)
   window.addEventListener('keydown',keyboard,true)
   for(const name of ['contextmenu','click','auxclick'] as const) window.addEventListener(name,linkEvent,true)
   const main=document.querySelector('.main-view')
@@ -96,6 +113,7 @@ onMounted(()=>{
 })
 onUnmounted(()=>{
   observer.disconnect()
+  window.removeEventListener('resize',closeMenu)
   window.removeEventListener('lingua-tabs',receive)
   window.removeEventListener('keydown',keyboard,true)
   for(const name of ['contextmenu','click','auxclick'] as const) window.removeEventListener(name,linkEvent,true)
@@ -135,7 +153,7 @@ onUnmounted(()=>{
 
 <style scoped>
 .desktop-tabs { display:flex; align-items:center; gap:4px; flex:none; height:35px; padding:4px 7px 0; background:var(--sidebar); box-shadow:inset 0 -1px var(--border); user-select:none }
-.tab-strip { display:flex; min-width:0; gap:2px; height:100%; overflow-x:auto; scrollbar-width:none }
+.tab-strip { display:flex; min-width:0; gap:2px; height:100%; overflow-x:auto; overscroll-behavior-inline:contain; scrollbar-width:none }
 .page-tab { display:flex; align-items:center; flex:1 1 170px; min-width:108px; width:170px; padding:0 5px 0 12px; border-radius:8px 8px 0 0; color:var(--muted); border:1px solid transparent }
 .page-tab:hover,.tab-add:hover { background:var(--hover) }
 .page-tab.current { background:var(--surface); border-color:var(--border); border-bottom-color:var(--surface); color:var(--text); font-weight:600 }
@@ -146,4 +164,5 @@ onUnmounted(()=>{
 .tab-menu { min-width:192px; max-height:calc(100dvh - 12px); overflow:auto }
 .tab-menu hr { margin:4px; border:0; border-top:1px solid var(--border) }
 .tab-menu button:disabled { opacity:.4 }
+.page-tab :focus-visible { outline-offset:-2px }
 </style>
