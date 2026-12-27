@@ -21,7 +21,41 @@ class ReviewController {
     private final ReviewService service;
     private final ObjectMapper json;
 
-    ReviewController(ReviewService service, ObjectMapper json) { this.service = service; this.json = json; }
+    private final ReviewLibrary library;
+    private final ReviewProgress progress;
+
+    ReviewController(ReviewService service, ObjectMapper json, ReviewLibrary library, ReviewProgress progress) {
+        this.service = service;
+        this.json = json;
+        this.library = library;
+        this.progress = progress;
+    }
+
+    @GetMapping("/overview")
+    ReviewProgress.Overview overview(Principal principal, @RequestParam(required=false) String timeZone) {
+        return progress.overview(Auth.userId(principal), timeZone);
+    }
+
+    @GetMapping("/progress")
+    ReviewProgress.Report progress(Principal principal, @RequestParam(required=false) String timeZone) {
+        return progress.report(Auth.userId(principal), timeZone);
+    }
+
+    @GetMapping("/favorites")
+    ReviewLibrary.Choices favorites(Principal principal, @RequestParam ReviewLibrary.Kind kind,
+            @RequestParam(defaultValue="") String q, @RequestParam(defaultValue="1") int page) {
+        return library.choices(Auth.userId(principal), kind, q, page);
+    }
+
+    @PostMapping("/favorites")
+    ReviewLibrary.Added enroll(Principal principal, @RequestBody ReviewLibrary.Selection selection) {
+        return library.add(Auth.userId(principal), selection);
+    }
+
+    @PostMapping("/favorites/batch")
+    ReviewLibrary.Added enrollBatch(Principal principal, @RequestBody List<ReviewLibrary.Selection> groups) {
+        return library.addBatch(Auth.userId(principal),groups);
+    }
 
     @PostMapping("/items")
     ReviewService.Card add(Principal principal, @RequestBody ReviewSources.AddItem item) {
@@ -38,8 +72,10 @@ class ReviewController {
     @GetMapping("/items")
     ReviewService.Cards items(Principal principal, @RequestParam(required=false) String category,
                               @RequestParam(required=false) Long videoId, @RequestParam(required=false) Integer page,
-                              @RequestParam(required=false) Integer size, @RequestParam(required=false) String timeZone) {
-        return service.cards(Auth.userId(principal), new ReviewService.Filter(category, videoId, page, size), false, timeZone);
+                              @RequestParam(required=false) Integer size, @RequestParam(required=false) String timeZone,
+                              @RequestParam(required=false) ReviewService.Status status,
+                              @RequestParam(required=false) String q) {
+        return service.cards(Auth.userId(principal), new ReviewService.Filter(category, videoId, page, size, q), false, timeZone, status);
     }
 
     @PostMapping("/items/{id}/answer")
@@ -57,8 +93,12 @@ class ReviewController {
     @GetMapping("/history")
     ReviewService.History history(Principal principal, @RequestParam(required=false) String category,
                                   @RequestParam(required=false) Long videoId, @RequestParam(required=false) Integer page,
-                                  @RequestParam(required=false) Integer size) {
-        return service.history(Auth.userId(principal), new ReviewService.Filter(category, videoId, page, size));
+                                  @RequestParam(required=false) Integer size, @RequestParam(required=false) String q,
+                                  @RequestParam(required=false) java.time.LocalDate day,
+                                  @RequestParam(required=false) String timeZone,
+                                  @RequestParam(required=false) ReviewScheduler.Rating rating) {
+        return service.history(Auth.userId(principal), new ReviewService.Filter(category, videoId, page, size, q),
+                day, timeZone, rating);
     }
 
     @GetMapping("/sources")

@@ -40,11 +40,59 @@ class ReviewIntegrationTest {
 
     @Autowired JdbcClient db;
     @Autowired ReviewService review;
+    @Autowired ReviewLibrary library;
+    @Autowired ReviewProgress progress;
     @Autowired FavoriteLineService favorites;
     @Autowired WordbookService wordbook;
     @Autowired SubtitleService subtitles;
 
     private final ReviewService.Filter all = new ReviewService.Filter(null, null, 1, 10);
+
+    @Test
+    void enrollsMixedFavoritesOnceAndReportsRatingsInTheLearnersCalendar() {
+        createUser(881);
+        createUser(882);
+        createVideo(881, 891);
+        var track = subtitles.createManual(881, 891,
+                new SubtitleDocument.Track("早课", "zh-CN", "en", "MANUAL", 6500L));
+        var cue = subtitles.createSegment(881, Long.parseLong(track.id()), SubtitleDocument.Segment.recognized(
+                "daily", 1000, 3600, "Make room for one more chair.", "再腾一个位置。", List.of("MANUAL"), "final", 1));
+        var phrase = wordbook.add(881, new WordbookService.Save(null, "make room for", "en", "给……腾出空间",
+                new WordbookService.ContextInput("891", track.id(), cue.id(), cue.startMs(), null, null)));
+        var line = favorites.addSegment(881, Long.parseLong(cue.resourceId()), cue.revision());
+        var selected = List.of(
+                new ReviewLibrary.Selection(ReviewLibrary.Kind.PHRASE, List.of(Long.valueOf(phrase.id()))),
+                new ReviewLibrary.Selection(ReviewLibrary.Kind.LINE, List.of(Long.valueOf(line.id()))));
+        assertThat(library.choices(881, ReviewLibrary.Kind.PHRASE, "腾出", 1).total()).isOne();
+        assertThat(library.choices(881, ReviewLibrary.Kind.LINE, "一个位置", 1).total()).isOne();
+        assertThat(library.addBatch(882, selected).added()).isZero();
+        assertThat(library.addBatch(881, selected).added()).isEqualTo(2);
+        assertThat(library.addBatch(881, selected).added()).isZero();
+        assertThat(library.choices(881, ReviewLibrary.Kind.LINE, "", 1).counts().values()).containsOnly(0L);
+        var query = new ReviewService.Filter(null, null, 1, 10, "腾出");
+        var card = review.cards(881, query, true, "Asia/Shanghai").items().getFirst();
+        assertThat(card.snapshot().learningText()).isEqualTo("Make room for one more chair.");
+        assertThat(card.snapshot().endMs()).isEqualTo(3600L);
+        var rating = ReviewScheduler.Rating.HARD;
+        var answer = new ReviewService.Answer(rating, card.revision());
+        var event = review.answer(881, Long.parseLong(card.id()), "enroll-hard", answer);
+        assertThat(review.answer(881, Long.parseLong(card.id()), "enroll-hard", answer).id()).isEqualTo(event.id());
+        assertThat(event.state().intervalMinutes()).isEqualTo(card.intervals().get(rating));
+        for (String zone : List.of("Asia/Shanghai", "Pacific/Honolulu", "America/New_York")) {
+            var date = event.reviewedAt().atZone(java.time.ZoneId.of(zone)).toLocalDate();
+            var report = progress.report(881, zone);
+            assertThat(report.overview().due()).isOne();
+            assertThat(report.days()).hasSize(30).anySatisfy(day -> {
+                assertThat(day.date()).isEqualTo(date);
+                assertThat(day.hard()).isOne();
+            });
+            assertThat(report.upcoming()).hasSize(7);
+            assertThat(report.upcoming().stream().mapToInt(ReviewProgress.Forecast::count).sum()).isOne();
+            assertThat(review.history(881, query, date, zone, rating).total()).isOne();
+            assertThat(review.history(881, query, date.minusDays(1), zone, rating).total()).isZero();
+            assertThat(review.history(882, query, date, zone, rating).total()).isZero();
+        }
+    }
 
     @Test
     void movesLegacySnapshotsToFavoritesAndIsolatesChangesFromOtherAccounts() throws Exception {

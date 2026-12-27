@@ -17,18 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FavoriteLineService {
     public record Line(String id, String segmentId, String contextId, ReviewSources.Snapshot snapshot,
-                Instant createdAt, boolean videoAvailable, boolean playable, String mediaKind, String coverUrl) {}
+                Instant createdAt, boolean videoAvailable, boolean playable, boolean localPlayable, String mediaKind, String coverUrl) {}
     public record Page(List<Line> items, long total) {}
     record GroupPage(List<List<Line>> items, long total) {}
 
     private static final String COLUMNS = """
             SELECT f.*,v.id IS NOT NULL AS video_available,v.media_kind,
                 cover.id AS cover_id,cover.storage_key AS cover_key,
-                v.id IS NOT NULL AND v.media_status='READY' AND EXISTS (
-                    SELECT 1 FROM media_asset m WHERE m.video_id=v.id AND m.user_id=f.user_id AND m.status='READY'
-                        AND (m.asset_type='PLAYBACK' OR (m.asset_type='ORIGINAL' AND m.mime_type='video/mp4'))
-                ) AS media_available
-            """;
+            """ + ReviewSources.PLAYBACK_COLUMNS;
     private static final String SOURCES = """
             FROM favorite_line f LEFT JOIN video v
               ON v.id=f.source_video_id AND v.user_id=f.user_id AND v.deleted_at IS NULL
@@ -194,8 +190,8 @@ public class FavoriteLineService {
         }
         return new Line(rs.getString("id"), rs.getString("segment_id"), rs.getString("context_id"), snapshot,
                 rs.getTimestamp("created_at").toInstant(), rs.getBoolean("video_available"),
-                rs.getBoolean("media_available") && snapshot.startMs() != null && snapshot.endMs() != null
-                        && snapshot.endMs() > snapshot.startMs(), rs.getString("media_kind"),
+                rs.getBoolean("media_available") && ReviewSources.hasTimeRange(snapshot),
+                rs.getBoolean("local_available") && ReviewSources.hasTimeRange(snapshot), rs.getString("media_kind"),
                 MediaAccessService.coverUrl(rs.getString("cover_id"), rs.getString("cover_key")));
     }
 

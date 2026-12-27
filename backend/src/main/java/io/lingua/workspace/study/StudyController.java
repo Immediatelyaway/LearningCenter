@@ -27,8 +27,8 @@ public class StudyController {
 
     @GetMapping("/study/recent")
     StudyService.RecentPage recent(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "30") int size,
-                                  Principal principal) {
-        return study.recent(Auth.userId(principal), page, size);
+                                   @RequestParam(defaultValue = "false") boolean inProgress, Principal principal) {
+        return study.recent(Auth.userId(principal), page, size, inProgress);
     }
 
     @GetMapping("/videos/{id}/notes")

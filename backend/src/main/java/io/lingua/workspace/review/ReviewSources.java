@@ -16,13 +16,30 @@ public class ReviewSources {
                     Long startMs, Long endMs, List<String> categories) {}
     record Source(String key, Long wordId, Long contextId, Long videoId, Snapshot snapshot) {}
 
-    private static final String WORD_COLUMNS = """
-            w.id AS word_id, w.lemma, w.language, w.entry_id,
-            COALESCE(NULLIF(TRIM(w.custom_definition),''),(
-                SELECT COALESCE(NULLIF(ds.definition_native,''),ds.definition_learning)
-                  FROM dictionary_sense ds WHERE ds.entry_id=w.entry_id ORDER BY ds.sort_order,ds.id LIMIT 1
-            ),'') AS definition
+    // The owning video is already scoped to the learner and excludes the trash.
+    // A local link can be opened only by a desktop client holding the corresponding grant.
+    static final String PLAYBACK_COLUMNS = """
+            v.id IS NOT NULL AND v.media_status='READY' AND (v.audio_channels IS NULL OR v.audio_channels>0)
+                AND v.local_file_key IS NOT NULL AS local_available,
+            v.id IS NOT NULL AND v.media_status='READY' AND (v.audio_channels IS NULL OR v.audio_channels>0)
+                AND EXISTS (
+                    SELECT 1 FROM media_asset m WHERE m.video_id=v.id AND m.user_id=v.user_id AND m.status='READY'
+                        AND (m.asset_type='PLAYBACK' OR (m.asset_type='ORIGINAL' AND m.mime_type='video/mp4'))
+                ) AS media_available
             """;
+
+    static boolean hasTimeRange(Snapshot s) {
+        return s.startMs()!=null && s.endMs()!=null && s.endMs()>s.startMs();
+    }
+
+    static final String WORD_DEFINITION = """
+            COALESCE(NULLIF(TRIM(w.custom_definition),''),(
+                SELECT COALESCE(NULLIF(ds.definition_native,''),NULLIF(ds.definition_learning,''))
+                  FROM dictionary_sense ds WHERE ds.entry_id=w.entry_id ORDER BY ds.sort_order,ds.id LIMIT 1
+            ),NULLIF(TRIM(w.note),''),'')
+            """;
+    private static final String WORD_COLUMNS = "w.id AS word_id, w.lemma, w.language, w.entry_id, "
+            + WORD_DEFINITION + " AS definition ";
 
     private final JdbcClient jdbc;
 
@@ -49,11 +66,25 @@ public class ReviewSources {
         return new Source("word:" + wordId, wordId, null, null, snapshot);
     }
 
+    Source wordForStudy(long user, long wordId) {
+        Long recent = jdbc.sql("""
+                SELECT c.id FROM user_word_context c JOIN user_word w ON w.id=c.user_word_id
+                WHERE w.user_id=? AND w.id=? AND w.unfavorited_at IS NULL AND TRIM(c.learning_text)<>''
+                ORDER BY c.created_at DESC,c.id DESC LIMIT 1
+                """).params(user,wordId).query(Long.class).optional().orElse(null);
+        if (recent == null) return word(user,wordId);
+        var example = context(user,recent);
+        var s = example.snapshot();
+        return new Source("word:" + wordId, wordId, recent, example.videoId(),
+                new Snapshot(Kind.WORD,s.prompt(),s.definition(),s.learningText(),s.nativeText(),s.language(),
+                        s.videoId(),s.videoTitle(),s.trackId(),s.segmentKey(),s.startMs(),s.endMs(),s.categories()));
+    }
+
     private Source context(long user, long contextId) {
         var row = jdbc.sql("SELECT " + WORD_COLUMNS + """
                 ,c.video_id,c.track_id,c.segment_key,c.start_ms,c.learning_text,c.native_text,
                 v.title AS video_title,
-                CASE WHEN s.start_ms=c.start_ms AND BINARY s.learning_text=BINARY c.learning_text THEN s.end_ms END AS end_ms
+                CASE WHEN s.start_ms=c.start_ms AND s.learning_text COLLATE utf8mb4_bin=c.learning_text COLLATE utf8mb4_bin THEN s.end_ms END AS end_ms
                 FROM user_word_context c JOIN user_word w ON w.id=c.user_word_id
                 LEFT JOIN video v ON v.id=c.video_id AND v.user_id=w.user_id
                 LEFT JOIN subtitle_track t ON t.id=c.track_id AND t.user_id=w.user_id AND t.video_id=v.id

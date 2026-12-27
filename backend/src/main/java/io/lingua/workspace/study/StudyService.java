@@ -72,12 +72,16 @@ public class StudyService {
     }
 
     public RecentPage recent(long user, int page, int size) {
+        return recent(user, page, size, false);
+    }
+
+    public RecentPage recent(long user, int page, int size, boolean inProgress) {
         int limit = Math.max(1, Math.min(size, 100));
         long offset = (Math.max(1, page) - 1L) * limit;
         String predicate = """
                 FROM study_progress p JOIN video v ON p.video_id=v.id AND p.user_id=v.user_id
                 WHERE p.user_id=:user AND v.deleted_at IS NULL
-                """;
+                """ + (inProgress ? " AND p.completed=FALSE AND v.media_status='READY'" : "");
         List<Recent> items = jdbc.sql("""
                 SELECT p.*, v.title, v.duration_ms, v.media_kind, v.local_file_key, v.size_bytes,
                        (SELECT MIN(a.id) FROM media_asset a WHERE a.video_id=v.id AND a.user_id=v.user_id

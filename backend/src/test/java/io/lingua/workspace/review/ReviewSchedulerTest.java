@@ -11,6 +11,21 @@ class ReviewSchedulerTest {
     private final Instant now = Instant.parse("2026-12-07T01:00:00Z");
 
     @Test
+    void adaptsAfterRepeatedLapsesAndPreviewsExactlyTheCommittedIntervals() {
+        var struggling = new ReviewScheduler.State(4320, 1, 6, 3);
+        var consistent = new ReviewScheduler.State(4320, 1, 6, 0);
+        assertThat(scheduler.intervals(struggling).get(GOOD)).isBetween(4321,8639);
+        assertThat(scheduler.intervals(consistent).get(GOOD)).isEqualTo(8640);
+        for (var state : java.util.List.of(struggling, consistent, ReviewScheduler.State.initial())) {
+            for (var rating : ReviewScheduler.Rating.values()) {
+                var plan=scheduler.schedule(state,rating,now);
+                assertThat(plan.dueAt()).isEqualTo(now.plusSeconds(scheduler.intervals(state).get(rating)*60L));
+                assertThat(plan.state().reviews()).isEqualTo(state.reviews()+1);
+            }
+        }
+    }
+
+    @Test
     void givesDeterministicIntervalsAndResetsStreakAfterALapse() {
         var first = ReviewScheduler.State.initial();
         assertThat(scheduler.schedule(first, AGAIN, now).dueAt()).isEqualTo(now.plusSeconds(600));

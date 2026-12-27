@@ -64,8 +64,10 @@ public class ActivityService {
         try { zone = ZoneId.of(timeZone); }
         catch (DateTimeException error) { throw ApiException.badRequest("INVALID_ACTIVITY_TIME_ZONE", "请选择有效时区"); }
 
-        var first = LocalDate.of(year, 1, 1);
-        var now = Instant.now();
+        return summary(user, LocalDate.of(year, 1, 1), zone, Instant.now());
+    }
+
+    public Summary summary(long user, LocalDate first, ZoneId zone, Instant now) {
         long from = epoch(first, zone);
         long to = Math.min(epoch(first.plusYears(1), zone), now.toEpochMilli());
         try (var rows = jdbc.sql("""
@@ -146,7 +148,8 @@ public class ActivityService {
             longest = Math.max(streak, longest);
             previous = day;
         }
-        int current = today.getYear() == first.getYear() && previous != null && !previous.isBefore(today.minusDays(1)) ? streak : 0;
+        int current = !today.isBefore(first) && today.isBefore(first.plusYears(1)) && previous != null
+                && !previous.isBefore(today.minusDays(1)) ? streak : 0;
         return new Summary(values, values.stream().mapToLong(Day::watchedMs).sum(), videos.size(), values.size(), longest, current);
     }
 
