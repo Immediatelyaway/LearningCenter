@@ -7,6 +7,7 @@ import { errorText } from '../../api/http'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import { useNotices } from '../../stores/notices'
+import PlanTrends from './PlanTrends.vue'
 import PlanActivity from './PlanActivity.vue'
 import PlanEditor from './PlanEditor.vue'
 import PlanDetails from './PlanDetails.vue'
@@ -21,6 +22,7 @@ const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const today=ref(todayKey())
 const date=computed(()=>isPlanDate(route.query.date) ? route.query.date : today.value)
 const selectedPlanId=computed(()=>typeof route.query.plan==='string' && /^\d+$/.test(route.query.plan) ? route.query.plan : '')
+const chartSettings=ref(false)
 const calendarRegion=ref<HTMLElement>()
 const dialogView=ref<HTMLElement>()
 const month=computed(()=>date.value.slice(0,7))
@@ -299,7 +301,7 @@ async function updateVideo(videoId:string, completed:boolean) {
     <header class="page-heading plans-heading">
       <h1>学习计划</h1>
       <div class="plan-actions">
-        <RouterLink to="/review?plan=today" class="ui-button ghost">今日安排</RouterLink>
+        <UiButton variant="ghost" @click="chartSettings=true">图表设置</UiButton>
         <UiButton variant="primary" @click="add()"><Plus :size="17" /> 新增计划</UiButton>
       </div>
     </header>
@@ -307,11 +309,14 @@ async function updateVideo(videoId:string, completed:boolean) {
     <PlanActivity :year="year" :selected-date="date" :current-year="currentYear" :activity="activity" :loading="activityLoading"
       :error="activityError" @year="selectDate(shiftMonths(date,$event*12))" @select="selectDate" @retry="loadActivity" />
 
+    <PlanTrends v-model:settings="chartSettings" :date="date" :today="today" :activity="activity"
+      :plans="groups.map(group=>group.plan)" @select="selectDate" @inspect="inspectCalendarPlan">
     <div ref="calendarRegion" class="plan-calendar-region" tabindex="-1">
       <PlanMonthCalendar :date="date" :today="today" :groups="groups" :loading="plansLoading" :error="planError"
         @select="selectDate" @refresh="loadDetail()" @inspect="inspectCalendarPlan" @day-plans="showDayPlans"
         @month="selectDate(shiftMonths(date,$event))" @today="goToday" @retry="loadPlans" />
     </div>
+    </PlanTrends>
 
     <UiDialog v-model="dialogOpen" :title="dialogTitle" :busy="saving" :fallback-focus="calendarRegion" :stable="open && !editing" wide>
       <div ref="dialogView" class="plan-dialog-view" tabindex="-1">
@@ -359,9 +364,11 @@ async function updateVideo(videoId:string, completed:boolean) {
 <style scoped>
 .learning-plans-page {
   display:grid;
-  grid-template-rows:auto auto minmax(0,1fr);
+  grid-template-columns:minmax(0,1fr);
   gap:clamp(8px,1.65vh,18px);
-  height:100%;
+  height:auto;
+  width:100%;
+  max-width:none;
   padding-block:clamp(10px,2.4vh,27px);
 }
 .plans-heading { display:flex; flex-direction:row; align-items:center; justify-content:space-between; margin:0; }
@@ -369,7 +376,7 @@ async function updateVideo(videoId:string, completed:boolean) {
 .plan-actions { display:flex; gap:6px; align-items:center }
 @media(max-width:440px) { .plan-actions { gap:0 } .plans-heading { gap:4px; flex-wrap:wrap } .plan-actions .ui-button { padding-inline:7px } }
 .plans-heading :deep(.ui-button) { flex:none; }
-.plan-calendar-region { display:flex; min-width:0; min-height:220px; }
+.plan-calendar-region { display:flex; min-width:0; min-height:clamp(358px,43vh,460px); }
 .plan-calendar-region > :deep(.month-calendar) { flex:1; }
 @media(max-height:340px) {
   /* At extreme zoom, keep the page controls reachable even if the calendar cannot share the viewport. */

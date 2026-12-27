@@ -36,6 +36,7 @@ export interface SubtitleHit {
   learningText: string; nativeText: string; matches: { field: string; start: number; end: number }[]
 }
 export interface StudyProgress {
+  practiceCount?: number
   videoId: Id; mediaKind?: 'VIDEO' | 'AUDIO'; positionMs: number; playbackRate: number; volume: number; activeTrackId: Id | null
   completed: boolean; lastStudiedAt?: string; title?: string; durationMs?: number; coverUrl?: string | null
   localFileKey?: string | null; sizeBytes?: number

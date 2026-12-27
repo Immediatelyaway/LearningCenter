@@ -269,7 +269,6 @@ async function toggleWord(item: Word) {
     <div class="page-heading">
       <div><h1>收藏夹</h1><p>查看和导出收藏的单词、短语与台词。</p></div>
       <div class="heading-actions">
-        <RouterLink class="ui-button" :to="{path:'/review',query:{add:tab==='lines'?'LINE':'WORD'}}"><BookOpen :size="16" /> 加入复习</RouterLink>
         <UiButton @click="exportOpen=true"><Download :size="16" /> 导出</UiButton>
         <UiButton v-if="tab==='words'" @click="manualTerm=''; manualNote=''; manualOpen=true"><Plus :size="16" /> 添加词条</UiButton>
       </div>

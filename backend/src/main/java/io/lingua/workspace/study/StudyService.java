@@ -25,7 +25,7 @@ public class StudyService {
                            Instant lastStudiedAt, boolean completed) {}
     public record Recent(String videoId, String title, Long durationMs, String mediaKind, String coverUrl,
                          String localFileKey, long sizeBytes, long positionMs, double playbackRate,
-                         double volume, String activeTrackId, Instant lastStudiedAt, boolean completed) {}
+                         double volume, String activeTrackId, Instant lastStudiedAt, boolean completed, long practiceCount) {}
     public record RecentPage(List<Recent> items, long total) {}
     public record NoteInput(Long positionMs, String content, String segmentId) {
         public NoteInput(Long positionMs, String content) { this(positionMs, content, null); }
@@ -84,6 +84,11 @@ public class StudyService {
                 """ + (inProgress ? " AND p.completed=FALSE AND v.media_status='READY'" : "");
         List<Recent> items = jdbc.sql("""
                 SELECT p.*, v.title, v.duration_ms, v.media_kind, v.local_file_key, v.size_bytes,
+                       (SELECT COUNT(DISTINCT c.user_word_id) FROM user_word_context c
+                         JOIN user_word w ON w.id=c.user_word_id WHERE c.video_id=v.id
+                         AND w.user_id=v.user_id AND w.unfavorited_at IS NULL)
+                       + (SELECT COUNT(*) FROM favorite_line f WHERE f.source_video_id=v.id
+                         AND f.user_id=v.user_id AND f.cancelled_at IS NULL) AS practice_count,
                        (SELECT MIN(a.id) FROM media_asset a WHERE a.video_id=v.id AND a.user_id=v.user_id
                         AND a.asset_type='COVER' AND a.status='READY') AS cover_id
                 """ + predicate + " ORDER BY p.last_studied_at DESC,p.video_id DESC LIMIT :size OFFSET :offset")
@@ -94,7 +99,7 @@ public class StudyService {
                     return new Recent(p.videoId(), rs.getString("title"), rs.getObject("duration_ms", Long.class), rs.getString("media_kind"),
                             cover == null ? null : "/api/v1/media/" + cover + "/content", rs.getString("local_file_key"), rs.getLong("size_bytes"),
                             p.positionMs(), p.playbackRate(),
-                            p.volume(), p.activeTrackId(), p.lastStudiedAt(), p.completed());
+                            p.volume(), p.activeTrackId(), p.lastStudiedAt(), p.completed(),rs.getLong("practice_count"));
                 }).list();
         long total = jdbc.sql("SELECT COUNT(*) " + predicate).param("user", user).query(Long.class).single();
         return new RecentPage(items, total);

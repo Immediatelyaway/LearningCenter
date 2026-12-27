@@ -50,7 +50,7 @@ const localDate = (page: Page) => page.evaluate(()=>{
   return date.getFullYear()+'-'+month+'-'+day
 })
 
-test('fits the activity chart and full six-week calendar to the workspace', async ({ page }) => {
+test('fits a full width heatmap, calendar and trends without horizontal page overflow', async ({ page }) => {
   const selected = '2026-08-03'
   const plans = ['第一项','第二项','第三项'].map((title,index)=>({
     id:String(index+1),parentId:null,title,notes:'',startDate:selected,dueDate:index===0?'2026-08-30':selected,
@@ -78,8 +78,14 @@ test('fits the activity chart and full six-week calendar to the workspace', asyn
   for (const viewport of [{width:1728,height:980},{width:1280,height:720},{width:1024,height:600},{width:390,height:844}]) {
     await page.setViewportSize(viewport)
     await expect(heatmap).toBeVisible()
-    await expect.poll(()=>main.evaluate(element=>element.scrollHeight-element.clientHeight)).toBeLessThanOrEqual(1)
+    await expect.poll(()=>main.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1)
+    await last.scrollIntoViewIfNeeded()
     await expect(last).toBeInViewport({ratio:.98})
+    await expect(page.locator('.trend .bars button')).toHaveCount(7)
+    await expect.poll(async()=>{
+      const a=(await calendar.boundingBox())!, b=(await page.locator('.trend').boundingBox())!
+      return viewport.width>=1280 ? b.x>=a.x+a.width-1 : viewport.width>400 || b.y>a.y
+    }).toBeTruthy()
     await expect.poll(()=>calendar.locator('.calendar-body').evaluate(el=>Math.max(el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight))).toBeLessThanOrEqual(1)
   }
 

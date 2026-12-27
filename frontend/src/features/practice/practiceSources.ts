@@ -150,7 +150,7 @@ export async function loadPracticeCards(
         alternateEnglish:word.entry?.spellings,
         origin: context?.videoId ? {
           videoId:context.videoId, videoTitle:context.videoTitle || titles.get(context.videoId) || '来源视频',
-          startMs:context.startMs, trackId:context.trackId ?? undefined,
+          startMs:context.startMs, trackId:context.trackId ?? undefined, learningText:context.learningText, nativeText:context.nativeText,
         } : undefined,
       })
     }

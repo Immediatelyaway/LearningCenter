@@ -128,7 +128,7 @@ function keyboard(event:KeyboardEvent,date:string) {
 .activity-metrics dt { color:var(--muted); font-size:.82rem; }
 .activity-metrics dd { margin:0; font-size:clamp(.98rem,1.3vw,1.2rem); font-weight:620; font-variant-numeric:tabular-nums; }
 .activity-scroller { overflow-x:auto; padding:3px 3px 6px; scrollbar-width:thin; }
-.activity-chart { min-width:680px; max-width:1240px; }
+.activity-chart { min-width:680px; width:100%; }
 .activity-grid,.activity-months { display:grid; grid-template-columns:repeat(var(--weeks),minmax(0,1fr)); gap:var(--activity-spacing); }
 .activity-week { display:grid; grid-template-rows:repeat(7,minmax(0,1fr)); gap:var(--activity-spacing); }
 .activity-day,.activity-spacer { display:block; aspect-ratio:1; width:100%; border-radius:4px; }

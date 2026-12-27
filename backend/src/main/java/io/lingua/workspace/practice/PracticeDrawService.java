@@ -43,7 +43,12 @@ public class PracticeDrawService {
     public record Draw(@NotBlank @Size(max = 100) String title,
                        @NotNull @Pattern(regexp = "IMMEDIATE|AFTER_SUBMIT") String judgeMode,
                        @Min(1) @Max(5000) int requested, @NotNull @Valid Settings settings) {}
-    private record Origin(String videoId, String videoTitle, Long startMs, String trackId, Long endMs) {}
+    private record Origin(String videoId, String videoTitle, Long startMs, String trackId, Long endMs,
+                          String learningText, String nativeText) {
+        Origin(String videoId, String videoTitle, Long startMs, String trackId, Long endMs) {
+            this(videoId,videoTitle,startMs,trackId,endMs,null,null);
+        }
+    }
     private record Card(String id, String kind, String english, String chinese, List<String> alternateEnglish, Origin origin,
                         String audioUs, String audioUk, boolean listeningOnly) {
         Card(String id, String kind, String english, String chinese, List<String> alternateEnglish, Origin origin) {
@@ -403,7 +408,8 @@ public class PracticeDrawService {
                 if (context == null && !settings.videoIds().isEmpty()) continue;
                 var meaning = entry == null ? word.customDefinition() : entry.senses().stream().map(DictionaryService.Sense::definitionNative)
                         .filter(PracticeDrawService::hasChinese).findFirst().orElse(word.customDefinition());
-                var origin = context == null ? null : new Origin(context.videoId(), context.videoTitle(), context.startMs(), context.trackId(), null);
+                var origin = context == null ? null : new Origin(context.videoId(), context.videoTitle(), context.startMs(), context.trackId(), null,
+                        context.learningText(), context.nativeText());
                 cards.add(new Card("favorite-word:" + word.id(), "word", word.lemma(), Objects.requireNonNullElse(meaning, ""),
                         entry == null ? List.of() : entry.spellings(), origin,
                         entry == null ? null : entry.audioUs(), entry == null ? null : entry.audioUk(), false));

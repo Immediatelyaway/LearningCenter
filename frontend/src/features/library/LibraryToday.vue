@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onUnmounted, ref } from 'vue'
-import { ChevronRight, CirclePlay, Layers, SlidersHorizontal, X } from 'lucide-vue-next'
-import { useDaily } from '../review/useDaily'
-import { dailyGoal, localTime } from '../review/review'
+import { CirclePlay, SlidersHorizontal, X } from 'lucide-vue-next'
 import { useSession } from '../../stores/session'
 import { useNotices } from '../../stores/notices'
 import { embedded } from '../../app/edition'
@@ -14,23 +12,10 @@ import type { Page, StudyProgress } from '../../types/model'
 const QuickSetupDialog = defineAsyncComponent(()=>import('../settings/QuickSetupDialog.vue'))
 const session = useSession()
 const notices = useNotices()
-const { overview, error } = useDaily(false)
-const goal = computed(()=>dailyGoal(session.preferences.preferences.reviewGoal))
 const setup = ref(false)
 const showSetup = computed(()=>!embedded && session.preferencesReady && session.preferences.preferences.quickSetupPending===true)
 const recent = ref<StudyProgress>()
 const resume = computed(()=>recent.value && !recent.value.completed ? recent.value : undefined)
-const due = computed(()=>overview.value?.due ?? 0)
-const subtitle = computed(()=>{
-  const data=overview.value
-  if (error.value) return '进度更新失败，点击查看'
-  if (!data) return '正在读取复习进度…'
-  if (!data.active && !data.paused) return '从收藏开始'
-  if (due.value) return '已复习 '+data.distinctCards+' / '+goal.value+' 张'
-  if (data.nextDueAt) return '下次 '+localTime(data.nextDueAt)
-  return '已暂停 '+data.paused+' 张'
-})
-
 let request:AbortController|undefined
 async function loadRecent() {
   request?.abort()
@@ -38,7 +23,7 @@ async function loadRecent() {
   try {
     const response=await api<Page<StudyProgress>>('/study/recent?page=1&size=1&inProgress=true',{signal:current.signal})
     if (!current.signal.aborted) recent.value=response.items[0]
-  } catch { /* Continue to show library and review shortcuts without a preview. */ }
+  } catch { /* Continue to show library shortcuts without a preview. */ }
 }
 useForeground(loadRecent)
 void loadRecent()
@@ -58,11 +43,6 @@ function dismiss() {
     <RouterLink v-if="resume" class="shortcut resume" :to="{path:'/study/'+resume.videoId,query:{back:'/library'}}" :title="resume.title">
       <CirclePlay :size="19" />
       <span><b>继续学习<template v-if="session.preferences.preferences.resumePlayback!==false"> · {{ timestamp(resume.positionMs) }}</template></b><small>{{ resume.title }}</small></span>
-    </RouterLink>
-    <RouterLink class="shortcut daily" to="/review">
-      <Layers :size="18" />
-      <span><b>今日复习<span v-if="due"> · {{ due }} 张到期</span></b><small>{{ subtitle }}</small></span>
-      <ChevronRight :size="15" />
     </RouterLink>
   </div>
 </template>

@@ -5,6 +5,7 @@ import { ChartNoAxesColumn, ChevronLeft, ChevronRight, Columns2, Columns3, Eye, 
 import { useNotices } from '../../stores/notices'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
+import QuestionContexts from './QuestionContexts.vue'
 import { timestamp } from '../../app/format'
 import { errorText } from '../../api/http'
 import { useMediaExcerpt } from '../../components/useMediaExcerpt'
@@ -413,8 +414,9 @@ function splitKey(event: KeyboardEvent) {
               </template>
               <div v-else lang="en">{{ question.item.english }}</div>
               <p v-if="question.item.chinese" lang="zh-CN">{{ question.item.chinese }}</p>
+              <QuestionContexts v-if="question.item.kind==='word'" :key="question.id" :item="question.item"/>
               <div class="practice-answer-actions">
-                <RouterLink v-if="question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
+                <RouterLink v-if="question.item.kind!=='word' && question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
                   {{ question.item.origin.videoTitle }}<template v-if="question.item.origin.startMs != null"> · {{ timestamp(question.item.origin.startMs) }}</template>
                 </RouterLink>
                 <UiButton v-if="statuses[question.id]==='incorrect' || statuses[question.id]==='unknown'" variant="ghost" size="small" @click="openLearning(question)">学习提升</UiButton>

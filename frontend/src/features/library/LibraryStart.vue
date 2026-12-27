@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowRight, BookOpen, ChevronDown, ChevronUp, FilePenLine, Headphones, Link2, Mic, Plus, Upload, Volume2 } from 'lucide-vue-next'
-import { useRouter } from 'vue-router'
 import { api, errorText } from '../../api/http'
 import { desktopLocalMedia } from '../../app/localMedia'
 import { lite } from '../../app/edition'
 import UiButton from '../../components/UiButton.vue'
 import { useNotices } from '../../stores/notices'
-import { reviewApi } from '../review/review'
 import { speak, pronunciationBusy } from '../vocabulary/speech'
 import { resourceAccept } from './resourceFiles'
 
 defineProps<{ busy:boolean; writing:boolean }>()
 const emit=defineEmits<{ link:[]; upload:[files:File[]]; online:[]; document:[] }>()
-const router=useRouter()
 const notices=useNotices()
 const ShadowingDialog=defineAsyncComponent(()=>import('../study/speaking/ShadowingDialog.vue'))
 const allowOnline=import.meta.env.MODE!=='apple'
@@ -30,7 +27,7 @@ const translation='咱们再腾个位置，放一把椅子吧。'
 const lemma='make room for'
 const definition='给……腾出空间'
 let playback:AbortController|undefined
-let saved:string|undefined
+const saved=ref<string>()
 
 function pick(event:Event) {
   const input=event.currentTarget as HTMLInputElement
@@ -52,15 +49,14 @@ async function add() {
   problem.value=''
   adding.value=true
   try {
-    if (!saved) {
+    if (!saved.value) {
       const word=await api<{id:string}>('/wordbook',{method:'POST',body:{lemma,language:'en',customDefinition:definition}})
-      saved=word.id
+      saved.value=word.id
     }
-    const {added}=await reviewApi.enroll('PHRASE',[saved])
-    notices.show(added?'短语已收藏并加入复习':'短语已收藏，保留已有复习进度')
-    if (router.currentRoute.value.path==='/library') await router.push('/review')
+    notices.show('短语已收藏，可在收藏夹查看')
+    expanded.value=false
   } catch(e) {
-    problem.value=(saved?'短语已收藏，加入复习未完成。':'')+errorText(e)
+    problem.value=errorText(e)
   } finally { adding.value=false }
 }
 onBeforeUnmount(()=>playback?.abort())
@@ -71,7 +67,7 @@ onBeforeUnmount(()=>playback?.abort())
     <div class="badge"><Headphones :size="25" /><BookOpen :size="15" /></div>
     <h2>从一份喜欢的素材开始</h2>
     <p>{{ desktopLocalMedia ? '拖入本地文件就能开始学习，原文件留在原处。' :
-      lite ? '添加音视频，听原声、看字幕、收藏喜欢的表达。' : '添加音视频或文档，边学边收藏，再按记忆情况复习。' }}</p>
+      lite ? '添加音视频，听原声、看字幕、收藏喜欢的表达。' : '添加音视频或文档，边学边收藏。视频里的收藏会自动加入本片自测。' }}</p>
     <div class="start-actions">
       <UiButton variant="primary" :disabled="busy" @click="desktopLocalMedia ? emit('link') : upload?.click()">
         <Upload :size="16" /> {{ desktopLocalMedia?'选择本地文件':'选择资源' }}
@@ -95,7 +91,7 @@ onBeforeUnmount(()=>playback?.abort())
       <p v-else>试着猜一猜，高亮的短语是什么意思？</p>
       <div class="sample-actions">
         <UiButton v-if="!reveal" size="small" @click="reveal=true">看释义 <ArrowRight :size="15" /></UiButton>
-        <UiButton v-else size="small" :disabled="adding" @click="add"><Plus :size="15" /> {{ saved && problem?'重试加入复习':'收藏并加入复习' }}</UiButton>
+        <UiButton v-else size="small" :disabled="adding || !!saved" @click="add"><Plus :size="15" /> {{ saved?'已收藏':'收藏短语' }}</UiButton>
         <UiButton size="small" variant="ghost" @click="playback?.abort();shadow=true"><Mic :size="15" /> 试跟读</UiButton>
       </div>
       <p v-if="problem" role="alert" class="error-text">{{ problem }}</p>

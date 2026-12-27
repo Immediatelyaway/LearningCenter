@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ClipboardCheck } from 'lucide-vue-next'
 import StudyPanels from './StudyPanels.vue'
 import { useListeningClip } from './useListeningClip'
 import ShadowingDialog from './speaking/ShadowingDialog.vue'
@@ -71,18 +72,18 @@ const sentenceFavorites = useSentenceFavorites()
 const videoId = computed(() => String(route.params.videoId))
 const fromLessons=computed(()=>route.query.back==='/agent/lessons')
 const fromRecent = computed(() => route.query.back === '/recent')
-const fromReview = computed(() => route.query.back === '/review')
+const fromVideoTest = computed(() => route.query.back === '/recent/'+videoId.value+'/test')
 const fromFavorites = computed(() => typeof route.query.back === 'string' && /^\/favorites(?:\?|$)/.test(route.query.back))
 const fromCorpus = computed(() => typeof route.query.back === 'string' && /^\/corpus(?:\?|$)/.test(route.query.back))
 const fromPlans = computed(() => typeof route.query.back === 'string' && /^\/plans(?:\?date=\d{4}-\d{2}-\d{2}(?:&plan=\d+)?|\?plan=\d+)?$/.test(route.query.back))
 const returning = computed(() => {
-  if (fromReview.value) return '/review'
+  if (fromVideoTest.value) return '/recent/'+videoId.value+'/test'
   if (typeof route.query.back === 'string' && (fromLessons.value || fromRecent.value || fromFavorites.value || fromCorpus.value || fromPlans.value || /^\/library(?:\/|\?|$)/.test(route.query.back))) return route.query.back
   const folder = video.value?.folderId
   return folder && folder !== library.tree.rootId ? '/library/' + folder : '/library'
 })
 const returnLabel = computed(() => fromLessons.value ? '返回字幕讲解' : fromPlans.value ? '返回学习计划' : fromRecent.value ? '返回最近学习' : fromFavorites.value ? '返回收藏夹'
-  : fromReview.value ? '返回今日复习' : route.query.back && route.query.back!=='/library' ? '返回字幕检索' : '返回资料库')
+  : fromVideoTest.value ? '返回本片自测' : route.query.back && route.query.back!=='/library' ? '返回字幕检索' : '返回资料库')
 const player = ref<HTMLMediaElement>()
 const playerFrame = ref<HTMLElement>()
 const list = ref<HTMLElement>()
@@ -307,6 +308,18 @@ const lookupPoint = ref({ x: 0, y: 0 })
 const lookupPanel = ref<HTMLElement>()
 let lookupAnchor: HTMLElement | undefined
 const savedWordId = ref<string>()
+const linkedSentence = ref(false)
+async function linkSentence() {
+  if (savingWord.value || !savedWordId.value || !context.value) return
+  const request=lookupGeneration
+  savingWord.value=true
+  try {
+    await api('/wordbook/'+savedWordId.value+'/contexts',{method:'POST',body:context.value})
+    if (request===lookupGeneration) linkedSentence.value=true
+    notices.show('已将这句原文关联到收藏，并加入本片自测')
+  } catch (e) { notices.failed(e) }
+  finally { savingWord.value=false }
+}
 const wordDetailsOpen = ref(false)
 const favoriteTerms = ref<Record<string, ReadonlySet<string>>>({})
 const savedTerms = () => favoriteTerms.value[track.value?.learningLanguage || 'en']
@@ -938,6 +951,7 @@ async function lookup(raw: string, row: StudyCue, event: MouseEvent) {
   await fetchLookup(word)
 }
 async function fetchLookup(word: string) {
+  linkedSentence.value=false
   clearTimeout(refreshPhraseLookup)
   waitingForPhrase.value = false
   const request = ++lookupGeneration
@@ -1013,6 +1027,7 @@ async function toggleWord(manual = false) {
     })
     if (request === lookupGeneration) {
       savedWordId.value = saved?.id
+      linkedSentence.value=!!(saved && context.value)
       manualOpen.value = false
       if (manual) {
         await nextTick()
@@ -1032,7 +1047,7 @@ async function showDictionary() {
 }
 function vocabularyContext(startMs: number, trackId: string): Context | undefined {
   const row = rows.value.find(cue => cue.ownerTrackId===trackId && cue.startMs===startMs)
-  if (!row) return
+  if (!row) return {videoId:videoId.value,trackId,startMs,learningText:'',nativeText:''}
   return { videoId:videoId.value, trackId, segmentId:row.id, startMs, learningText:row.learningText, nativeText:row.nativeText }
 }
 function openVocabularyWord(word: string, startMs: number, trackId: string, language: string, event: MouseEvent) {
@@ -1527,6 +1542,7 @@ function highlight(text: string) {
         </div>
       </div>
       <div class="heading-actions">
+        <RouterLink v-if="video" class="ui-button icon" title="本片自测" aria-label="本片自测" :to="'/recent/'+videoId+'/test'"><ClipboardCheck :size="17" /></RouterLink>
         <UiButton v-if="video && !isAudio" variant="icon" title="更改布局" aria-label="更改布局" @click="layoutOpen=true"><LayoutTemplate :size="17" /></UiButton>
         <UiButton v-if="video" variant="icon" :aria-label="studyFullscreen?'退出工作台全屏':'工作台全屏'" :title="studyFullscreen?'退出工作台全屏':'工作台全屏'"
           :aria-pressed="studyFullscreen" @click="studyFullscreen=!studyFullscreen"><component :is="studyFullscreen?Minimize:Maximize" :size="17" /></UiButton>
@@ -1733,6 +1749,9 @@ function highlight(text: string) {
         <GenerateWord v-if="!waitingForPhrase" :word="lookupText" :language="lookupLanguage" :sentence="context?.learningText" @saved="entry=$event; nextTick(positionLookup)" />
       </template>
       </template>
+      <button v-if="savedWordId && context" class="bare-link sentence-link" type="button" :disabled="savingWord || linkedSentence" @click="linkSentence">
+        {{ linkedSentence?'已关联本句':'将本句关联到收藏' }}
+      </button>
       <div class="word-popover-actions">
         <button v-if="canAskSubtitle && context" class="ask-selection" type="button" title="将选段和当前台词发给文本模型讲解" @click="askSubtitle"><Sparkles :size="14"/>问问 AI</button>
         <template v-if="lookupText.length<=200">
@@ -1787,6 +1806,9 @@ function highlight(text: string) {
         <GenerateWord :word="lookupText" :language="lookupLanguage" @saved="entry=$event" />
         <CorpusWordLink :term="lookupText" />
       </template>
+      <UiButton v-if="savedWordId && context" size="small" :disabled="savingWord || linkedSentence" @click="linkSentence">
+        {{ linkedSentence?'已关联本句':'将本句关联到收藏' }}
+      </UiButton>
       <RouterLink class="bare-link word-dictionary-link" :to="{ path:'/dictionary', query:{ q:entry?.lemma || lookupText || undefined } }">
         打开词典
       </RouterLink>
@@ -2082,7 +2104,8 @@ function highlight(text: string) {
 .word-popover { z-index:38; max-height:calc(100dvh - 16px); overflow:auto; }
 .ask-selection { display:inline-flex; align-items:center; gap:5px; padding:7px 10px; background:var(--text); color:var(--surface); border-radius:7px; font-weight:550; font-size:.86rem }
 .word-popover-heading h3 { max-height:7em;overflow:auto }
-.word-popover-actions { display:flex; gap:9px; align-items:center; }
+.sentence-link { font-size:.83rem; margin:6px 0; }
+.word-popover-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
 .word-detail-link { padding:5px 3px; }
 .word-detail-link:disabled { opacity:.5; }
 .word-dictionary-link { display:inline-block; margin-top:9px; font-size:.85rem; }

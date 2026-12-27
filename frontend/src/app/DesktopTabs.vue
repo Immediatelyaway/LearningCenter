@@ -15,7 +15,7 @@ const popup=ref<HTMLElement>()
 const menu=ref<{x:number;y:number;id?:string;link?:HTMLAnchorElement}>()
 const titles:Record<string,string>={
   library:'资料库',study:'学习工作台',documents:'文档',agent:'智能体',tasks:'任务中心',
-  plans:'学习计划',practice:'自我检测',favorites:'收藏夹',review:'今日复习',recent:'最近学习',
+  plans:'学习计划',practice:'自我检测',favorites:'收藏夹',recent:'最近学习',
   dictionary:'公共词库',settings:'设置',trash:'回收站',
 }
 function send(action:string,key?:string,filename?:string) {
@@ -61,7 +61,10 @@ function receive(e:Event) {
     menu.value=undefined
     tasks.disconnect()
     document.querySelectorAll('video,audio').forEach(el=>(el as HTMLMediaElement).pause())
-  } else if(visible && !wasVisible) tasks.connect()
+  } else if(visible && !wasVisible) {
+    tasks.connect()
+    window.dispatchEvent(new Event('lingua-tab-activated'))
+  }
   if(visible) void nextTick(revealCurrentTab)
 }
 function show(e:MouseEvent,id?:string,link?:HTMLAnchorElement) {

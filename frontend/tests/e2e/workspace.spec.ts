@@ -325,6 +325,8 @@ test('register, upload a video, import bilingual subtitles, seek and collect a w
   const dictionary = page.getByRole('dialog', { name: '单词详情' })
   await expect(dictionary.getByRole('heading', { name: 'significant', exact: true })).toBeVisible()
   await expect(dictionary.getByRole('button', { name: '取消收藏单词', exact: true })).toBeEnabled()
+  await dictionary.getByRole('button',{name:'将本句关联到收藏'}).click()
+  await expect(dictionary.getByRole('button',{name:'已关联本句'})).toBeDisabled()
   await dictionary.getByRole('button', { name: '关闭', exact: true }).click()
   await wordTable.getByRole('button', { name: '跳转到 significant 首次出现的字幕' }).click()
   await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1, 1)
@@ -347,20 +349,23 @@ test('register, upload a video, import bilingual subtitles, seek and collect a w
   await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1, 1)
   await page.getByRole('link', { name: '返回字幕检索' }).click()
   await expect(page.getByRole('textbox', { name: '资料库搜索' })).toHaveValue('significant')
-  await page.goto('/review?add=WORD')
-  const picker=page.getByRole('dialog',{name:'从收藏加入复习'})
-  await picker.getByRole('checkbox',{name:/significant/}).check()
-  await picker.getByRole('button',{name:'加入复习',exact:true}).click()
-  await page.getByRole('button',{name:/开始复习/}).click()
-  await expect(page.getByRole('button',{name:'跟读原句'})).toHaveCount(0)
-  await page.getByRole('button',{name:/显示答案/}).click()
-  await expect(page.locator('.answer strong').first()).not.toHaveText('考试里经常出现')
-  await expect(page.locator('.answer')).toContainText('A significant challenge.')
+  await page.goto('/recent')
+  await page.getByRole('link',{name:/本片自测/}).first().click()
+  await page.locator('.catalog summary').click()
+  await page.locator('.catalog').getByRole('button',{name:/单词 significant/}).click()
+  await page.getByRole('button',{name:'查看答案',exact:true}).click()
+  await expect(page.locator('.source')).toContainText('A significant challenge.')
+  await expect(page.locator('.source')).toContainText('一个重要的挑战。')
+  await expect(page.locator('.source a').first()).toContainText('00:02')
+  await expect(page.locator('.source a')).toHaveCount(1)
   await page.screenshot({path:testInfo.outputPath('word-context.png'),animations:'disabled'})
-  await page.getByRole('button',{name:'跟读原句'}).click()
+  await page.getByRole('button',{name:'跟读原句'}).first().click()
   await expect(page.getByRole('dialog',{name:'台词跟读'})).toContainText('A significant challenge.')
   await page.keyboard.press('Escape')
-  await expect(page.locator('.answer')).toBeVisible()
+  await page.locator('.source a').first().click()
+  await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1,1)
+  await page.getByRole('link',{name:'返回本片自测'}).click()
+  await expect(page.getByRole('heading',{name:'本片自测'})).toBeVisible()
 })
 
 test('shadow a line with an artificial stream, review the transcript and release the microphone', async ({page},info)=>{
@@ -488,7 +493,7 @@ test('player can retry a refused media request without leaving the lesson',async
   expect(page.url()).toBe(lesson)
 })
 
-test('search bilingual cues, replay and shadow a favorite during review, recover missing plan media',async({page},info)=>{
+test('search bilingual cues, replay and shadow a favorite in a persistent video test',async({page},info)=>{
   await register(page)
   await uploadMedia(page,makeVideo(info),'A new habit.mp4')
   await page.getByRole('button',{name:'导入字幕'}).first().click()
@@ -506,15 +511,9 @@ test('search bilingual cues, replay and shadow a favorite during review, recover
   await expect(page.locator('.result-text mark')).toHaveText(['新习惯'])
   await page.locator('.subtitle-result').click()
   await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(1,1)
-  await page.goto('/review?add=LINE')
-  const picker=page.getByRole('dialog',{name:'从收藏加入复习'})
-  await picker.getByLabel('搜索可加入的收藏').fill('习惯')
-  await expect(picker.getByRole('checkbox',{name:/Make room/})).toBeVisible()
-  await picker.getByRole('checkbox',{name:/Make room/}).check()
-  await picker.getByRole('button',{name:'加入复习',exact:true}).click()
-  await page.getByRole('button',{name:/开始复习/}).click()
-  await page.getByRole('button',{name:/显示答案/}).click()
-  await expect(page.locator('.answer .source')).toContainText('A new habit.mp4')
+  await page.getByRole('link',{name:'本片自测',exact:true}).click()
+  await page.getByRole('button',{name:'查看答案',exact:true}).click()
+  await expect(page.locator('.source')).toContainText('A new habit.mp4')
   await page.getByRole('button',{name:'跟读',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'台词跟读'})
   await expect(dialog).toContainText('原句 2.0 秒')
@@ -523,18 +522,27 @@ test('search bilingual cues, replay and shadow a favorite during review, recover
   await page.keyboard.press('3')
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator('.session audio')).toHaveCount(0)
-  await page.locator('[data-rating=GOOD]').click()
-  await page.getByRole('button',{name:'查看今日进度'}).click()
-  await expect(page.getByText('今天共评分 1 次')).toBeVisible()
-  await page.getByRole('button',{name:'制定今日计划'}).click()
-  await page.getByRole('button',{name:'使用本地安排'}).click()
-  const task=page.locator('#daily-plan').getByRole('button',{name:/音视频练习/})
-  await expect(task).toBeVisible()
-  await page.route(/\/api\/v1\/videos\/\d+$/,r=>r.fulfill({status:404,json:{message:'素材已删除'}}),{times:1})
-  await task.click()
-  await page.getByRole('link',{name:/选择其他素材/}).click()
-  await expect(page).toHaveURL(/\/library$/)
+  const attempts:string[]=[]
+  await page.route('**/practice/videos/*/answers',async route=>{
+    attempts.push(route.request().postDataJSON().attempt)
+    if(attempts.length===1){
+      const response=await route.fetch()
+      expect(response.ok()).toBeTruthy()
+      await route.fulfill({status:502,json:{message:'连接中断'}})
+    } else await route.continue()
+  })
+  await page.getByRole('button',{name:'认识',exact:true}).click()
+  await page.getByRole('button',{name:'重试本次作答'}).click()
+  await expect(page.locator('.question small').first()).toContainText('本次认识')
+  expect(attempts).toEqual([attempts[0],attempts[0]])
+  await page.reload()
+  await expect(page.locator('.question small').first()).toContainText('上次认识')
+  await page.locator('.source summary').click()
+  await page.locator('.source a').first().click()
+  await page.locator('.caption-row').first().getByRole('button',{name:'取消收藏台词',exact:true}).click()
+  await expect(page.locator('.caption-row').first().getByRole('button',{name:'收藏台词',exact:true})).toBeVisible()
+  await page.getByRole('link',{name:'本片自测',exact:true}).click()
+  await expect(page.getByText('本片还没有收藏')).toBeVisible()
 })
 
 test('video dictation mirrors keyboard fill-ins, grades each word and loops the selected cue', async ({page}, info) => {
@@ -2224,5 +2232,155 @@ test('upload dialog follows its batch, continues in the background and releases 
   } finally {
     stoppingGate.resolve()
     backgroundGate.resolve()
+  }
+})
+
+test('persistent video quiz groups favorites by origin, syncs edits, handles retries and feeds plans',async({page,browser},info)=>{
+  await page.setViewportSize({width:1360,height:820})
+  const media=makeVideo(info)
+  await register(page)
+  const {headerName, token}=(await (await page.request.get('/api/v1/auth/csrf')).json()).data
+  const headers={[headerName]:token}
+  async function study(title:string) {
+    await uploadMedia(page,media,title)
+    const id=page.url().split('/').pop()!
+    await page.goto('/library')
+    const saved=await page.request.put('/api/v1/videos/'+id+'/study-progress',{headers,data:{positionMs:3000,completed:false}})
+    expect(saved.ok()).toBeTruthy()
+    return id
+  }
+  const first=await study('01 · Along the coast.mp4')
+  const second=await study('02 · At the harbor.mp4')
+  const save=async(videoId:string,lemma:string,customDefinition:string,learningText:string,nativeText:string,startMs=1000)=>{
+    const r=await page.request.post('/api/v1/wordbook',{headers,data:{
+      lemma,language:'en',customDefinition,context:{videoId,startMs,learningText,nativeText}
+    }})
+    expect(r.ok(),await r.text()).toBeTruthy()
+    return (await r.json()).data
+  }
+  await save(first,'coast','海岸','Follow the coast.','沿着海岸走。')
+  await save(first,'coast','海岸','The coast is clear.','周围没有人。',4000)
+  await save(second,'coast','海岸','We can see the coast.','能看见海岸了。')
+  await save(first,'set out','出发','We set out at noon.','我们中午出发。')
+  const harbor=await save(first,'harbor','港口','There is a harbor.','这里有一个港口。')
+  const path='/api/v1/practice/videos/'+first
+  const read=async()=> (await (await page.request.get(path)).json()).data.items
+  const other=await browser.newPage()
+  try{
+    await register(other)
+    expect((await other.request.get(path)).status()).toBe(404)
+  }finally{await other.close()}
+  const items=await read()
+  expect(items).toHaveLength(3)
+  const coast=items.find((i:any)=>i.prompt==='coast')
+  expect(coast.examples.map((e:any)=>e.learningText).sort()).toEqual(['Follow the coast.','The coast is clear.'])
+  await page.goto('/recent')
+  const link=page.locator('article').filter({hasText:'Along the coast'}).locator('.test-link')
+  await expect(link).toContainText('3')
+  await expect(page.locator('article').filter({hasText:'At the harbor'}).locator('.test-link')).toContainText('1')
+  await expect(page.locator('.recent-page h2')).toHaveText('今天')
+  await page.screenshot({path:info.outputPath('recent-grid.png'),animations:'disabled'})
+  await page.getByRole('button',{name:'列表',exact:true}).click()
+  await page.reload()
+  await expect(page.locator('.rows article')).toHaveCount(2)
+  await page.screenshot({path:info.outputPath('recent-list.png'),animations:'disabled'})
+  await link.click()
+  await page.getByRole('button',{name:'短语',exact:true}).click()
+  await expect(page.locator('.question h2')).toHaveText('set out')
+  await page.getByRole('button',{name:'单词',exact:true}).click()
+  await page.getByRole('button',{name:'单选题',exact:true}).click()
+  await page.locator('.catalog summary').click()
+  await page.locator('.catalog button').filter({hasText:'coast'}).click()
+  await expect(page.locator('.choices button')).toHaveCount(2)
+  await page.locator('.choices button').filter({hasText:'港口'}).click()
+  await expect(page.locator('.question small').first()).toContainText('本次答错')
+  await expect(page.locator('.source')).toContainText('沿着海岸走。')
+  await expect(page.locator('.source')).not.toContainText('能看见海岸了。')
+  await page.screenshot({path:info.outputPath('choice.png'),animations:'disabled'})
+  for(const viewport of [{width:320,height:700},{width:740,height:375},{width:850,height:1000}]){
+    await page.setViewportSize(viewport)
+    await expect.poll(()=>page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(page.getByRole('button',{name:'下一题',exact:true})).toBeEnabled()
+  }
+  await page.setViewportSize({width:1360,height:820})
+  const data={key:coast.key,previous:(await read()).find((i:any)=>i.key===coast.key).progress.id,attempt:'a'.repeat(32),response:'known'}
+  const post=(data:object)=>page.request.post(path+'/answers',{headers,data})
+  const answer=await post(data)
+  expect(answer.ok(),await answer.text()).toBeTruthy()
+  expect((await (await post(data)).json()).data.id).toBe((await answer.json()).data.id)
+  expect((await post({...data,attempt:'b'.repeat(32)})).status()).toBe(409)
+  expect((await page.request.delete('/api/v1/wordbook/'+harbor.id,{headers})).ok()).toBeTruthy()
+  const stale=await post({key:'w:'+harbor.id,attempt:'c'.repeat(32),response:'known'})
+  expect([404,409]).toContain(stale.status())
+  await page.getByRole('button',{name:'刷新收藏'}).click()
+  await expect(page.getByRole('button',{name:'全部 2'})).toBeVisible()
+  await page.goto('/plans')
+  await expect(page.locator('.trend')).toBeVisible()
+  await expect(page.locator('.more table tbody tr').first()).toContainText('1 / 1')
+  await expect(page.locator('.more table tbody tr').first()).toContainText('0 / 1')
+  await page.getByRole('button',{name:'自测次数'}).click()
+  await expect(page.locator('.trend .summary strong')).toHaveText('2 次')
+  await page.getByRole('button',{name:'30 天',exact:true}).click()
+  await expect(page.locator('.bars button')).toHaveCount(30)
+  await page.getByRole('button',{name:'图表设置'}).click()
+  await page.getByLabel('按星期看学习时长').check()
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({width:1536,height:1150})
+  await expect(page.locator('.weekday')).toHaveCount(7)
+  await page.screenshot({path:info.outputPath('plans.png'),animations:'disabled'})
+
+  // A manually composed paper also needs the exact selected origin, even after a reload.
+  const draw=await page.request.post('/api/v1/practice/rounds/draw',{headers,data:{
+    title:'海岸词汇',judgeMode:'AFTER_SUBMIT',requested:1,settings:{
+      sources:['FAVORITE_WORDS'],videoIds:[second],topicCodes:[],levelCodes:[],favoritesOnly:true,
+      modes:['self'],quotas:{self:1}
+    }
+  }})
+  expect(draw.ok(),await draw.text()).toBeTruthy()
+  const round=(await draw.json()).data
+  expect(round.questions[0].item.origin).toMatchObject({videoId:second,learningText:'We can see the coast.',nativeText:'能看见海岸了。'})
+  await page.goto('/practice?round='+round.summary.id)
+  await page.getByRole('button',{name:'认识',exact:true}).first().click()
+  const origin=page.locator('.practice-answer .contexts').first()
+  await expect(origin).toContainText('能看见海岸了。')
+  await origin.locator('summary').click()
+  await expect(origin).toContainText('Follow the coast.')
+  await expect(origin).toContainText('The coast is clear.')
+})
+
+test('recent groups are disjoint and remain usable in compact and dark layouts',async({page},info)=>{
+  const offsets=[0,0,1,2,4,12,32]
+  const titles=['A day by the sea','A short walk','Shadowing · Finding time','An afternoon in town','The English corner','Long-distance travel','A quiet evening']
+  const colors=['#275671','#406852','#835643','#544477','#605335','#303958','#343434']
+  const items=offsets.map((offset,i)=>{
+    const date=new Date()
+    date.setDate(date.getDate()-offset)
+    date.setHours(19-i,20,0)
+    const cover='<svg xmlns="http://www.w3.org/2000/svg" width="420" height="236"><rect width="420" height="236" fill="'+colors[i]+'"/><text x="30" y="63" fill="white" font-family="Arial" font-size="16">ENGLISH  /  0'+(i+1)+'</text><text x="30" y="137" fill="white" font-family="Georgia" font-style="italic" font-size="28">'+titles[i].split(' · ').pop()+'</text></svg>'
+    return {title:titles[i]+'.mp4',videoId:String(i+1),mediaKind:'VIDEO',durationMs:i?1200000:0,
+      positionMs:(i+1)*118000,practiceCount:i*3+2,coverUrl:'data:image/svg+xml,'+encodeURIComponent(cover),lastStudiedAt:date.toISOString()}
+  })
+  const data:Record<string,unknown>={
+    'users/me':{id:'1',username:'practice',nickname:'practice'},'users/me/preferences':{preferences:{},layout:{}},
+    'folders/tree':{rootId:'1',items:[]},'study/recent':{items,total:items.length},tasks:{items:[],total:0}
+  }
+  await page.route('**/api/v1/**',route=>route.fulfill({json:{data:data[new URL(route.request().url()).pathname.slice(8)]??[]}}))
+  await page.setViewportSize({width:1310,height:930})
+  await page.goto('/recent')
+  const root=page.locator('.recent-page')
+  await expect(root.locator('h2')).toHaveText(['今天','昨天','三天内','七天内','30 天内','更早'])
+  await expect(root.locator('article')).toHaveCount(items.length)
+  await expect(root.locator('article').first().locator('progress')).toHaveCount(0)
+  await page.screenshot({path:info.outputPath('calendar-grid.png'),animations:'disabled'})
+  await root.getByRole('button',{name:'列表',exact:true}).click()
+  await page.screenshot({path:info.outputPath('calendar-list.png'),animations:'disabled'})
+  await page.emulateMedia({colorScheme:'dark'})
+  for(const viewport of [{width:320,height:665},{width:736,height:368},{width:820,height:1180}]){
+    await page.setViewportSize(viewport)
+    for(const name of ['列表','卡片']){
+      await root.getByRole('button',{name,exact:true}).click()
+      await expect.poll(()=>root.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+      await expect(root.locator('.test-link').last()).toHaveAttribute('href','/recent/7/test')
+    }
   }
 })

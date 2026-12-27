@@ -11,7 +11,7 @@ export interface PracticeItem {
   chinese: string
   kind: 'word' | 'sentence'
   alternateEnglish?: readonly string[]
-  origin?: { videoId: string; videoTitle: string; startMs?: number | null; endMs?: number | null }
+  origin?: { videoId: string; videoTitle: string; startMs?: number | null; endMs?: number | null; learningText?: string | null; nativeText?: string | null }
 }
 
 export interface PracticeQuestion<Item extends PracticeItem = PracticeItem> {

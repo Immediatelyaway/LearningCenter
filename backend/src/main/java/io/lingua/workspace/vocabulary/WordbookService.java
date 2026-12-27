@@ -290,6 +290,15 @@ public class WordbookService {
         if (trackId != null) jdbc.sql("SELECT id FROM subtitle_track WHERE user_id=:user AND video_id=:video AND canonical_slot=1 AND id=:track FOR SHARE")
                 .param("user", user).param("video", videoId).param("track", trackId)
                 .query(Long.class).optional().orElseThrow(ApiException::notFound);
+        // The vocabulary tab can be backed by a track that is not currently displayed.
+        if (trackId!=null && segmentKey==null && input.startMs()!=null &&
+                Objects.toString(input.learningText(),"").isBlank() && Objects.toString(input.nativeText(),"").isBlank()) {
+            segmentKey=jdbc.sql("""
+                    SELECT external_segment_key FROM subtitle_segment
+                    WHERE track_id=? AND start_ms=? AND status='final' ORDER BY id LIMIT 1
+                    """).params(trackId,input.startMs()).query(String.class).optional()
+                    .orElseThrow(()->invalid("未找到单词所在字幕，请刷新视频词汇后重试"));
+        }
         Captured snapshot;
         if (segmentKey != null) {
             snapshot = jdbc.sql("""

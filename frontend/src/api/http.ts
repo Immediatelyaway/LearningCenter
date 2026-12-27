@@ -48,6 +48,9 @@ export async function api<T = void>(path: string, options: Options = {}, recover
   if (body != null && !raw) headers.set('Content-Type', 'application/json')
   const response = await fetch(apiPath(path), { ...init, credentials: 'same-origin', method, headers,
     body: body == null ? undefined : raw ? body : JSON.stringify(body) })
+  if (response.ok && method !== 'GET' && /^\/(wordbook|favorite-lines)(?:[/?]|$)/.test(path)) {
+    window.dispatchEvent(new Event('study-favorites-changed'))
+  }
   if (response.status === 204) return undefined as T
   if (response.ok && onDelta && response.headers.get('content-type')?.includes('application/x-ndjson')) {
     if (!response.body) throw new Error('服务没有返回讲解内容。')
