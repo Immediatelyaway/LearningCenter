@@ -166,6 +166,8 @@ class Workspace : Form {
     LocalMedia media;
     bool checking, picking;
     sealed class Request {
+        public LocalMedia.LinkItem[] files {get;set;}
+        public string directory {get;set;}
         public string id {get;set;}
         public string action {get;set;}
         public string account {get;set;}
@@ -227,6 +229,26 @@ class Workspace : Form {
             if(r.action!=null && r.action.StartsWith("tab",StringComparison.Ordinal))
                 await TabCommand(view,r);
             else switch(r.action) {
+                case "relinkFolder":
+                    if(picking || !view.Visible || active==null || active.page!=view || r.files==null || r.files.Length==0)
+                        throw new IOException();
+                    picking=true;
+                    try {
+                        string folder;
+                        if(String.IsNullOrEmpty(r.directory)) {
+                            using(var picker=new FolderBrowserDialog { Description="选择原视频所在目录，按文件名和大小重新链接",ShowNewFolderButton=false }) {
+                                if(picker.ShowDialog(this)!=DialogResult.OK) break;
+                                folder=picker.SelectedPath;
+                            }
+                        } else {
+                            folder=LocalMedia.FolderPath(r.directory);
+                            if(MessageBox.Show(this,"在以下目录中按原文件名和大小匹配 "+r.files.Length+" 个视频，更新匹配成功的本地链接？\n\n"+folder+
+                                "\n\n仅匹配本层文件，不上传视频。","确认重新链接",MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) break;
+                        }
+                        result=await Task.Run<object>(()=>media.RelinkConfirmed(r.account,folder,r.files));
+                    } finally { picking=false; }
+                    break;
                 case "linkPath":
                     if (picking || !view.Visible || active==null || active.page!=view) throw new IOException();
                     var path=LocalMedia.LocalPath(r.filename);
@@ -262,6 +284,7 @@ class Workspace : Form {
         } catch {
             error=r.action!=null && r.action.StartsWith("tab",StringComparison.Ordinal) ? "无法操作标签页，请重试。" :
                 r.action=="linkPath" ? "本地路径不可读。请检查文件和读取权限。仅支持本机媒体及 4 MiB 以内的 UTF-8 SRT、VTT 字幕，不支持网络路径或重定向目录。" :
+                r.action=="relinkFolder" ? "无法匹配目录，请确认本机路径和读取权限，或重新选择目录。" :
                 r.action=="relink" ? "名称或大小不一致，请选择原文件。" :
                 r.action=="extractAudio" ? "无法提取音轨，请确认原文件可读且含有音频。" :
                 "无法读取本地文件，请检查文件位置和权限，或手动重新定位。";

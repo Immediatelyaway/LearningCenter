@@ -10,7 +10,8 @@ import type { Category, Entry, Page } from '../../types/model'
 import TableHead from '../../components/TableHead.vue'
 import { tableWidth } from '../../components/tableSorting'
 import EmptyState from '../../components/EmptyState.vue'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import UiSelect from '../../components/UiSelect.vue'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
@@ -74,7 +75,7 @@ async function load(refresh=false) {
   clearTimeout(refreshImport)
   request?.abort()
   const next=request=new AbortController()
-  if (!refresh) resultsScroller.value?.scrollTo(0,0)
+  if (!refresh && page.value===1) resultsScroller.value?.scrollTo(0,0)
   busy.value=true
   dictionaryError.value=''
   try {
@@ -85,11 +86,11 @@ async function load(refresh=false) {
     else {
       const result = await api<SearchResults>('/dictionary/search'+query({q:dictionaryQuery.value,category:dictionaryCategory.value.join(','),match:match.value,language:'en',page:page.value,size}),{signal:next.signal})
       if (next.signal.aborted) return
-      entries.value = result
+      entries.value = appendPage(entries.value,result,page.value,item=>item.id)
       if (result.phraseImport==='IMPORTING') refreshImport=window.setTimeout(()=>void load(true),3000)
       const ids = result.items.map(entry => entry.id).join(',')
       const saved = ids ? await api<string[]>('/wordbook/favorites'+query({entryIds:ids}),{signal:next.signal}) : []
-      if (!next.signal.aborted) favorites.value = new Set(saved)
+      if (!next.signal.aborted) favorites.value = new Set(page.value===1?saved:[...favorites.value,...saved])
     }
   } catch(error) {
     if (next.signal.aborted) return
@@ -214,8 +215,8 @@ async function favorite(entry:Entry) {
             </tr>
           </tbody>
         </table>
+        <MoreRows v-if="!dictionaryError && entries.phraseImport!=='IMPORTING'" :page="page" :size="size" :busy="busy" :total="entries.total" @next="page++"/>
       </div>
-      <Pager v-model="page" :total="entries.total" :size="size" />
     </template>
     <UiDialog v-model="panel" stable title="词条详情" wide :return-focus="detailsTrigger" :fallback-focus="searchInput">
       <WordInfo v-if="showing" :entry="showing" :favorite="favorites.has(showing.id)" :favorite-disabled="savingFavorite"

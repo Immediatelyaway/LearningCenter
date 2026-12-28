@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ClipboardCheck } from 'lucide-vue-next'
 import StudyPanels from './StudyPanels.vue'
-import { useListeningClip } from './useListeningClip'
 import ShadowingDialog from './speaking/ShadowingDialog.vue'
 import AskSubtitle from './AskSubtitle.vue'
 import type { Line as LessonLine } from '../agent/subtitleLessons'
@@ -41,10 +40,6 @@ import { pronunciationBusy, speak } from '../vocabulary/speech'
 import { formatPartOfSpeech } from '../vocabulary/partOfSpeech'
 import { formatTimecode, parseTimecode } from './timecode'
 import StudyOverview from './StudyOverview.vue'
-import StudyDictation from './StudyDictation.vue'
-import DictationSetup from './DictationSetup.vue'
-import type { DictationDeck } from './dictation'
-import StudyDictationList from './StudyDictationList.vue'
 import StudyTranscript from './StudyTranscript.vue'
 import StudyWordLine from './StudyWordLine.vue'
 import StudyLayoutDialog from './StudyLayoutDialog.vue'
@@ -61,7 +56,6 @@ import type { TimeRange } from './ranges'
 import { subtitleLanguage, subtitleLanguages } from './languages'
 import { recognitionPreferences, type RecognitionCapabilities } from './recognitionSettings'
 import { useVideoPlaybackActivity } from './useVideoPlaybackActivity'
-import { useStudyDictation } from './useStudyDictation'
 
 const route = useRoute()
 const session = useSession()
@@ -101,7 +95,7 @@ const coverSaving = ref(false)
 const {
   media, localHint, locatingLocal, resolveLocalSource, chooseSource, playbackFailed, playbackProblem, retryPosition, retryPlayback,
   waveformLoading, waveformError, waveformAttempt, resetSource,
-} = useStudyMedia(video, () => stopListening())
+} = useStudyMedia(video)
 const progress = ref<StudyProgress>()
 const track = ref<Track>()
 const trackId = computed(() => track.value?.id ?? '')
@@ -132,40 +126,15 @@ const sidebarDisplay = ref('BILINGUAL')
 const repeatId = ref<string>()
 const follow = ref(playbackPreferences.value.followCaptions)
 const find = ref('')
+const reading = ref(false)
 const sideTab = ref('captions')
 const pinnedTab = ref('')
 const visibleTab = (id:string) => sideTab.value===id || pinnedTab.value===id
-const dictating = computed(()=>visibleTab('dictation'))
 const agentVisited = ref(false)
 watch(()=>visibleTab('agent'), visible => { if (visible) agentVisited.value=true })
 watch(videoId, () => { agentVisited.value=false })
-const dictationDeck = ref<DictationDeck>()
-const dictationVisited = ref(false)
-const dictation = useStudyDictation(() => primaryRows.value, () => dictationDeck.value)
-const canDictate = computed(()=>primaryRows.value.some(cue=>cue.status==='final' && cue.learningText.trim() && cue.endMs>cue.startMs))
-watch([trackId,()=>track.value?.revision],()=>{
-  dictationVisited.value=dictating.value
-  dictationDeck.value=undefined
-  dictation.reset()
-})
-watch(dictationDeck,deck=>{
-  if (deck && dictating.value) player.value?.pause()
-  dictation.selectedId.value=''
-  dictation.activeBlank.value=0
-  stopListening()
-  dictation.ensureSelection(sidebarCue.value?.resourceId)
-})
-const { lines:dictationLines, line:dictationLine, index:dictationIndex, attempt:dictationAttempt,
-  selectedId:dictationSelected, activeBlank:dictationBlank } = dictation
-const dictationEditor = ref<InstanceType<typeof StudyDictation>>()
-const dictationLoop = ref(false)
 const shadowCue = ref<StudyCue>()
 const shadowResume = ref<{ positionMs:number; completed:boolean; repeat?:string }>()
-const { listeningClip, stopListening, playListening, clearListeningTimer, checkListeningBoundary } = useListeningClip({
-  player, totalTime:()=>totalTime.value, ready:()=>loaded.value && dictating.value,
-  repeatId, setPlaybackPosition, onError:error=>notices.failed(error),
-})
-const listeningResume = ref<{ positionMs:number; completed:boolean }>()
 const { board, layout, stacked, resize, nudge, applyStudyLayout } = useStudyLayout()
 const layoutOpen = ref(false)
 const studyFullscreen = ref(false)
@@ -367,7 +336,6 @@ const editingNative = ref('')
 const timelineOpen = ref(false)
 const timelinePlayer = ref<HTMLMediaElement>()
 function openTimeline() {
-  stopListening()
   player.value?.pause()
   timelineOpen.value = true
 }
@@ -509,10 +477,6 @@ async function initialize() {
   ++capabilityRequest
   const id = videoId.value
   saveProgress(true)
-  stopListening()
-  listeningResume.value = undefined
-  dictationLoop.value = false
-  dictation.reset()
   loaded.value = false
   openingError.value = false
   stream?.close(); stream = undefined; streamTaskId.value = ''; activeTask.value = undefined
@@ -525,7 +489,7 @@ async function initialize() {
   savedWordId.value = undefined; loadingWord.value = false; repeatId.value = undefined
   entry.value = undefined; context.value = undefined; lookupText.value = ''
   segmentGeneration++
-  track.value = undefined; rows.value = []; expandedCue.value = ''; cueFilter.value = 'all'; find.value = ''; pinnedTab.value = ''; sideTab.value = 'captions'
+  track.value = undefined; rows.value = []; expandedCue.value = ''; cueFilter.value = 'all'; find.value = ''; pinnedTab.value = ''; reading.value = false; sideTab.value = 'captions'
   duration.value = 0; current.value = 0; playing.value = false; video.value = undefined
   resetSource()
   mediaTaskId = ''
@@ -717,7 +681,6 @@ function metadata() {
   loaded.value = true
 }
 function seek(ms: number) {
-  stopListening()
   setPlaybackPosition(ms)
 }
 function setPlaybackPosition(ms: number) {
@@ -741,20 +704,12 @@ function tick() {
   const el = player.value
   if (!el || timelineOpen.value) return
   current.value = el.currentTime * 1000
-  if (listeningClip.value) {
-    checkListeningBoundary()
-    return
-  }
   const looping = repeatId.value && rows.value.find(row => row.resourceId === repeatId.value)
   if (looping && current.value >= looping.endMs) seek(looping.startMs)
 }
 function toggle() {
   if (playbackProblem.value && player.value) {
     retryPlayback(player.value,current.value)
-    return
-  }
-  if (dictating.value && dictationLine.value) {
-    playDictation()
     return
   }
   const el = player.value
@@ -767,18 +722,11 @@ function jumpCue(direction: -1 | 1) {
   else seek(rows.value.find(row => row.startMs > current.value + 180)?.startMs ?? rows.value.at(-1)!.startMs)
 }
 function repeatCue() {
-  if (dictating.value) {
-    dictationLoop.value = !dictationLoop.value
-    if (listeningClip.value) listeningClip.value.loop = dictationLoop.value
-    else if (dictationLoop.value && dictationLine.value) playListening(dictationLine.value.cue, true)
-    return
-  }
   if (repeatId.value) { repeatId.value = undefined; return }
   const cue = active.value ?? rows.value.find(row => row.startMs >= current.value)
   if (cue) { repeatId.value = cue.resourceId; seek(cue.startMs); if (player.value?.paused) toggle() }
 }
 function startShadow(row:StudyCue) {
-  stopListening()
   player.value?.pause()
   shadowResume.value = {positionMs:current.value,completed:!!progress.value?.completed || !!player.value?.ended,repeat:repeatId.value}
   repeatId.value=undefined
@@ -786,7 +734,6 @@ function startShadow(row:StudyCue) {
 }
 function closeShadow(restore=true) {
   if (!shadowCue.value) return
-  stopListening()
   const resume=shadowResume.value
   if (restore && resume && !onlineOnly.value) {
     repeatId.value=resume.repeat
@@ -796,61 +743,6 @@ function closeShadow(restore=true) {
   shadowCue.value=undefined
 }
 watch([videoId,trackId],()=>closeShadow(false), {flush:'sync'})
-function focusDictationBlank() {
-  if (!dictationAttempt.value?.results) void nextTick(() => dictationEditor.value?.focusBlank(dictationBlank.value))
-}
-function selectDictation(id: string) {
-  dictation.select(id)
-  focusDictationBlank()
-}
-function moveDictation(direction: -1 | 1) {
-  dictation.move(direction)
-  focusDictationBlank()
-}
-function playDictation() {
-  if (listeningClip.value && player.value && !player.value.paused) stopListening()
-  else if (dictationLine.value) {
-    playListening(dictationLine.value.cue, dictationLoop.value)
-    focusDictationBlank()
-  }
-}
-function submitDictation() {
-  dictation.submit()
-  stopListening()
-}
-function retryDictation() {
-  dictation.retry()
-  focusDictationBlank()
-}
-function finished() {
-  const clip = listeningClip.value
-  if (clip?.loop) playListening(clip, true)
-  else {
-    stopListening()
-    paused()
-  }
-}
-watch(dictationLines, () => {
-  if (dictating.value) dictation.ensureSelection(sidebarCue.value?.resourceId)
-})
-watch(dictationLine, (line, previous) => {
-  if (line?.cue.resourceId!==previous?.cue.resourceId || line?.cue.revision!==previous?.cue.revision) stopListening()
-}, { flush:'sync' })
-watch(dictating, (enabled, previous) => {
-  if (enabled) {
-    dictationVisited.value=true
-    listeningResume.value = { positionMs:current.value, completed:!!progress.value?.completed || !!player.value?.ended }
-    repeatId.value = undefined
-    player.value?.pause()
-    dictation.ensureSelection(sidebarCue.value?.resourceId)
-  } else if (previous && listeningResume.value) {
-    player.value?.pause()
-    stopListening()
-    setPlaybackPosition(listeningResume.value.positionMs)
-    listeningResume.value = undefined
-    dictationLoop.value = false
-  }
-}, { flush:'sync' })
 async function fullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen()
@@ -867,11 +759,11 @@ function setVolume() { if (player.value) player.value.volume = volume.value }
 function saveProgress(keepalive = false) {
   if (!loaded.value || !video.value) return
   return api('/videos/' + video.value.id + '/study-progress', { method: 'PUT', keepalive, body: {
-    positionMs: Math.round(listeningResume.value?.positionMs ?? shadowResume.value?.positionMs ?? current.value), playbackRate: rate.value, volume: volume.value,
-    activeTrackId: trackId.value || null, completed: listeningResume.value?.completed ?? shadowResume.value?.completed ?? !!player.value?.ended,
+    positionMs: Math.round(shadowResume.value?.positionMs ?? current.value), playbackRate: rate.value, volume: volume.value,
+    activeTrackId: trackId.value || null, completed: shadowResume.value?.completed ?? !!player.value?.ended,
   } }).catch(() => {})
 }
-function paused() { playing.value = false; clearListeningTimer(); saveProgress() }
+function paused() { playing.value = false; saveProgress() }
 function leave() { void saveProgress(true) }
 // A plan opened immediately after playback must include the final saved position.
 let savedForPlan=false
@@ -929,7 +821,6 @@ onBeforeUnmount(() => {
   if (!savedForPlan) leave()
   clearInterval(saveTimer); stream?.close()
   ++generation; ++capabilityRequest; ++segmentGeneration
-  stopListening()
   window.removeEventListener('keydown', keys); window.removeEventListener('pagehide', leave)
   window.removeEventListener('pointerdown', dismissLookup); window.removeEventListener('resize', positionLookup)
 })
@@ -1582,8 +1473,8 @@ function highlight(text: string) {
               </div>
               <template v-if="isAudio">
                 <audio v-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" preload="metadata" aria-label="学习音频"
-                  @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true" @playing="checkListeningBoundary" @seeked="checkListeningBoundary" @ratechange="checkListeningBoundary"
-                  @waiting="clearListeningTimer" @pause="paused" @ended="finished"
+                  @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true"
+                  @pause="paused" @ended="paused"
                   @error="playbackFailed" />
                 <AudioWaveform v-if="media?.url" :key="videoId" :duration-ms="totalTime" :current-ms="current" :playing="playing"
                   :peaks="media.waveform ?? []" :loading="waveformLoading"
@@ -1594,10 +1485,10 @@ function highlight(text: string) {
               </template>
               <div v-else class="video-viewport">
                 <video v-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" :poster="media.coverUrl || video.coverUrl || undefined" playsinline preload="metadata" aria-label="学习视频"
-                  @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true" @playing="checkListeningBoundary" @seeked="checkListeningBoundary" @ratechange="checkListeningBoundary"
-                  @waiting="clearListeningTimer" @pause="paused" @ended="finished" @click="toggle" @error="playbackFailed" />
+                  @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true"
+                  @pause="paused" @ended="paused" @click="toggle" @error="playbackFailed" />
                 <div v-else class="video-unavailable">{{ locatingLocal ? localHint || '正在打开视频…' : '视频暂不可播放' }} <RouterLink target="_blank" rel="noopener" v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
-                <div v-if="!dictating && overlay && active && display!=='BLIND'" class="video-captions">
+                <div v-if="overlay && active && display!=='BLIND'" class="video-captions">
                   <div v-if="display!=='NATIVE' && active.learningText">{{ active.learningText }}</div><div v-if="display!=='LEARNING' && active.nativeText">{{ active.nativeText }}</div>
                 </div>
               </div>
@@ -1605,40 +1496,33 @@ function highlight(text: string) {
                 <input v-if="!isAudio" class="seek-slider" type="range" aria-label="播放进度" :max="duration || 1" min="0" step="100" :value="current" @input="seek(Number(($event.target as HTMLInputElement).value))" />
                 <div class="player-control-row">
                   <UiButton variant="icon" :aria-label="playing?'暂停':'播放'" :title="playing?'暂停':'播放'" :disabled="!media?.url" @click="toggle"><component :is="playing ? Pause : Play" :size="19" /></UiButton>
-                  <template v-if="!dictating">
                     <UiButton variant="icon" title="后退 5 秒" aria-label="后退 5 秒" @click="seek(current-5000)"><RotateCcw :size="16" /></UiButton>
                     <UiButton variant="icon" title="上一句" aria-label="上一句" @click="jumpCue(-1)"><SkipBack :size="17" /></UiButton>
                     <UiButton variant="icon" title="下一句" aria-label="下一句" @click="jumpCue(1)"><SkipForward :size="17" /></UiButton>
                     <UiButton variant="icon" title="前进 5 秒" aria-label="前进 5 秒" @click="seek(current+5000)"><RotateCw :size="16" /></UiButton>
-                  </template>
                   <span class="player-time">{{ timestamp(current) }} <span>/</span> {{ timestamp(duration) }}</span>
                   <span class="toolbar-spacer" />
-                  <UiSelect v-if="!isAudio && !dictating" v-model="display" class="player-subtitle-mode" aria-label="字幕显示语言"><option value="BILINGUAL">双语</option><option value="LEARNING">原文</option><option value="NATIVE">译文</option><option value="BLIND">盲听</option></UiSelect>
+                  <UiSelect v-if="!isAudio" v-model="display" class="player-subtitle-mode" aria-label="字幕显示语言"><option value="BILINGUAL">双语</option><option value="LEARNING">原文</option><option value="NATIVE">译文</option><option value="BLIND">盲听</option></UiSelect>
                   <label class="player-volume" title="音量"><Volume2 :size="16" /><input v-model.number="volume" type="range" min="0" max="1" step=".05" aria-label="音量" @input="setVolume" /></label>
                   <UiSelect v-model="rate" aria-label="播放速度" @change="setRate"><option v-for="value in [.5,.75,1,1.25,1.5,1.75,2]" :key="value" :value="value">{{ value }}×</option></UiSelect>
-                  <UiButton :variant="dictating ? 'ghost' : 'icon'" size="small" class="player-repeat"
-                    title="循环当前字幕" aria-label="循环当前字幕" :aria-pressed="dictating ? dictationLoop : !!repeatId"
-                    :disabled="!media?.url || (dictating ? !dictationLine : !rows.length)" @click="repeatCue">
-                    <Repeat2 :size="17" /><span v-if="dictating">循环</span>
+                  <UiButton variant="icon" size="small" class="player-repeat"
+                    title="循环当前字幕" aria-label="循环当前字幕" :aria-pressed="!!repeatId"
+                    :disabled="!media?.url || !rows.length" @click="repeatCue">
+                    <Repeat2 :size="17" />
                   </UiButton>
-                  <UiButton v-if="!isAudio && !dictating" variant="icon" title="字幕覆盖" aria-label="字幕覆盖" :aria-pressed="overlay" @click="overlay=!overlay"><Captions :size="17" /></UiButton>
+                  <UiButton v-if="!isAudio" variant="icon" title="字幕覆盖" aria-label="字幕覆盖" :aria-pressed="overlay" @click="overlay=!overlay"><Captions :size="17" /></UiButton>
                   <UiButton v-if="!isAudio" variant="icon" title="全屏" aria-label="全屏" @click="fullscreen"><Maximize :size="17" /></UiButton>
                 </div>
               </div>
             </div>
           </div>
-          <StudyDictation v-if="dictating && dictationLine" ref="dictationEditor" class="study-dictation-editor"
-            :parts="dictationLine.parts" :answers="dictationAttempt?.answers ?? []" :solutions="dictationLine.solutions" :results="dictationAttempt?.results"
-            :active-blank="dictationBlank" :has-previous="dictationIndex>0" :has-next="dictationIndex<dictationLines.length-1"
-            :ready="loaded && !!media?.url" :playing="!!listeningClip && playing"
-            @answer="dictation.answer" @focus="dictationBlank=$event" @submit="submitDictation" @retry="retryDictation" @move="moveDictation" @play="playDictation" />
         </div>
         <div v-if="!isAudio" class="study-resizer" role="separator" :aria-orientation="stacked ? 'horizontal' : 'vertical'"
           aria-label="字幕面板尺寸" tabindex="0" @pointerdown="resize"
           @keydown.left.prevent="nudge(-2,0)" @keydown.right.prevent="nudge(2,0)"
           @keydown.up.prevent="nudge(0,20)" @keydown.down.prevent="nudge(0,-20)"></div>
         <StudyPanels v-model="sideTab" v-model:pinned="pinnedTab" :audio="isAudio" :count="rows.length"
-          :agent-visited="agentVisited" :dictation-visited="dictationVisited">
+          :agent-visited="agentVisited">
           <template #agent>
             <AgentPage v-if="video" :key="videoId" :visible="visibleTab('agent')" :video-context="agentScene" :adjust-rate="changeAgentRate" :apply-playback="applyPlayback" @words-changed="loadFavoriteTerms(generation).catch(notices.failed)" />
           </template>
@@ -1656,27 +1540,25 @@ function highlight(text: string) {
               </template>
             </StudyOverview>
           </template>
-          <template #dictation>
-            <DictationSetup v-if="track && canDictate" :key="track.id+':'+track.revision"
-              v-model="dictationDeck" :track-id="track.id" :revision="track.revision" />
-            <StudyDictationList v-if="!canDictate || dictationDeck" :lines="dictationLines" :selected-id="dictationSelected" :active-blank="dictationBlank"
-              :loading="loadingRows" :attempt-for="dictation.attemptFor" @select="selectDictation">
-              <template #empty>
-                <UiButton :disabled="recognitionRunning" @click="importOpen=true"><FileInput :size="16" /> 导入字幕</UiButton>
-              </template>
-            </StudyDictationList>
-          </template>
           <template #vocabulary>
             <VideoVocabulary :video-id="videoId" :favorites="favoriteTerms" :busy="savingWord" @seek="seekVocabulary" @details="openVocabularyWord" @favorite="toggleVocabularyWord" />
           </template>
-          <template #transcript>
-            <StudyTranscript :rows="rows" :active-id="sidebarCue?.resourceId" v-model:display="sidebarDisplay"
-              :loading="loadingRows" :can-export="!!exportTrackId"
-              :saved-terms="savedTerms" @seek="selectCue" @lookup="lookup"
-              @export="openExport" />
-          </template>
           <template #captions>
-            <section class="caption-panel" aria-label="字幕面板">
+            <div v-if="!reading" class="caption-view" role="group" aria-label="字幕模式">
+              <button type="button" :aria-pressed="reading" @click="reading=true">阅读</button>
+              <button type="button" :aria-pressed="!reading" @click="reading=false; follow && nextTick(scrollToCue)">编辑</button>
+            </div>
+            <StudyTranscript v-if="reading" :rows="rows" :active-id="sidebarCue?.resourceId" v-model:display="sidebarDisplay"
+              :loading="loadingRows" :can-export="!!exportTrackId"
+              :saved-terms="savedTerms" @seek="selectCue" @lookup="lookup" @export="openExport">
+              <template #mode>
+                <div class="caption-view" role="group" aria-label="字幕模式">
+                  <button type="button" aria-pressed="true">阅读</button>
+                  <button type="button" aria-pressed="false" @click="reading=false; follow && nextTick(scrollToCue)">编辑</button>
+                </div>
+              </template>
+            </StudyTranscript>
+            <section v-else class="caption-panel" aria-label="字幕面板">
               <div class="caption-tools">
                 <div v-if="track" class="caption-tool-row caption-search-row">
                   <div class="search-bar"><Search :size="15" /><input v-model="find" aria-label="当前字幕搜索" placeholder="搜索字幕或笔记" /></div>
@@ -2055,6 +1937,11 @@ function highlight(text: string) {
 </template>
 
 <style scoped>
+.caption-view { flex:none; display:flex; align-self:flex-start; padding:3px; border-radius:8px; margin:8px 12px 0; background:var(--hover); gap:2px }
+.caption-view button { padding:3px 12px; border-radius:6px; color:var(--muted); font-size:.84rem }
+.caption-view button[aria-pressed=true] { color:var(--accent-ink); background:var(--surface); font-weight:600; box-shadow:0 1px 3px #0001 }
+.study-transcript .caption-view { margin:0; align-self:center }
+.study-transcript { flex:1; height:auto; }
 .local-source { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:12px; padding:10px 14px; border:1px solid var(--border); border-radius:9px; }
 .local-source p { margin:3px 0 0; overflow-wrap:anywhere; }
 
@@ -2068,7 +1955,6 @@ function highlight(text: string) {
 .study-time strong { font-weight:650; }
 .player-panel-actions { justify-content:flex-end; }
 .player-repeat[aria-pressed="true"] { background:var(--player-selected); }
-.study-dictation-editor { flex:none; }
 .study-title > a { flex:none; }
 .media-warning { padding:10px 14px; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px 16px; background:var(--player-control); color:var(--player-text); font-size:.87rem; overflow-wrap:anywhere }
 .media-warning .ui-button { flex:none }

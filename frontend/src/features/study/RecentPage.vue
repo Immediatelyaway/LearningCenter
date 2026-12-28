@@ -9,7 +9,8 @@ import { useSession } from '../../stores/session'
 import type { Page, StudyProgress } from '../../types/model'
 import EmptyState from '../../components/EmptyState.vue'
 import MediaThumbnail from '../../components/MediaThumbnail.vue'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import { recentGroup, rememberView, viewPreference } from './recent'
 import { useFavoriteRefresh } from '../practice/useFavoriteRefresh'
 
@@ -27,6 +28,7 @@ const key='lingua.recent.'+useSession().user?.id
 const view=ref(viewPreference(key))
 watch(view,next=>rememberView(key,next))
 const page=ref(1)
+const busy=ref(false)
 const size=24
 const result=ref<Page<StudyProgress>>({items:[],total:0})
 const now=ref(new Date())
@@ -44,6 +46,7 @@ const groups=computed(()=>{
 const target=(item:StudyProgress)=>({path:'/study/'+item.videoId,query:{back:'/recent'}})
 let pending: AbortController | undefined
 async function load() {
+  busy.value=true
   pending?.abort()
   const request=pending=new AbortController()
   now.value=new Date()
@@ -51,12 +54,11 @@ async function load() {
   try {
     const next=await api<Page<StudyProgress>>('/study/recent'+query({page:page.value,size}),{signal:request.signal})
     if (request.signal.aborted) return
-    if (!next.items.length && page.value>1) {page.value=Math.max(1,Math.ceil(next.total/size));return}
-    result.value=next
+    result.value=appendPage(result.value,next,page.value,item=>item.videoId)
   } catch (e) { if (!request.signal.aborted) problem.value=errorText(e) }
-  finally { if (!request.signal.aborted) loaded.value=true }
+  finally { if (!request.signal.aborted) {loaded.value=true; busy.value=false} }
 }
-useFavoriteRefresh(load)
+useFavoriteRefresh(()=>{if(page.value===1)void load();else page.value=1})
 watch(page,load,{immediate:true})
 const timer=setInterval(()=>{now.value=new Date()},60000)
 onUnmounted(()=>{pending?.abort();clearInterval(timer)})
@@ -96,7 +98,7 @@ onUnmounted(()=>{pending?.abort();clearInterval(timer)})
       </div>
     </section>
     <VideoPractice v-if="testVideo" :key="testVideo" :video-id="testVideo" @close="closePractice" />
-    <Pager v-model="page" :total="result.total" :size="size" />
+    <MoreRows v-if="!problem" :page="page" :total="result.total" :size="size" :busy="busy" @next="page++"/>
   </div>
 </template>
 <style scoped>

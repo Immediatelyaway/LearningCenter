@@ -105,3 +105,45 @@ test('desktop tabs stay interactive above nested dialogs and keep the draft',asy
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('dialog',{name:'筛选资料库'})).toBeVisible()
 })
+
+test('library appends more files in place and resets to the first batch for a new search',async({page})=>{
+  const files=Array.from({length:87},(_,i)=>({id:String(1+i),type:'folder',name:'Unit '+(i+1)}))
+  await page.route('**/api/v1/folders/1/children*',r=>{
+    const params=new URL(r.request().url()).searchParams
+    const page=Number(params.get('page')),size=Number(params.get('size'))
+    return r.fulfill({json:{data:{items:files.slice((page-1)*size,page*size),total:files.length,page,size}}})
+  })
+  await page.route('**/api/v1/library/search*',r=>r.fulfill({json:{data:{items:files.slice(-1),total:1}}}))
+  await page.reload()
+  const scroll=page.getByRole('region',{name:'资料库文件表格'})
+  const rows=scroll.locator('tbody tr')
+  await expect(rows).toHaveCount(42)
+  await scroll.evaluate(el=>el.scrollTop=el.scrollHeight)
+  await expect(rows).toHaveCount(84)
+  expect(await scroll.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  await expect(rows.first()).toContainText('Unit 1')
+  await page.getByLabel('资料库搜索',{exact:true}).fill('Unit 87')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Unit 87')
+})
+
+test('upcoming plans show progress and the simplified chart follows the accent', async({page},info)=>{
+  await page.clock.setFixedTime(new Date('2026-12-20T13:00:00'))
+  const plan={id:'5',title:'英语听力 · 日常对话',startDate:'2026-12-14',dueDate:'2026-12-30',progressPercent:45,
+    status:'PLANNED',videos:[],parentId:null,notes:''}
+  const days=[14,32,8,0,24,19,42].map((minutes,i)=>({date:'2026-12-'+(14+i),watchedMs:minutes*60000}))
+  const data={watchedMs:139*60000,videoCount:8,activeDays:6,longestStreak:3,currentStreak:3,days}
+  await page.route('**/api/v1/learning-plans?*',r=>r.fulfill({json:{data:[plan]}}))
+  await page.route('**/api/v1/learning-activity?*',r=>r.fulfill({json:{data}}))
+  await page.setViewportSize({width:1680,height:960})
+  await page.goto('/plans')
+  const progress=page.getByRole('navigation',{name:'近期计划'}).locator('progress')
+  await expect(progress).toHaveAttribute('value','45')
+  await expect(page.locator('.bars i:not(.empty)')).toHaveCount(6)
+  const colors=await page.evaluate(()=>{
+    const pick=(selector:string)=>getComputedStyle(document.querySelector(selector)!).backgroundColor
+    return [pick('.activity-day[data-shade="4"]'),pick('.bars i:not(.empty)')]
+  })
+  expect(colors[0]).toEqual(colors[1])
+  await page.screenshot({path:info.outputPath('plans-filled.png'),animations:'disabled'})
+})

@@ -74,6 +74,7 @@ function cardMeta(item:LibraryItem) {
           <span v-if="isSelectable(item)" class="card-select-mark" :class="{ marked:isSelected(item) }" aria-hidden="true"><Check v-if="isSelected(item)" :size="14" /></span>
           <div class="file-card-label"><div><strong>{{ item.name }}</strong><small>{{ cardMeta(item) }}</small></div><UiButton v-if="actions" variant="icon" aria-label="更多操作" title="更多操作" @click.stop="$emit('menu',item,$event)"><Ellipsis :size="17" /></UiButton></div>
         </div>
+        <slot name="more"/>
       </div>
       <div v-else class="table-wrap" :class="{'fill-table-region':filling}" tabindex="0" role="region" aria-label="资料库文件表格">
         <table class="data-table workspace-table" :class="{ 'detail-table':displayDetails, 'media-list-table':!trash && !displayDetails }" :style="widthStyle">
@@ -130,6 +131,7 @@ function cardMeta(item:LibraryItem) {
             </tr>
           </tbody>
         </table>
+        <slot name="more"/>
       </div>
 </template>
 

@@ -207,7 +207,10 @@ class WorkspaceAgent implements TaskHandler {
         Result result;
         try {
             boolean continuation=run.payload()!=null && run.payload().hasNonNull("graph");
-            if (continuation || runtime.enabled() && run.decision()==null && run.chat().modelId()!=null && !run.chat().modelId().isBlank()) {
+            var relink=run.decision()==null && !continuation && run.attachments().isEmpty()
+                    ? directoryRequest(lastRequest(ctx)) : null;
+            if (relink!=null) result=start(ctx,relink);
+            else if (continuation || runtime.enabled() && run.decision()==null && run.chat().modelId()!=null && !run.chat().modelId().isBlank()) {
                 result=graph(ctx,continuation);
             } else result = run.decision() == null ? plan(ctx) : resume(ctx);
             if (result.commit() != null) {
@@ -1349,6 +1352,11 @@ class WorkspaceAgent implements TaskHandler {
         for (var item : items) {
             if (item.path("name").asText().toLowerCase(Locale.ROOT).contains(query)) matches.add(item);
 
+        }
+        if (matches.isEmpty() && plan.tool()==AgentTool.RELINK_FOLDER && query.endsWith("视频") &&
+                windowsDirectory(plan.request()==null?"":plan.request()).toLowerCase(Locale.ROOT).endsWith("\\"+query)) {
+            String base=query.substring(0,query.length()-2).strip();
+            for(var item:items) if(!base.isBlank() && item.path("name").asText().equalsIgnoreCase(base))matches.add(item);
         }
         if (matches.isEmpty()) return pending("QUESTION",plan.tool(),"想使用哪个目录？",
                 "请输入文件夹名称，或输入「我的资料库」选择根目录。",List.of(),action("FOLDER_QUERY",plan,null));

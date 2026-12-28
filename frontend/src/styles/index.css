@@ -424,8 +424,9 @@ body:has(.desktop-tabs) .dialog-backdrop { background:color-mix(in srgb,var(--di
 .study-page .heading-actions { flex-wrap:wrap; }
 .study-page .page-heading p { margin-top:4px; }
 .back-link { display:flex; align-items:center; gap:5px; }
-.study-board { display:grid; flex:1 0 0; grid-template-columns:minmax(0,min(var(--player-ratio),calc(100% - 285px))) 7px minmax(0,1fr); grid-template-rows:minmax(0,1fr); grid-template-areas:"player splitter captions"; position:relative; min-height:260px; }
-.study-board.captions-left { grid-template-columns:minmax(0,1fr) 7px minmax(0,min(var(--player-ratio),calc(100% - 285px))); grid-template-areas:"captions splitter player"; }
+.study-board { display:grid; flex:1 0 0; grid-template-columns:minmax(0,min(var(--player-ratio),calc(100% - var(--panel-space,285px)))) 7px minmax(0,1fr); grid-template-rows:minmax(0,1fr); grid-template-areas:"player splitter captions"; position:relative; min-height:260px; }
+.study-board.captions-left { grid-template-columns:minmax(0,1fr) 7px minmax(0,min(var(--player-ratio),calc(100% - var(--panel-space,285px)))); grid-template-areas:"captions splitter player"; }
+.study-board:has(.study-panels.beside) { --panel-space:clamp(510px,51%,680px) }
 .study-board.captions-bottom,.study-board.captions-top { flex:none; min-height:0; grid-template-columns:1fr; grid-template-rows:auto 7px auto; }
 .study-board.captions-bottom { grid-template-areas:"player" "splitter" "captions"; }
 .study-board.captions-top { grid-template-areas:"captions" "splitter" "player"; }

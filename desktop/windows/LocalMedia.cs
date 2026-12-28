@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-// Paths enter via the picker or a native, single-file confirmation. Subsequent calls use UUIDs.
+// Paths enter via the picker or native file or folder confirmation. Subsequent calls use UUIDs.
 sealed class LocalMedia : IDisposable {
     public const string Filter = "视频和音频|*.mp4;*.mov;*.mkv;*.webm;*.m4v;*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus";
     readonly string links, runtime;
@@ -61,6 +61,39 @@ sealed class LocalMedia : IDisposable {
         }
         Save(account,key,path,file.Length);
         return new {key,filename=file.Name,sizeBytes=file.Length,durationMs=Duration(path)};
+    }
+    public sealed class LinkItem {
+        public string key {get;set;}
+        public string filename {get;set;}
+        public long sizeBytes {get;set;}
+    }
+    public static string FolderPath(string value) {
+        if (!Regex.IsMatch(value??"", @"\A[A-Za-z]:\\[^:\x00-\x1f""<>|?*]*\z")) throw new IOException();
+        return Path.GetFullPath(value);
+    }
+    public object RelinkConfirmed(string account,string folder,LinkItem[] files) {
+        var root=new DirectoryInfo(FolderPath(folder));
+        var drive=new DriveInfo(root.Root.FullName);
+        if (drive.DriveType!=DriveType.Fixed && drive.DriveType!=DriveType.Removable) throw new IOException();
+        for(var dir=root;dir!=null;dir=dir.Parent)
+            if(!dir.Exists || (dir.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException();
+        var skipped=new System.Collections.Generic.List<int>();
+        int linked=0;
+        for(int i=0;i<files.Length;i++) {
+            var item=files[i];
+            try {
+                if(item==null || String.IsNullOrEmpty(item.filename) || item.filename.IndexOfAny(Path.GetInvalidFileNameChars())>=0 ||
+                    Path.GetFileName(item.filename)!=item.filename) throw new IOException();
+                var path=Path.Combine(root.FullName,item.filename);
+                Validate(path,item.sizeBytes);
+                using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)) {}
+                Save(account,item.key,path,item.sizeBytes,item.filename);
+                linked++;
+                continue;
+            } catch(IOException) {} catch(UnauthorizedAccessException) {} catch(ArgumentException) {}
+            if(skipped.Count<10) skipped.Add(i);
+        }
+        return new {linked,skipped=skipped.ToArray()};
     }
     public void Save(string account,string key,string path,long size,string original=null) {
         Validate(path,size);

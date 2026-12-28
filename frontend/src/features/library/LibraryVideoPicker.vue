@@ -7,7 +7,8 @@ import { useSession } from '../../stores/session'
 import type { Folder, LibraryItem, Page } from '../../types/model'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import LibraryCollection from './LibraryCollection.vue'
 import LibraryViewSwitch from './LibraryViewSwitch.vue'
 import { libraryFolderPath } from './folderPath'
@@ -86,7 +87,7 @@ async function load() {
       : await api<DirectoryResult>('/folders/'+folderId.value+'/children'+query(paging),{signal})
     if (!signal.aborted) {
       for(const item of items.items)if(item.type==='video')emit('named',item.id,item.name)
-      result.value=items
+      result.value=appendPage(result.value,items,page.value,item=>item.type+':'+item.id)
       if (items.path) directory.value=items.path
     }
   } catch(error) { if (!signal.aborted) failure.value=errorText(error) }
@@ -119,12 +120,13 @@ function apply() {
       </form>
       <div class="video-picker-items dialog-scroll-region" :aria-busy="busy">
         <p v-if="failure" class="error-text" role="alert">{{ failure }} <button type="button" class="bare-link" @click="load">重试</button></p>
-        <p v-else-if="busy || !folderId" class="muted" role="status">正在读取资料库…</p>
+        <p v-else-if="(busy && page===1) || !folderId" class="muted" role="status">正在读取资料库…</p>
         <p v-else-if="!result.items.length" class="muted video-picker-empty">{{ term ? '没有匹配的资源' : '文件夹为空' }}</p>
         <LibraryCollection v-else :items="result.items" :view="view" :columns="columns" :widths="widths" :order="order" selection-mode videos-only @sort="order=$event; page=1" @resize-column="(key,width)=>widths[key]=width"
-          :is-selected="item => item.type==='video' && draft.includes(item.id)" @activate="activate" />
+          :is-selected="item => item.type==='video' && draft.includes(item.id)" @activate="activate">
+          <template #more><MoreRows :page="page" :total="result.total" :busy="busy" :size="size" @next="page++"/></template>
+        </LibraryCollection>
       </div>
-      <div class="picker-pages"><Pager v-model="page" :total="result.total" :size="size" /></div>
       <nav ref="pathBar" class="picker-path" aria-label="目录路径">
         <template v-for="(item,index) in path" :key="item.id">
           <ChevronRight v-if="index" :size="13" aria-hidden="true" />
@@ -149,8 +151,6 @@ function apply() {
 .video-picker-items { --dialog-region-height:clamp(220px,calc(var(--app-height, 100dvh) - 335px),520px); display:flex; flex-direction:column; }
 .video-picker-items :deep(.table-wrap) { flex:1; min-height:0; }
 .video-picker-items :deep(.file-grid) { flex:none; }
-.picker-pages { min-height:32px; }
-.picker-pages :deep(.pager) { margin:0; }
 .video-picker-items > p { padding:14px 5px; }
 .picker-path { border-top:1px solid var(--border); display:flex; align-items:center; gap:4px; overflow:auto; padding-top:8px; }
 .picker-path button { display:inline-flex; gap:5px; align-items:center; flex:none; max-width:min(100%,42ch); padding:4px; color:var(--muted); }

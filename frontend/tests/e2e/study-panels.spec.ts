@@ -4,14 +4,12 @@ async function study(page:Page) {
   const cue={id:'5',resourceId:'5',startMs:0,endMs:3000,learningText:'My ability to abolish challenges.',nativeText:'',revision:1,status:'final'}
   const levels=[{code:'CET4',name:'大学英语四级'},{code:'CET6',name:'大学英语六级'}]
   const words=['ability','abolish','longunbrokenword'.repeat(5)].map((lemma,i)=>({lemma,occurrences:1,startMs:i*100,tagCodes:['CET4']}))
-  const saved:{level:string;mode:string}[]=[]
-  const requests:{level:string;mode:string;modelId?:string}[]=[]
-  let current:unknown
   await page.route('**/api/v1/**',async r=>{
     const req=r.request()
     const path=new URL(req.url()).pathname.slice(7)
     let data:unknown={items:[],total:0}
     switch(path){
+      case '/tags':data=[];break
       case '/wordbook/highlights':data={en:['ability']};break
       case '/users/me':data={id:'1',username:'test'};break
       case '/users/me/preferences':data={preferences:{quickSetupPending:false}};break
@@ -24,63 +22,12 @@ async function study(page:Page) {
       case '/subtitle-tracks/2/segments':data={items:[cue],total:1};break
       case '/videos/1/vocabulary-distribution':data={status:'READY',language:'en',trackId:'2',totalTokens:3,words,tags:levels.map(l=>({...l,kind:'LEVEL',words:1}))};break
       case '/agent/models':data={items:[{id:'7',name:'teacher'}]};break
-      case '/subtitle-tracks/2/dictations':
-        if (req.method()==='GET') data={revision:2,saved,current,levels}
-        else {
-          const body=req.postDataJSON()
-          requests.push(body)
-          const choice={level:body.level,mode:body.mode}
-          saved.push(choice)
-          const blanks=body.level==='CET4'?[{start:3,end:10}]:[{start:14,end:21}]
-          current={choice,lines:[{resourceId:'5',revision:1,blanks}]}
-          data=current
-        }
-        break
     }
     await r.fulfill({json:{data}})
   })
   await page.goto('/study/1')
   await expect(page.getByLabel('字幕筛选')).toBeVisible()
-  return requests
 }
-
-test('dictation is opt-in, keeps attempts separate and opens saved decks without a model', async({page})=>{
-  const requests=await study(page)
-  const tab=page.getByRole('tab',{name:'听写'})
-  await tab.click()
-  await expect(page.getByText('尚未生成听写')).toBeVisible()
-  const blank=page.getByRole('textbox',{name:'填空 1'})
-  await expect(blank).toHaveCount(0)
-  expect(requests).toHaveLength(0)
-  const generate=page.getByRole('button',{name:'生成听写'})
-  await generate.click()
-  await blank.fill('ABILITY')
-  await blank.press('Enter')
-  await expect(page.getByText('全部正确')).toBeVisible()
-  const select=async(label:string,name:RegExp)=>{
-    await page.getByLabel(label,{exact:true}).click()
-    await page.getByRole('option',{name}).click()
-  }
-  await select('挖空方式',/智能挖空/)
-  await select('听写难度',/六级/)
-  await generate.click()
-  await expect(blank).toHaveValue('')
-  await expect(page.getByText('大学英语六级 · 智能挖空')).toBeVisible()
-  expect(requests[1]).toMatchObject({modelId:'7',mode:'AI',level:'CET6'})
-  await select('挖空方式',/词库挖空/)
-  await select('听写难度',/四级.*已保存/)
-  await page.getByRole('button',{name:'切换听写'}).click()
-  await expect(page.getByText('全部正确')).toBeVisible()
-  await select('挖空方式',/智能挖空/)
-  await select('听写难度',/六级.*已保存/)
-  await page.getByRole('button',{name:'切换听写'}).click()
-  await expect(blank).toBeVisible()
-  expect(requests[3].modelId).toBeUndefined()
-  await page.reload()
-  await tab.click()
-  await expect(page.getByText('大学英语六级 · 智能挖空')).toBeVisible()
-  expect(requests).toHaveLength(4)
-})
 
 test('sidebar selectors and favorite column fit a narrow viewport',async({page})=>{
   await page.setViewportSize({width:360,height:800})
@@ -126,15 +73,51 @@ test('drag to split, resize, change the main tab and merge without losing the vo
   const initial=(await divider.boundingBox())!.y
   await divider.press('ArrowUp')
   await expect.poll(async()=> (await divider.boundingBox())!.y).toBeLessThan(initial)
-  await page.getByRole('tab',{name:'听写'}).click()
-  await expect(page.getByText('尚未生成听写')).toBeVisible()
+  await expect(page.getByRole('tab',{name:/听写|文字稿/})).toHaveCount(0)
+  await page.getByRole('button',{name:'阅读',exact:true}).click()
+  await expect(page.getByLabel('视频文字稿')).toBeVisible()
+  await expect(page.getByLabel('字幕筛选')).toHaveCount(0)
   await expect(search).toBeVisible()
   await merge.click()
   await expect(divider).toHaveCount(0)
   await expect(search).toHaveValue('ability')
   await expect(vocab).toHaveAttribute('aria-selected','true')
-  await page.getByRole('button',{name:'分离当前标签'}).click()
+  await expect(page.getByRole('button',{name:'分离当前标签'})).toHaveCount(0)
+  await vocab.dragTo(root,{targetPosition:{x:box!.width-25,y:140}})
+  const side=page.getByRole('separator',{name:'调整分栏宽度'})
+  await expect(side).toBeVisible()
+  await expect(search).toHaveValue('ability')
+  const position=(await side.boundingBox())!.x
+  await side.press('ArrowLeft')
+  await expect.poll(async()=> (await side.boundingBox())!.x).toBeLessThan(position)
+  await page.screenshot({path:test.info().outputPath('side.png')})
   await expect(merge).toBeVisible()
   await vocab.dragTo(page.getByRole('tablist',{name:'视频工作台页面'}))
   await expect(merge).toHaveCount(0)
+})
+
+test('only the directory scrolls and subsequent videos append once',async({page},info)=>{
+  await page.setViewportSize({width:1480,height:860})
+  const batches:number[]=[]
+  await study(page)
+  await page.route('**/api/v1/library/search',r=>{
+    const {page,size}=r.request().postDataJSON()
+    batches.push(page)
+    const items=Array.from({length:37},(_,i)=>({id:String(i+1),title:'Conversation '+(i+1),durationMs:180000}))
+    return r.fulfill({json:{data:{total:items.length,items:items.slice((page-1)*size,page*size)}}})
+  })
+  await page.getByRole('tab',{name:'简介'}).click()
+  const scroll=page.locator('.directory-scroll')
+  const list=scroll.locator('li')
+  await expect(list).toHaveCount(16)
+  const title=page.locator('.study-overview-title').first()
+  const y=(await title.boundingBox())!.y
+  for(const count of [32,37]){
+    await scroll.evaluate(el=>el.scrollTop=el.scrollHeight)
+    await expect(list).toHaveCount(count)
+    expect((await title.boundingBox())!.y).toBe(y)
+    expect(await scroll.evaluate(el=>el.scrollTop)).toBeGreaterThan(0)
+  }
+  expect(batches).toEqual([1,2,3])
+  await page.screenshot({path:info.outputPath('directory.png')})
 })

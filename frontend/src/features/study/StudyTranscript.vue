@@ -43,6 +43,7 @@ void nextTick(jumpToCurrent)
 <template>
   <section class="study-transcript" aria-label="视频文字稿">
     <div class="transcript-actions">
+      <slot name="mode"/>
       <div class="transcript-tools">
         <UiButton variant="icon" aria-label="自动跟随文字稿" title="自动跟随文字稿" :aria-pressed="follow"
           @click="follow=!follow; follow && jumpToCurrent()"><ScanLine :size="17" /></UiButton>
@@ -50,7 +51,7 @@ void nextTick(jumpToCurrent)
           @click="jumpToCurrent"><Crosshair :size="17" /></UiButton>
         <UiSelect v-model="display" aria-label="文字稿字幕语言"><option value="BILINGUAL">双语</option><option value="LEARNING">原文</option><option value="NATIVE">译文</option></UiSelect>
       </div>
-      <UiButton size="small" :disabled="!canExport" @click="emit('export')"><Download :size="16" /> 导出</UiButton>
+      <UiButton variant="icon" aria-label="导出" title="导出" :disabled="!canExport" @click="emit('export')"><Download :size="16" /></UiButton>
     </div>
     <div ref="viewport" class="transcript-viewport">
       <p v-if="loading && !rows.length" class="muted transcript-loading">正在读取文字稿…</p>
@@ -77,7 +78,7 @@ void nextTick(jumpToCurrent)
 <style scoped>
 .study-transcript { height:100%; display:flex; flex-direction:column; min-height:0; }
 .transcript-actions,.transcript-tools { display:flex; align-items:center; gap:4px; }
-.transcript-actions { justify-content:space-between; padding:7px 12px; border-bottom:1px solid var(--border); }
+.transcript-actions { flex-wrap:wrap; justify-content:space-between; padding:7px 12px; border-bottom:1px solid var(--border); }
 .transcript-tools [aria-pressed="true"] { color:var(--accent-ink); background:var(--accent-wash); }
 .transcript-viewport { overflow:auto; min-height:0; flex:1; overscroll-behavior:contain; overflow-anchor:none; }
 .transcript-loading { padding:18px; }

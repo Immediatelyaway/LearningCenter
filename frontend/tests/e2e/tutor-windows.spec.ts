@@ -164,3 +164,41 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
     await expect(page).toHaveURL(/\/agent\/8$/)
   }
 })
+
+test('Windows offers a directory after a cancelled path confirmation and returns a matching receipt',async({page})=>{
+  test.skip(!process.env.TEST_DESKTOP)
+  await page.addInitScript(()=>{
+    const events=new EventTarget()
+    Object.defineProperty(window,'chrome',{value:{webview:{
+      addEventListener:events.addEventListener.bind(events),
+      postMessage:(req:{id:string;action:string;directory:string})=>{
+        if(req.action==='relinkFolder')sessionStorage.setItem('folder',req.directory)
+        const result=req.action==='relinkFolder' && req.directory===''?{linked:1,skipped:[1]}:null
+        events.dispatchEvent(new MessageEvent('message',{data:{id:req.id,result}}))
+      }
+    }},configurable:true})
+  })
+  const chat={id:'8',title:'重新链接',approval:'CHANGES',strength:'BALANCED',busy:false}
+  const messages=[{role:'USER',id:'1',text:'D:\\Media\\英语视频。帮我重新链接资源库中已有的资源',createdAt:'2026-01-01T00:00:00Z'}]
+  let decision=''
+  await page.route('**/api/v1/**',async r=>{
+    const path=new URL(r.request().url()).pathname.slice(7)
+    let data:unknown=[]
+    switch(path){
+      case '/users/me':data={id:'1',username:'test'};break
+      case '/users/me/preferences':data={preferences:{quickSetupPending:false}};break
+      case '/auth/csrf':data={token:'test',headerName:'X-CSRF'};break
+      case '/folders/tree':data={rootId:'1',items:[]};break
+      case '/agent/models':data={items:[]};break
+      case '/agent/chats/8':data={chat,messages,pending:{id:'12',kind:'QUESTION',title:'匹配目录',tool:'RELINK_FOLDER',
+        data:{files:[1,2].map(i=>({key:String(i),filename:i+'.mp4',sizeBytes:4000}))}}};break
+      case '/agent/chats/8/resolve':decision=r.request().postDataJSON().decision;data={chat,messages};break
+    }
+    await r.fulfill({json:{data}})
+  })
+  await page.goto('/agent/8')
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('folder'))).toEqual('D:\\Media\\英语视频')
+  await page.getByRole('button',{name:'选择目录并匹配'}).click()
+  await expect.poll(()=>decision).toBe('1,1')
+  expect(await page.evaluate(()=>sessionStorage.getItem('folder'))).toBe('')
+})

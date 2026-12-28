@@ -21,7 +21,7 @@ interface DesktopFiles {
 type LinkedMedia = { localFileKey?: string | null; sizeBytes: number; originalFilename: string }
 
 function bridge(name: 'linguaLocalMedia' | 'linguaLocalFiles' | 'linguaLocalAudio' | 'linguaLocalWaveform' | 'linguaLocalCover' | 'linguaRelinkFolder' | 'linguaDirectFolder' = 'linguaLocalMedia') {
-  if (windowsDesktop && (name === 'linguaLocalMedia' || name === 'linguaLocalAudio' || name === 'linguaLocalCover')) return windowsDesktop
+  if (windowsDesktop && (name === 'linguaLocalMedia' || name === 'linguaLocalAudio' || name === 'linguaLocalCover' || name === 'linguaRelinkFolder' || name === 'linguaDirectFolder')) return windowsDesktop
   return (window as Window & { webkit?: { messageHandlers?: Record<string, LocalMediaBridge> } })
     .webkit?.messageHandlers?.[name]
 }
@@ -90,7 +90,7 @@ export async function relinkFolder(account:string, files:unknown, directory:unkn
   const native=bridge(direct?'linguaDirectFolder':'linguaRelinkFolder')
   if (!native || !Array.isArray(files)) throw new Error('请在新版桌面应用中打开这个对话。')
   const entries=files.map(({key,filename,sizeBytes})=>({key:String(key),filename:String(filename),sizeBytes:Number(sizeBytes)}))
-  const result=await native.postMessage({action:'relinkFolder',account,files:entries,directory:typeof directory==='string'?directory:''}) as {linked:number;skipped:number[]}|null
+  const result=await native.postMessage({action:'relinkFolder',account,files:entries,directory:(!windowsDesktop || direct) && typeof directory==='string'?directory:''}) as {linked:number;skipped:number[]}|null
   if (result===null) return null
   const count=result?.linked
   if (typeof count!=='number' || !Number.isInteger(count) || count<0 || count>files.length) throw new Error('本地匹配结果无效。')

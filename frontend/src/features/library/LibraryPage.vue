@@ -29,7 +29,8 @@ import MediaThumbnail from '../../components/MediaThumbnail.vue'
 import LibraryCollection from './LibraryCollection.vue'
 import LibraryViewSwitch from './LibraryViewSwitch.vue'
 import { detailColumns, type LibraryView as View } from './libraryViews'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import { libraryFolderPath } from './folderPath'
 import FolderGlyph from './FolderGlyph.vue'
 import FolderAppearanceEditor from './FolderAppearanceEditor.vue'
@@ -96,6 +97,8 @@ const dateFilters = [createdFrom, createdTo, updatedFrom, updatedTo]
 const allLibrary = ref(false)
 const language = ref('BOTH')
 const page = ref(1)
+const fetching = ref(false)
+const firstPage = ref(1)
 const size = 42
 const response = ref<Page<LibraryItem> & { path?: { id: string; name: string }[] }>({ items: [], total: 0 })
 const hits = ref<Page<SubtitleHit>>({ items: [], total: 0 })
@@ -176,8 +179,9 @@ watch(searchInputs, () => {
   page.value = 1
   clearSelection()
 })
-watch([actualKeyword, page, () => library.moveVersion], clearSelection)
-watch(actualKeyword, () => { page.value = 1 })
+watch([actualKeyword, () => library.moveVersion], clearSelection)
+watch([actualKeyword,()=>library.version], () => { page.value = 1 })
+watch([...searchInputs,actualKeyword],()=>{scrollArea.value?.querySelector('.table-wrap')?.scrollTo(0,0);scrollArea.value?.scrollTo(0,0)})
 watch([folderId, trash], () => { selecting.value = false; scrollArea.value?.scrollTo({ top: 0 }) })
 watch(subtitleSearch, enabled => { if (enabled) selecting.value = false })
 watch([...searchInputs, actualKeyword, page, revealDocument, () => library.version], load, { immediate: true })
@@ -224,15 +228,19 @@ async function load() {
   const paging = { page: page.value, size, sort: tableSort.value }
   const includeDocuments = !lite
   failed.value = false
+  fetching.value = true
+  if(page.value===1) firstPage.value=1
+  let data:typeof response.value | undefined
   try {
-    if (trash.value) response.value = await api('/trash' + query({...paging,includeDocuments}), { signal })
+    if (trash.value) data = await api<typeof response.value>('/trash' + query({...paging,includeDocuments}), { signal })
     else if (subtitleSearch.value) {
       if (!showHits.value) return
-      busy.value = true
-      hits.value = await api('/library/subtitle-search', { method: 'POST', signal, body: { q: actualKeyword.value, folderId: allLibrary.value ? null : folderId.value, tagIds: tagIds.value, language: language.value, page: page.value, size } })
+      busy.value = page.value===1
+      const results = await api<typeof hits.value>('/library/subtitle-search', { method: 'POST', signal, body: { q: actualKeyword.value, folderId: allLibrary.value ? null : folderId.value, tagIds: tagIds.value, language: language.value, page: page.value, size } })
+      if(!signal.aborted)hits.value=appendPage(hits.value,results,page.value,item=>item.videoId+':'+item.segmentId)
     }
     else if (configuredQuery.value && searchType.value === 'video' && !revealDocument.value) {
-      response.value = await api('/library/search' + query({includeDocuments}), { method: 'POST', signal, body: {
+      data = await api<typeof response.value>('/library/search' + query({includeDocuments}), { method: 'POST', signal, body: {
         ...paging, keyword: actualKeyword.value, folderId: allLibrary.value ? null : folderId.value, recursive: !!configuredQuery.value,
         tagIds: tagIds.value, tagMatch: tagMatch.value, subtitleStatus: subtitleState.value || null, mediaStatus: mediaState.value || null, studyStatus: studyState.value || null,
         minDurationMs: minTime.value ? minTime.value * 1000 : null, maxDurationMs: maxTime.value ? maxTime.value * 1000 : null,
@@ -244,8 +252,11 @@ async function load() {
       const reveal = revealDocument.value
       const result = await api<typeof response.value>('/folders/' + folderId.value + '/children' + query({...paging,includeDocuments,revealDocument:reveal}), { signal })
       if (signal.aborted) return
-      response.value = result
+      data = result
       if (reveal && reveal === revealDocument.value) {
+        firstPage.value = result.page || 1
+        response.value = result
+        data = undefined
         const {revealDocument:_,...query}=route.query
         await router.replace({path:route.path,query})
         page.value = result.page || 1
@@ -257,8 +268,9 @@ async function load() {
         action?.focus({preventScroll:true})
       }
     }
+    if(data && !signal.aborted)response.value=appendPage(response.value,data,page.value,item=>item.type+':'+item.id)
   } catch (error) { if (!signal.aborted) { failed.value = true; notices.failed(error) } }
-  finally { if (!signal.aborted) busy.value = false }
+  finally { if (!signal.aborted) {busy.value = false; fetching.value=false} }
 }
 function saveView(key: View) {
   view.value = key
@@ -535,8 +547,8 @@ function openFilePicker(event: KeyboardEvent) {
     <EmptyState v-else-if="failed" :icon="FolderOpen" title="无法读取资料库"><UiButton @click="load">重新加载</UiButton></EmptyState>
     <EmptyState v-else-if="subtitleSearch && !showHits" :icon="Captions" title="输入关键词搜索字幕" />
     <template v-else-if="showHits">
-      <SubtitleResults :results="hits" :page="page" :size="size" :folder-name="id=>folderPath(id).map(x=>x.name).join(' / ')" />
-      <Pager v-model="page" :total="hits.total" :size="size" />
+      <SubtitleResults :results="hits" :page="1" :size="size" :folder-name="id=>folderPath(id).map(x=>x.name).join(' / ')" />
+      <MoreRows :page="page" :total="hits.total" :busy="fetching" :size="size" @next="page++"/>
     </template>
     <template v-else>
       <LibraryStart v-if="home && !response.items.length" :busy="saving || linking>0" :writing="creatingDocument"
@@ -549,12 +561,13 @@ function openFilePicker(event: KeyboardEvent) {
           <label v-else class="ui-button default" tabindex="0" @keydown.enter.prevent="openFilePicker" @keydown.space.prevent="openFilePicker"><Upload :size="16" /> 选择资源<input type="file" class="sr-only" :accept="resourceAccept" multiple aria-label="选择资源" @change="stageUpload(Array.from(($event.target as HTMLInputElement).files || [])); ($event.target as HTMLInputElement).value=''" /></label>
         </div>
       </EmptyState>
+      <button v-if="firstPage>1" type="button" class="bare-link" @click="page=1">从目录开头查看</button>
       <LibraryCollection v-if="response.items.length" :items="response.items" :view="view" :trash="trash" :columns="activeColumns"
         :widths="detailWidths" :order="tableSort" filling @sort="setTableSort" @resize-column="changeColumnWidth" @resized="saveColumns" :selection-mode="selectionMode" :is-selected="isSelected" :drop-target="library.dropTarget"
         :draggable="!trash" actions @activate="clickItem" @menu="menu" @drag-item="dragItem" @hover-folder="hoverFolder"
         @leave-folder="(item,event)=>library.leaveDrop(event,'item:'+item.id)" @end-drag="library.clearDrag" @drop-folder="dropOn">
+        <template #more><MoreRows :page="page" :total="response.total" :busy="fetching" :size="size" @next="page++"/></template>
       </LibraryCollection>
-      <Pager v-model="page" :total="response.total" :size="size" />
     </template>
     </div>
     <nav v-if="!trash && path.length" class="library-path" aria-label="目录路径">

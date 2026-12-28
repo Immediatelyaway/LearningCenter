@@ -7,7 +7,7 @@ import { readWaveform } from './waveform'
 
 export type Playback = { url?: string; coverUrl?: string; downloadUrl?: string; waveform?: number[] }
 
-export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () => void) {
+export function useStudyMedia(video: Ref<Video | undefined>) {
   const session = useSession()
   const playbackProblem = ref('')
   const retryPosition = ref<number>()
@@ -60,7 +60,6 @@ export function useStudyMedia(video: Ref<Video | undefined>, stopListening: () =
   function playbackFailed(event:Event) {
     const element=event.currentTarget as HTMLMediaElement
     if (!element.isConnected || element.error?.code===1) return
-    stopListening()
     if (video.value?.localFileKey && media.value) {
       const streaming = media.value.url?.endsWith('/index.m3u8')
       media.value={...media.value,url:undefined}

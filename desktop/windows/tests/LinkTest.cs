@@ -55,7 +55,17 @@ class LinkTest {
             var dest=Directory.CreateDirectory(Path.Combine(args[0],"moved")).FullName;
             var relocated=Path.Combine(dest,source.Name);
             File.Copy(source.FullName,relocated);
-            next.Save("1",key,relocated,length,source.Name);
+            Denied(()=>LocalMedia.FolderPath(@"\\server\share"));
+            var other=Guid.NewGuid().ToString();
+            var report=next.RelinkConfirmed("1",dest,new []{
+                new LocalMedia.LinkItem {key=key,filename=source.Name,sizeBytes=length},
+                new LocalMedia.LinkItem {key=other,filename=source.Name,sizeBytes=length+1},
+                new LocalMedia.LinkItem {key=other,filename=source.FullName,sizeBytes=length},
+                new LocalMedia.LinkItem {key=other,filename=@"..\"+source.Name,sizeBytes=length}
+            });
+            Check((int)report.GetType().GetProperty("linked").GetValue(report,null)==1);
+            Check(String.Join(",",(int[])report.GetType().GetProperty("skipped").GetValue(report,null))=="1,2,3");
+            Denied(()=>next.Resolve("1",other,length));
             Check(next.Resolve("1",key,length)==relocated);
         }
         Console.WriteLine("Link, playback grant, isolation, excerpt, restart and relink OK");

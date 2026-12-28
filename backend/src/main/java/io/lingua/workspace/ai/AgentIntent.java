@@ -121,7 +121,35 @@ final class AgentIntent {
         return text.matches("(?s).*(所有|全部|批量|每个|每部|一键|批次).*") && recognitionCommand(text);
     }
 
+    static String windowsDirectory(String request) {
+        var paths=Pattern.compile("[a-zA-Z]:\\\\[^:\\r\\n\"“”「」<>|?*，。；]+").matcher(request);
+        if(!paths.find()) return "";
+        String path=paths.group().strip().replaceFirst("[,'\u0060]+$","");
+        if(paths.find() || path.matches("(?i).*\\.(mp4|mov|webm|mkv|m4v|vtt|srt)$")) return "";
+        return path;
+    }
+
+    static AgentPlan directoryRequest(String request) {
+        if(!explicitWrite(AgentTool.RELINK_FOLDER,request)) return null;
+        String path=windowsDirectory(request);
+        if(path.isBlank()) return null;
+        String goal=request.replace(path,"");
+        if(goal.matches("(?s).*(删除|移动|生成|识别|上传|下载|导入|翻译|然后|并且|再帮我).*"))return null;
+        var named=Pattern.compile("(?:资料库|资源库)(?:中|里)?(?:的)?[「“']?([^，。；\\n]+?)[」”']?(?:文件夹|目录|的视频)").matcher(goal);
+        String name=path.replaceFirst("\\\\+$","");
+        name=name.substring(name.lastIndexOf('\\')+1);
+        if(named.find() && !named.group(1).matches("已有|所有|全部|已存在"))name=named.group(1).strip();
+        else if(goal.matches("(?s).*(?:文件夹|目录).*")){
+            var explicit=simple(goal);
+            if(explicit.tool()==AgentTool.RELINK_FOLDER && !explicit.query().isBlank())name=explicit.query();
+        }
+        if(name.contains(":") || name.length()>150 || name.isBlank())return null;
+        return AgentPlan.of(AgentTool.RELINK_FOLDER,name);
+    }
+
     static String localDirectory(String request) {
+        String windows=windowsDirectory(request);
+        if(!windows.isEmpty())return windows;
         var quoted=Pattern.compile("[‘'\"“「【`](/[^\\r\\n]+?)[’'\"”」】`]").matcher(request);
         String found="";
         while (quoted.find()) {

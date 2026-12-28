@@ -22,7 +22,6 @@ const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const today=ref(todayKey())
 const date=computed(()=>isPlanDate(route.query.date) ? route.query.date : today.value)
 const selectedPlanId=computed(()=>typeof route.query.plan==='string' && /^\d+$/.test(route.query.plan) ? route.query.plan : '')
-const chartSettings=ref(false)
 const calendarRegion=ref<HTMLElement>()
 const dialogView=ref<HTMLElement>()
 const month=computed(()=>date.value.slice(0,7))
@@ -304,7 +303,6 @@ async function updateVideo(videoId:string, completed:boolean) {
     <header class="page-heading plans-heading">
       <h1>学习计划</h1>
       <div class="plan-actions">
-        <UiButton variant="ghost" @click="chartSettings=true">图表设置</UiButton>
         <UiButton variant="primary" @click="add()"><Plus :size="17" /> 新增计划</UiButton>
       </div>
     </header>
@@ -312,8 +310,7 @@ async function updateVideo(videoId:string, completed:boolean) {
     <PlanActivity :year="year" :selected-date="date" :current-year="currentYear" :activity="activity" :loading="activityLoading"
       :error="activityError" @year="selectDate(shiftMonths(date,$event*12))" @select="selectDate" @retry="loadActivity" />
 
-    <PlanTrends v-model:settings="chartSettings" :date="date" :today="today" :activity="activity"
-      :plans="groups.map(group=>group.plan)" @select="selectDate" @inspect="inspectCalendarPlan">
+    <PlanTrends :date="date" :today="today" :activity="activity" @select="selectDate">
     <div ref="calendarRegion" class="plan-calendar-region" tabindex="-1">
       <PlanMonthCalendar :date="date" :today="today" :groups="groups" :loading="plansLoading" :error="planError"
         @select="selectDate" @refresh="loadDetail()" @inspect="inspectCalendarPlan" @day-plans="showDayPlans"

@@ -5,7 +5,8 @@ import { ChevronDown, ChevronRight, Download, Folder, Pencil, Star } from 'lucid
 import { api, errorText } from '../../api/http'
 import { dateTime, fileSize, timestamp } from '../../app/format'
 import MediaThumbnail from '../../components/MediaThumbnail.vue'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import UiButton from '../../components/UiButton.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import { useLibrary } from '../../stores/library'
@@ -20,7 +21,7 @@ const library = useLibrary()
 const route = useRoute()
 const folderId = ref(props.video.folderId || library.tree.rootId)
 const page = ref(1)
-const size = 8
+const size = 16
 const reload = ref(0)
 const result = ref<Page<Video>>({ items:[], total:0 })
 const loading = ref(false)
@@ -75,11 +76,12 @@ watch([() => library.tree.rootId, folderIndex], ([rootId, index]) => {
   }
 })
 watch([() => props.video.id, () => props.video.favorited], () => { favorited.value = props.video.favorited })
-watch(folderId, () => { page.value = 1 })
+watch([folderId,()=>library.version], () => { page.value = 1 })
 watch([folderId, page, () => library.version, reload], async ([folder, currentPage], _, onCleanup) => {
   if (!folder) return
   const request = new AbortController()
   onCleanup(() => request.abort())
+  if(currentPage===1) result.value={items:[],total:0}
   loading.value = true
   listError.value = ''
   try {
@@ -89,9 +91,7 @@ watch([folderId, page, () => library.version, reload], async ([folder, currentPa
       body:{ folderId:folder, recursive:false, mediaStatus:'READY', sort:'name,asc', page:currentPage, size },
     })
     if (!request.signal.aborted) {
-      const lastPage = Math.max(1, Math.ceil(videos.total / size))
-      if (currentPage > lastPage) page.value = lastPage
-      else result.value = videos
+      result.value = appendPage(result.value,videos,currentPage,row=>row.id)
     }
   } catch (error) {
     if (!request.signal.aborted) listError.value = errorText(error)
@@ -159,6 +159,7 @@ async function saveNote() {
 
 <template>
   <section class="study-overview" :aria-label="audio ? '音频详情' : '视频简介'">
+    <div class="overview-summary">
     <div class="study-overview-info">
       <div class="study-overview-title">
         <h2>{{ video.title }}</h2>
@@ -213,6 +214,7 @@ async function saveNote() {
       <p v-else class="muted">暂无备注</p>
     </section>
     <slot name="extras" />
+    </div>
     <section class="study-related" :aria-label="audio ? '目录中的资源' : '目录中的视频'">
       <h3>{{ audio ? '目录资源' : '目录视频' }}</h3>
       <nav class="study-folder-path" :aria-label="audio ? '目录资源路径' : '目录视频路径'">
@@ -225,8 +227,9 @@ async function saveNote() {
           <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
         </UiSelect>
       </nav>
-      <p v-if="loading" class="muted" role="status">正在读取目录…</p>
-      <div v-else-if="listError" class="study-related-error">
+      <div class="directory-scroll" :key="folderId" tabindex="0" aria-label="目录列表">
+      <p v-if="loading && page===1" class="muted" role="status">正在读取目录…</p>
+      <div v-else-if="listError && page===1" class="study-related-error">
         <p role="alert" class="error-text">{{ listError }}</p>
         <UiButton size="small" @click="reload++">重试</UiButton>
       </div>
@@ -249,14 +252,16 @@ async function saveNote() {
             </RouterLink>
           </li>
         </ul>
-        <Pager v-model="page" :total="result.total" :size="size" />
+        <UiButton v-if="listError" @click="reload++">{{listError}} · 重试</UiButton>
+        <MoreRows v-else :page="page" :total="result.total" :size="size" :busy="loading" @next="page++"/>
       </template>
+      </div>
     </section>
   </section>
 </template>
 
 <style scoped>
-.study-overview { display:grid; align-content:start; min-width:0; gap:16px; padding:16px 14px; }
+.study-overview { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; gap:16px; padding:16px 14px; }
 .study-overview-info { display:grid; gap:9px; min-width:0; }
 .study-overview-info h2 { margin:0; font-size:1.15rem; overflow-wrap:anywhere; }
 .study-overview-title { display:flex; justify-content:space-between; gap:9px; align-items:start; }
@@ -275,6 +280,9 @@ async function saveNote() {
 .study-overview-note-text { white-space:pre-wrap; overflow-wrap:anywhere; }
 .study-overview-note-form { display:grid; gap:8px; min-width:0; }
 .study-overview-note-form .study-overview-actions { justify-content:flex-end; }
+.overview-summary { display:grid; gap:14px; flex:0 1 auto; overflow:auto; min-height:0; overscroll-behavior:contain }
+.study-related { flex:1; min-height:min(48%,145px); grid-template-rows:auto auto minmax(0,1fr) }
+.directory-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }
 .study-related h3 { margin:0; font-size:.92rem; }
 .study-related-error { display:flex; flex-wrap:wrap; align-items:center; gap:8px; justify-content:space-between; }
 .study-folder-path { display:flex; flex-wrap:wrap; align-items:center; gap:3px; min-height:30px; color:var(--muted); font-size:.81rem; }

@@ -12,7 +12,8 @@ import TableHead from '../../components/TableHead.vue'
 import { tableWidth } from '../../components/tableSorting'
 import { useSession } from '../../stores/session'
 import { practiceDefaults, preferredStudyLevels } from '../settings/preferenceOptions'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import LibraryVideoPicker from '../library/LibraryVideoPicker.vue'
 import WordCategoryPicker from '../vocabulary/WordCategoryPicker.vue'
 import PracticeResults from './PracticeResults.vue'
@@ -168,8 +169,8 @@ async function loadHistory() {
   historyLoading.value=true
   historyError.value=''
   try {
-    historyRows.value=await listRounds(historyPage.value,request.signal,historyOrder.value,favoritesView.value)
-    if (!historyRows.value.items.length && historyPage.value>1) historyPage.value--
+    const next=await listRounds(historyPage.value,request.signal,historyOrder.value,favoritesView.value)
+    if(!request.signal.aborted)historyRows.value=appendPage(historyRows.value,next,historyPage.value,item=>item.id)
   } catch(error) { if (!request.signal.aborted) historyError.value=errorText(error) }
   finally { if (historyRequest===request) historyLoading.value=false }
 }
@@ -193,7 +194,7 @@ watch(()=>route.query.round,async id=>{
     if (!request.signal.aborted) loadError.value=errorText(error)
   } finally { if (roundRequest===request) opening.value=false }
 },{immediate:true})
-watch(()=>route.query.view,()=>{historyPage.value=1})
+watch([()=>route.query.view,recordsChanged],()=>{historyPage.value=1})
 watch([history,favoritesView,historyPage,historyOrder,recordsChanged],loadHistory,{immediate:true})
 
 async function start() {
@@ -259,8 +260,8 @@ onUnmounted(() => { optionsRequest?.abort(); cardsRequest?.abort(); roundRequest
               </div></td>
             </tr></PracticeRecordMenu></tbody>
           </table>
+          <MoreRows :page="historyPage" :busy="historyLoading" :total="historyRows.total" :size="20" @next="historyPage++" />
         </div>
-        <Pager v-model="historyPage" :total="historyRows.total" :size="20" />
       </template>
     </section>
 

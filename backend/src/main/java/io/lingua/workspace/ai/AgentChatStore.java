@@ -258,6 +258,14 @@ public class AgentChatStore {
         var chat = owned(user, id, true);
         requireIdle(chat);
         if (pending(id) != null) throw ApiException.conflict("AGENT_PENDING", "请先处理当前待确认事项");
+        if (attached.isEmpty() && message.matches("(?i)(再次执行|再执行一次|重新执行|重试|再试一次|重新尝试|retry|try again)[。！!]?")) {
+            // Re-plan the last explicit relink, never replay tool output or reuse a decision.
+            for(var previous:history(id).reversed()) {
+                if(!"USER".equals(previous.role()) || previous.details()!=null && "DECISION".equals(previous.details().path("phase").asText())) continue;
+                if(AgentIntent.directoryRequest(previous.text())!=null) message=previous.text();
+                break;
+            }
+        }
         if (DEFAULT_TITLE.equals(chat.title())) {
             String title = message.isEmpty() ? attached.getFirst().name() : message.lines().findFirst().orElse(DEFAULT_TITLE);
             jdbc.sql("""
@@ -294,7 +302,7 @@ public class AgentChatStore {
             throw ApiException.conflict("AGENT_PENDING_CHANGED", "该事项已处理，请刷新聊天");
         }
         String answer = nonblank(decision, 4_000, "请输入回答");
-        String displayed = answer;
+        String displayed = "decline".equals(answer) && "RELINK_RESULT".equals(item.payload().path("step").asText()) ? "跳过重新链接" : answer;
         if ("IMPORT_SUBMIT".equals(item.payload().path("step").asText()) && answer.matches("rematch:(?:0|[1-9][0-9]{0,2}):[1-9][0-9]{0,18}")) {
             int index = Integer.parseInt(answer.split(":")[1]);
             String name = null;

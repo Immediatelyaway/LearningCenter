@@ -7,6 +7,8 @@ import type { Video } from '../../types/model'
 import MediaGlyph from '../../components/MediaGlyph.vue'
 import { isAudioFile, isSupportedMediaFile, mediaFileAccept } from '../../app/mediaFiles'
 import { defaultAgentStrength } from '../settings/preferenceOptions'
+import { windowsDesktop } from '../../app/windowsDesktop'
+import { recentRelink, windowsFolder } from './relinkRequest'
 import { desktopDirectFolder, desktopFolderRelink, relinkFolder, desktopLocalMedia, desktopLocalFiles, onDesktopFilePaste, readDesktopFiles, pickLocalMedia } from '../../app/localMedia'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -418,13 +420,16 @@ function setStrength(value: ChatStrength) {
     }
   })
 }
+const directoryHint=computed(()=>windowsDesktop
+  ? pending.value?.data?.directory || windowsFolder(recentRelink(detail.value?.messages ?? []))
+  : pending.value?.data?.directory)
 const attemptedFolder=ref('')
 const matchingDirectory=ref(false)
 const folderReceipt=ref<{pendingId:string;decision:string}>()
 watch([()=>pending.value?.id,active,()=>props.visible],()=>{
   const prompt=pending.value
   if (!desktopDirectFolder || props.visible===false || active.value || !prompt?.id || prompt.id===attemptedFolder.value
-      || prompt.tool!=='RELINK_FOLDER' || !prompt.data?.files || !prompt.data.directory) return
+      || prompt.tool!=='RELINK_FOLDER' || !prompt.data?.files || !directoryHint.value) return
   attemptedFolder.value=prompt.id
   void resolve('direct-directory')
 },{flush:'post'})
@@ -445,7 +450,7 @@ async function resolve(decision: string) {
     }
     if (action.tool==='RELINK_FOLDER' && ['direct-directory','pick-directory','report-directory'].includes(decision)) {
       if (folderReceipt.value?.pendingId!==action.id) {
-        const linked=await relinkFolder(session.user!.id,action.data?.files,action.data?.directory,decision==='direct-directory')
+        const linked=await relinkFolder(session.user!.id,action.data?.files,directoryHint.value,decision==='direct-directory')
         if (linked===null) return
         folderReceipt.value={pendingId:action.id,decision:linked}
       }
@@ -582,8 +587,12 @@ async function favoriteChat() {
           <div v-if="pending.tool==='RELINK_FOLDER' && pending.data?.files" class="agent-prompt-actions">
             <UiButton v-if="!matchingDirectory" :disabled="active" @click="resolve('decline')">跳过</UiButton>
             <UiButton v-if="folderReceipt?.pendingId===pending.id" variant="primary" :disabled="active" @click="resolve('report-directory')">提交匹配结果</UiButton>
-            <UiButton v-else-if="desktopFolderRelink && !matchingDirectory" variant="primary" :disabled="active" @click="resolve('pick-directory')">选择目录并匹配</UiButton>
-            <span v-else-if="!matchingDirectory">请在新版映语桌面端打开此对话，选择本地目录。</span>
+            <template v-else-if="desktopFolderRelink && !matchingDirectory">
+              <UiButton v-if="desktopDirectFolder && directoryHint" :disabled="active" @click="resolve('direct-directory')">使用原路径</UiButton>
+              <UiButton variant="primary" :disabled="active" @click="resolve('pick-directory')">选择目录并匹配</UiButton>
+            </template>
+            <span v-else-if="matchingDirectory">正在匹配本地目录…</span>
+            <span v-else-if="!matchingDirectory">当前环境无法访问本地目录。请在支持目录匹配的桌面版中打开此对话。</span>
           </div>
           <template v-else-if="pending.kind==='CLIENT_UPLOAD'">
             <template v-if="handoff">

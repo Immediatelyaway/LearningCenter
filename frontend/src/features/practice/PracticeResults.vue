@@ -5,7 +5,8 @@ import { api, query, errorText } from '../../api/http'
 import { dateTime } from '../../app/format'
 import { useNotices } from '../../stores/notices'
 import type { Page } from '../../types/model'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import UiDialog from '../../components/UiDialog.vue'
 import UiButton from '../../components/UiButton.vue'
 import { answerLabels, bookmark, questionLabels, recordsChanged, type AnswerStatus, type Material } from './practiceRounds'
@@ -31,14 +32,14 @@ const loading=ref(false)
 const failure=ref('')
 const notices=useNotices()
 const records=ref<HTMLElement>()
-watch([page,material,result,search,favorite],()=>records.value?.scrollTo({top:0}))
+watch([material,result,search,favorite],()=>records.value?.scrollTo({top:0}))
 function prompt(item:Item) {
   if (item.mode==='listen-line') return '听原声，写出英文台词'
   if (item.mode==='listen-word') return item.material==='PHRASES' ? '听发音，写出短语' : '听发音，写出单词'
   return item.mode==='fill' || item.mode==='zh-en' ? item.translation : item.english
 }
 const path='/practice/results'
-watch([material,result,favorite,search],()=>{page.value=1})
+watch([material,result,favorite,search,reload,recordsChanged],()=>{page.value=1})
 watch([material,result,favorite,search,page,reload,recordsChanged],(_,previous,cleanup)=>{
   const request=new AbortController()
   loading.value=true
@@ -48,8 +49,7 @@ watch([material,result,favorite,search,page,reload,recordsChanged],(_,previous,c
       const data=await api<Page<Item>>(path+query({material:material.value,result:result.value,
         favorite:favorite.value,q:search.value.trim(),page:page.value}),{signal:request.signal})
       if (request.signal.aborted) return
-      rows.value=data
-      if (!data.items.length && page.value>1) page.value--
+      rows.value=appendPage(rows.value,data,page.value,item=>item.roundId+':'+item.number)
     } catch(error) { if (!request.signal.aborted) failure.value=errorText(error) }
     finally { if (!request.signal.aborted) loading.value=false }
   },previous?.length && previous[3]!==search.value ? 220 : 0)
@@ -86,7 +86,7 @@ async function change(item:Item,hide=false) {
         <button v-for="(label,key) in results" :key="key" :aria-pressed="result===key" @click="result=key">{{label}}</button>
       </div>
       <label><input v-model="favorite" type="checkbox"/>仅收藏</label>
-      <small v-if="loading || rows.total<=30" role="status" class="muted">{{ loading ? '正在查询…' : '共 '+rows.total+' 条' }}</small>
+      <small role="status" class="muted">{{ loading ? '正在查询…' : '共 '+rows.total+' 条' }}</small>
     </div>
     <div ref="records" class="records" :aria-busy="loading">
       <p v-if="failure" role="alert" class="error-text">{{failure}} <button class="bare-link" @click="reload++">重试</button></p>
@@ -116,8 +116,8 @@ async function change(item:Item,hide=false) {
           <UiButton variant="icon" :disabled="busy" aria-label="移除记录" title="移除记录" @click="remove=item"><Trash2 :size="16"/></UiButton>
         </div>
       </article>
+      <MoreRows v-if="!failure" :page="page" :size="30" :busy="loading" :total="rows.total" @next="page++"/>
     </div>
-    <Pager v-model="page" :total="rows.total" :size="30"/>
     <UiDialog :model-value="!!remove" title="移除这条记录？" :busy="busy" @update:model-value="!$event && (remove=undefined)">
       <p style="overflow-wrap:anywhere">将从自测情况中移除「{{ remove?.title }}」第 {{ remove?.number }} 题。原自测中的答案、成绩和收藏都会保留。</p>
       <template #footer>

@@ -6,7 +6,8 @@ import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
 import { api, errorText, query } from '../../api/http'
 import { dateTime, timestamp } from '../../app/format'
 import EmptyState from '../../components/EmptyState.vue'
-import Pager from '../../components/Pager.vue'
+import MoreRows from '../../components/MoreRows.vue'
+import { appendPage } from '../../components/appendPage'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
@@ -113,7 +114,6 @@ const savingWord = ref(false)
 const masteryLabels = { UNLEARNED:'未学', LEARNING:'学习中', MASTERED:'已掌握' }
 const cancelledWords = ref(new Set<string>())
 const wordOpen = computed({ get:() => !!word.value, set:open => { if (!open) word.value = undefined } })
-const pageResult = computed(() => tab.value==='lines' ? lines.value : words.value)
 const inline=ref<{id:string;videoId:string;startMs:number;endMs:number}>()
 function stopAudio(){inline.value=undefined}
 watch(lineOpen,stopAudio)
@@ -130,26 +130,26 @@ async function load() {
   pending?.abort()
   const request = pending = new AbortController()
   const section = tab.value
-  loadRevision++
-  cancelledLines.value.clear()
-  cancelledWords.value.clear()
-  revealed.value.clear()
+  if(page.value===1) {
+    loadRevision++
+    cancelledLines.value.clear()
+    cancelledWords.value.clear()
+    revealed.value.clear()
+    stopAudio()
+  }
   loading.value = true
   error.value = ''
-  stopAudio()
   try {
     const suffix = query({ q:term.value, page:page.value, size })
     if (section==='lines') {
       const result = await api<Page<FavoriteLine[]>>('/favorite-lines/groups' + suffix, { signal:request.signal })
       if (!request.signal.aborted) {
-        if (!result.items.length && page.value>1) page.value=Math.max(1,Math.ceil(result.total/size))
-        else lines.value = result
+        lines.value = appendPage(lines.value,result,page.value,group=>group[0].id)
       }
     } else {
       const result = await api<Page<Word>>('/wordbook' + suffix, { signal:request.signal })
       if (!request.signal.aborted) {
-        if (!result.items.length && page.value>1) page.value=Math.max(1,Math.ceil(result.total/size))
-        else words.value = result
+        words.value = appendPage(words.value,result,page.value,item=>item.id)
       }
     }
   } catch (failure) {
@@ -293,7 +293,7 @@ async function toggleWord(item: Word) {
           </UiButton>
         </div>
       </div>
-      <p v-if="loading" role="status" class="favorite-status muted">正在载入收藏…</p>
+      <p v-if="loading && page===1" role="status" class="favorite-status muted">正在载入收藏…</p>
       <p v-else-if="error" role="alert" class="favorite-status error-text">{{ error }} <button class="bare-link" @click="load">重试</button></p>
       <template v-else>
         <TabsContent value="lines" class="favorite-panel fill-table-region" role="tabpanel" aria-label="台词结果">
@@ -340,6 +340,7 @@ async function toggleWord(item: Word) {
               </div>
             </li>
           </ul>
+          <MoreRows v-if="lines" :page="page" :size="size" :total="lines.total" :busy="loading" @next="page++"/>
         </TabsContent>
         <TabsContent value="words" class="favorite-panel fill-table-region" role="tabpanel" aria-label="单词结果">
           <EmptyState v-if="!words?.items.length" :icon="BookOpen" :title="term ? '没有匹配的单词' : '还没有收藏单词'"
@@ -369,8 +370,8 @@ async function toggleWord(item: Word) {
               </div>
             </li>
           </ul>
+          <MoreRows v-if="words" :page="page" :size="size" :total="words.total" :busy="loading" @next="page++"/>
         </TabsContent>
-        <Pager v-if="pageResult" v-model="page" :total="pageResult.total" :size="size" />
       </template>
     </TabsRoot>
     <UiDialog v-model="removeOpen" title="取消收藏台词" :busy="!!changingLine">

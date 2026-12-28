@@ -113,7 +113,7 @@ function keyboard(event:KeyboardEvent,date:string) {
 
 <style scoped>
 .learning-activity {
-  --activity-color:color-mix(in srgb,var(--accent-fill) 23%,#4488ed);
+  --activity-color:var(--accent-fill);
   --activity-spacing:clamp(2px,.43vh,4px);
   --activity-cell-height:clamp(7px,1.8vh,22px);
   min-width:0;

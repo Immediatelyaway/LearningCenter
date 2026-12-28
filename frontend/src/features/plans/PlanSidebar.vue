@@ -24,7 +24,7 @@ const upcoming=computed(()=>{
     return dates.length ? [{item:plan,nextDate:dates[0]}] : []
   }).sort((left,right)=>left.item.dueDate.localeCompare(right.item.dueDate)).slice(0,8)
   return visible.map(({item,nextDate})=>({
-    id:item.id,label:item.title,icon:ListTodo,
+    id:item.id,label:item.title,icon:ListTodo,progress:item.progressPercent,
     detail:item.startDate===item.dueDate ? item.dueDate : `${item.startDate} 至 ${item.dueDate}`,
     to:{path:'/plans',query:{ date:nextDate,plan:item.id }},
     active:route.query.plan===item.id,

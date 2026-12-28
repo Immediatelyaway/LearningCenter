@@ -31,6 +31,19 @@ class WorkspaceAgentRoutingTest {
     }
 
     @Test
+    void routesWindowsDirectoriesOnlyForExplicitRelinks() {
+        String path="D:\\Media samples\\口语视频";
+        String request=path+"。帮我重新链接资源库中已有的资源";
+        assertThat(AgentIntent.localDirectory(request)).isEqualTo(path);
+        assertThat(AgentIntent.directoryRequest(request).query()).isEqualTo("口语视频");
+        assertThat(AgentIntent.directoryRequest(path+"，重新链接资源库中对话练习的视频").query()).isEqualTo("对话练习");
+        assertThat(AgentIntent.directoryRequest(path+"，不要重新链接")).isNull();
+        assertThat(AgentIntent.directoryRequest(path+"，如何重新链接")).isNull();
+        assertThat(AgentIntent.directoryRequest(path+"，重新链接并删除重复项")).isNull();
+        assertThat(AgentIntent.windowsDirectory(path+"，或 D:\\other")).isEmpty();
+    }
+
+    @Test
     void routesLocalFolderAndFavoriteOperationsWithoutAModel() {
         var plan=AgentIntent.simple("请重新链接赛博朋克文件夹中的视频为'/Volumes/Study Drive/赛博朋克双语视频'");
         assertThat(plan.tool()).isEqualTo(AgentTool.RELINK_FOLDER);
