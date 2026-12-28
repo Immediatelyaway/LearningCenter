@@ -59,6 +59,7 @@ function receive(e:Event) {
   tabs.value=state
   if(!visible && wasVisible) {
     menu.value=undefined
+    window.dispatchEvent(new Event('lingua-tab-deactivated'))
     tasks.disconnect()
     document.querySelectorAll('video,audio').forEach(el=>(el as HTMLMediaElement).pause())
   } else if(visible && !wasVisible) {
@@ -92,8 +93,8 @@ function linkEvent(e:MouseEvent) {
 function keyboard(e:KeyboardEvent) {
   const state=tabs.value
   if(e.isComposing || !state || e.altKey) return
-  if(e.key==='Escape' && menu.value) { menu.value=undefined; e.preventDefault(); return }
-  if(!e.ctrlKey || (e.key!=='Tab' && document.querySelector('[role=dialog]'))) return
+  if(e.key==='Escape' && menu.value) { menu.value=undefined; e.preventDefault(); e.stopPropagation(); return }
+  if(!e.ctrlKey || (e.key.toLowerCase()==='w' && document.querySelector('[role=dialog]'))) return
   const i=state.items.findIndex(t=>t.id===state.current)
   const count=state.items.length
   switch(e.key.toLowerCase()) {
@@ -124,7 +125,7 @@ onUnmounted(()=>{
 </script>
 
 <template>
-  <div v-if="tabs" class="desktop-tabs" @contextmenu.prevent="show($event)" @dblclick.self="create()">
+  <div v-if="tabs" class="desktop-tabs" aria-live="polite" @contextmenu.prevent="show($event)" @dblclick.self="create()">
     <div class="tab-strip" ref="strip" role="tablist" aria-label="已打开的标签页"
       @wheel="e=>{if(strip && e.deltaY) strip.scrollLeft+=e.deltaY}">
       <div v-for="tab in tabs.items" :key="tab.id" class="page-tab" :class="{current:tab.id===tabs.current}"
@@ -155,7 +156,11 @@ onUnmounted(()=>{
 </template>
 
 <style scoped>
-.desktop-tabs { display:flex; align-items:center; gap:4px; flex:none; height:35px; padding:4px 7px 0; background:var(--sidebar); box-shadow:inset 0 -1px var(--border); user-select:none }
+.desktop-tabs { display:flex; align-items:center; gap:4px; flex:none; height:var(--tab-height); padding:4px 7px 0; background:var(--sidebar); box-shadow:inset 0 -1px var(--border); user-select:none }
+/* Keep the strip outside the scrim, including its contextual commands. */
+:global(body:has(.dialog-layer):not(:has(.is-study-fullscreen)) .desktop-tabs) {
+  position:relative; z-index:70; pointer-events:auto; box-shadow:0 1px 0 var(--border),0 3px 10px #0000000a;
+}
 .tab-strip { display:flex; min-width:0; gap:2px; height:100%; overflow-x:auto; overscroll-behavior-inline:contain; scrollbar-width:none }
 .page-tab { display:flex; align-items:center; flex:1 1 170px; min-width:108px; width:170px; padding:0 5px 0 12px; border-radius:8px 8px 0 0; color:var(--muted); border:1px solid transparent }
 .page-tab:hover,.tab-add:hover { background:var(--hover) }

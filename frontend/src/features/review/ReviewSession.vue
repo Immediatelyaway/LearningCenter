@@ -2,7 +2,8 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Headphones, Mic, Pause, Volume2 } from 'lucide-vue-next'
 import UiButton from '../../components/UiButton.vue'
-import { canPlayExcerpt, useMediaExcerpt } from '../../components/useMediaExcerpt'
+import MediaExcerpt from '../../components/MediaExcerpt.vue'
+import { canPlayExcerpt } from '../../components/useMediaExcerpt'
 import { ApiError, errorText } from '../../api/http'
 import { uniqueId } from '../../app/uniqueId'
 import { timestamp } from '../../app/format'
@@ -32,8 +33,7 @@ const question = ref<HTMLElement>()
 let speech:AbortController|undefined
 let active = true
 let fetching:AbortController|undefined
-const { audio, preview, audioLoading, readyToPlay, stopAudio, playExcerpt, prepareAudio, startAudio, limitAudio,
-  audioError, followPlayback, clearCutoff } = useMediaExcerpt(notices.failed)
+const playing=ref(false)
 
 async function load() {
   fetching?.abort()
@@ -53,7 +53,7 @@ async function load() {
 }
 
 function silence() {
-  stopAudio()
+  playing.value=false
   speech?.abort()
 }
 function toggleShadow(open:boolean) {
@@ -77,7 +77,7 @@ function play() {
   const {videoId,startMs,endMs} = snapshot.value
   if (!videoId || startMs==null || endMs==null) return
   speech?.abort()
-  void playExcerpt({key:card.value.id,videoId,startMs,endMs})
+  playing.value=!playing.value
 }
 async function submit(rating?:Rating) {
   if (!card.value || saving.value || (rating && !revealed.value)) return
@@ -142,7 +142,8 @@ onBeforeUnmount(()=>{ active=false; fetching?.abort(); silence(); document.remov
       <h2 ref="question" :lang="snapshot.language" tabindex="-1">{{ prompt(snapshot) }}</h2>
       <div class="audio-row">
         <UiButton variant="ghost" @click="listen"><Volume2 :size="18" /> 朗读</UiButton>
-        <UiButton v-if="canPlayExcerpt(card)" variant="ghost" :aria-busy="!!audioLoading" @click="play"><Headphones :size="17" /> {{ readyToPlay ? '点击播放原声' : audioLoading || preview ? '停止原声' : '听原声' }}</UiButton>
+        <MediaExcerpt v-if="playing" :source="snapshot" autoplay @done="playing=false" @failed="e=>{playing=false;notices.show(e)}" />
+        <UiButton v-if="canPlayExcerpt(card)" variant="ghost" @click="play"><Headphones :size="17" /> {{ playing ? '停止原声' : '听原声' }}</UiButton>
         <UiButton v-if="revealed && snapshot.learningText" variant="ghost" :disabled="saving" @click="toggleShadow(true)">
           <Mic :size="17" /> {{ snapshot.kind==='WORD'?'跟读原句':'跟读' }}
         </UiButton>
@@ -187,11 +188,7 @@ onBeforeUnmount(()=>{ active=false; fetching?.abort(); silence(); document.remov
       <UiButton variant="primary" @click="emit('close')">查看今日进度</UiButton>
     </div>
     <ShadowingDialog v-if="shadow && card" :text="snapshot.learningText" :translation="snapshot.nativeText || ''"
-      :duration="(snapshot.endMs || 0)-(snapshot.startMs || 0)" :playable="canPlayExcerpt(card)"
-      :playing="!!(audioLoading || (preview && !readyToPlay))" @play="play" @stop="silence" @close="toggleShadow(false)" />
-    <audio v-if="preview" :key="preview.key" ref="audio" :src="preview.url" preload="auto" hidden
-      @loadedmetadata="prepareAudio" @seeked="startAudio" @timeupdate="limitAudio" @ratechange="followPlayback"
-      @playing="followPlayback" @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
+      :source="canPlayExcerpt(card)?snapshot:undefined" @close="toggleShadow(false)" />
   </section>
 </template>
 

@@ -8,7 +8,7 @@ import UiDialog from '../../components/UiDialog.vue'
 import QuestionContexts from './QuestionContexts.vue'
 import { timestamp } from '../../app/format'
 import { errorText } from '../../api/http'
-import { useMediaExcerpt } from '../../components/useMediaExcerpt'
+import MediaExcerpt from '../../components/MediaExcerpt.vue'
 import { useSession } from '../../stores/session'
 import { pronunciationBusy, speak } from '../vocabulary/speech'
 import { isListeningMode, isPracticeAnswer, type PracticeQuestion } from './practiceQuestions'
@@ -100,17 +100,15 @@ const questions=props.round.questions
 const listeningId=ref('')
 const listeningError=ref('')
 const speechRequest=shallowRef<AbortController>()
-const { audio, preview, audioLoading, readyToPlay, playExcerpt, stopAudio, prepareAudio, startAudio, limitAudio,
-  followPlayback, clearCutoff, audioError }=useMediaExcerpt(error=>{ listeningError.value=errorText(error) })
-
+const listeningClip=ref<string>()
 function playingQuestion(id:string) {
-  return listeningId.value===id && (!!speechRequest.value || audioLoading.value===id || preview.value?.key===id && !readyToPlay.value)
+  return listeningId.value===id && (!!speechRequest.value || listeningClip.value===id)
 }
 
 function stopListening() {
   speechRequest.value?.abort()
   speechRequest.value=undefined
-  stopAudio()
+  listeningClip.value=undefined
   listeningId.value=''
   listeningError.value=''
 }
@@ -118,10 +116,6 @@ function stopListening() {
 async function playQuestion(question:PracticeQuestion<PracticeCard>) {
   if (playingQuestion(question.id)) {
     stopListening()
-    return
-  }
-  if (question.mode==='listen-line' && preview.value?.key===question.id && readyToPlay.value) {
-    await startAudio()
     return
   }
   stopListening()
@@ -132,7 +126,7 @@ async function playQuestion(question:PracticeQuestion<PracticeCard>) {
       listeningError.value='该题的原声片段暂不可用。'
       return
     }
-    await playExcerpt({key:question.id,videoId:origin.videoId,startMs:origin.startMs,endMs:origin.endMs})
+    listeningClip.value=question.id
     return
   }
   const request=speechRequest.value=new AbortController()
@@ -385,6 +379,8 @@ function splitKey(event: KeyboardEvent) {
               <span :lang="question.mode==='en-zh' || question.mode==='self' ? 'en' : 'zh-CN'">{{ question.prompt }}</span>
             </h3>
             <p class="exam-question-instruction muted">{{ instructions[question.mode] }}</p>
+            <MediaExcerpt v-if="listeningClip===question.id && question.item.origin" :source="question.item.origin" autoplay
+              @done="stopListening" @failed="error=>{listeningClip=undefined;listeningError=error}" />
             <div v-if="isListeningMode(question.mode)" class="practice-listening">
               <UiButton :disabled="question.mode==='listen-word' && pronunciationBusy && !playingQuestion(question.id)"
                 @click="playQuestion(question)">
@@ -435,9 +431,6 @@ function splitKey(event: KeyboardEvent) {
     </div>
   </section>
 
-  <audio v-if="preview" :key="preview.key" ref="audio" :src="preview.url" preload="auto" hidden
-    @loadedmetadata="prepareAudio" @seeked="startAudio" @timeupdate="limitAudio" @playing="followPlayback"
-    @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
 
   <UiDialog v-model="showLayout" title="答题布局">
     <div class="layouts">

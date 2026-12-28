@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import ClipButton from '../../components/ClipButton.vue'
 import { Quote } from 'lucide-vue-next'
 import { timestamp } from '../../app/format'
 
 defineProps<{
-  cues: { startMs: number; text: string; translation: string; videoTitle: string; videoId: string; trackId: string }[]
+  cues: { startMs: number; endMs?:number; text: string; translation: string; videoTitle: string; videoId: string; trackId: string }[]
   notes: { title: string; excerpt: string; videoId: string; startMs?: number; trackId: string }[]
 }>()
 </script>
@@ -14,7 +15,7 @@ defineProps<{
       <RouterLink target="_blank" rel="noopener" v-if="cue.videoId" :to="{path:'/study/'+cue.videoId,query:{at:cue.startMs,track:cue.trackId || undefined}}"
         class="agent-cue-time" :aria-label="'定位到 '+timestamp(cue.startMs)">{{ timestamp(cue.startMs) }}</RouterLink>
       <span v-else class="agent-cue-time">{{ timestamp(cue.startMs) }}</span>
-      <div><small v-if="cue.videoTitle">{{ cue.videoTitle }}</small><p>{{ cue.text }}</p>
+      <div><ClipButton :source="cue" :text="cue.text" :translation="cue.translation"/><small v-if="cue.videoTitle">{{ cue.videoTitle }}</small><p>{{ cue.text }}</p>
         <p v-if="cue.translation" class="muted">{{ cue.translation }}</p></div>
     </li>
   </ul>

@@ -36,3 +36,8 @@ export const windowsDesktop = host && {
 export function openInTab(path:string,title:string) {
   return windowsDesktop?.postMessage({action:'tabOpen',url:new URL(path,location.origin).href,filename:title.slice(0,150)})
 }
+
+// Reka portals live outside the workspace. A tab command does not dismiss the active page's dialog.
+export function isTabEvent(event:Event) {
+  return event.target instanceof Element && !!event.target.closest('.desktop-tabs')
+}

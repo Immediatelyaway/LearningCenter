@@ -12,7 +12,9 @@ import UiDialog from '../../components/UiDialog.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import FavoriteSentenceButton from './FavoriteSentenceButton.vue'
 import ExportDialog from './export/ExportDialog.vue'
-import { canPlayExcerpt, useMediaExcerpt } from '../../components/useMediaExcerpt'
+import MediaExcerpt from '../../components/MediaExcerpt.vue'
+import ClipButton from '../../components/ClipButton.vue'
+import { canPlayExcerpt } from '../../components/useMediaExcerpt'
 import { useNotices } from '../../stores/notices'
 import { useSession } from '../../stores/session'
 import type { Page, Word } from '../../types/model'
@@ -112,8 +114,9 @@ const masteryLabels = { UNLEARNED:'未学', LEARNING:'学习中', MASTERED:'已�
 const cancelledWords = ref(new Set<string>())
 const wordOpen = computed({ get:() => !!word.value, set:open => { if (!open) word.value = undefined } })
 const pageResult = computed(() => tab.value==='lines' ? lines.value : words.value)
-const { audio, preview, audioLoading, readyToPlay, stopAudio, playExcerpt, prepareAudio, startAudio, limitAudio,
-  audioError, followPlayback, clearCutoff } = useMediaExcerpt(notices.failed)
+const inline=ref<{id:string;videoId:string;startMs:number;endMs:number}>()
+function stopAudio(){inline.value=undefined}
+watch(lineOpen,stopAudio)
 let pending: AbortController | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
 let loadRevision = 0
@@ -179,7 +182,7 @@ function videoLocation(line: FavoriteLine) {
 function play(line: FavoriteLine, endMs = line.snapshot.endMs) {
   const source = line.snapshot
   if (canPlayExcerpt(line) && source.videoId && source.startMs != null && endMs != null) {
-    void playExcerpt({ key:line.id, videoId:source.videoId, startMs:source.startMs, endMs })
+    inline.value=inline.value?.id===line.id ? undefined : {id:line.id,videoId:source.videoId,startMs:source.startMs,endMs}
   }
 }
 
@@ -321,13 +324,14 @@ async function toggleWord(item: Word) {
                     <Star :size="16" :fill="cancelledLines.has(line.id) ? 'none' : 'currentColor'" />
                   </UiButton>
                 </div>
+                <MediaExcerpt v-if="inline?.id===group[0].id" :source="inline" autoplay @done="stopAudio" @failed="e=>{stopAudio();notices.show(e)}"/>
                 <small v-if="showMetadata && sourceLabel(group[0])" class="muted">{{ sourceLabel(group[0]) }}</small>
               </div>
               <div class="favorite-actions">
-                <UiButton v-if="canPlayExcerpt(group[0])" variant="icon" :title="!readyToPlay && preview?.key===group[0].id ? '停止原声' : '听原声'"
-                  :aria-label="!readyToPlay && preview?.key===group[0].id ? '停止原声' : '听原声'" :aria-pressed="!readyToPlay && preview?.key===group[0].id"
-                  :aria-busy="audioLoading===group[0].id" @click="play(group[0], Math.max(...group.map(line=>line.snapshot.endMs ?? 0)))">
-                  <Pause v-if="!readyToPlay && preview?.key===group[0].id" :size="16" /><Headphones v-else :size="16" />
+                <UiButton v-if="canPlayExcerpt(group[0])" variant="icon" :title="inline?.id===group[0].id ? '停止原声' : '听原声'"
+                  :aria-label="inline?.id===group[0].id ? '停止原声' : '听原声'" :aria-pressed="inline?.id===group[0].id"
+                  @click="play(group[0], Math.max(...group.map(line=>line.snapshot.endMs ?? 0)))">
+                  <Pause v-if="inline?.id===group[0].id" :size="16" /><Headphones v-else :size="16" />
                 </UiButton>
                 <RouterLink target="_blank" rel="noopener" v-if="group[0].videoAvailable && group[0].snapshot.videoId" class="ui-button icon" title="打开视频" aria-label="打开视频"
                   :to="videoLocation(group[0])">
@@ -369,29 +373,24 @@ async function toggleWord(item: Word) {
         <Pager v-if="pageResult" v-model="page" :total="pageResult.total" :size="size" />
       </template>
     </TabsRoot>
-    <audio v-if="preview" :key="preview.key" ref="audio" :src="preview.url" preload="auto" hidden
-      @loadedmetadata="prepareAudio" @seeked="startAudio" @timeupdate="limitAudio" @ratechange="followPlayback"
-      @playing="followPlayback" @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
     <UiDialog v-model="removeOpen" title="取消收藏台词" :busy="!!changingLine">
       <p>将这句台词从收藏夹移除？</p>
       <div class="dialog-footer"><UiButton :disabled="!!changingLine" @click="removeOpen=false">保留台词</UiButton>
         <UiButton variant="danger" :disabled="!!changingLine" @click="removal && setLineFavorite(removal,false)">取消收藏</UiButton></div>
     </UiDialog>
-    <UiDialog v-model="lineOpen" title="台词详情">
+    <UiDialog v-model="lineOpen" title="台词详情" size="lg">
       <template v-if="lineDetails">
-        <div class="favorite-line-details"><ContextCover :url="lineDetails.coverUrl" :audio="lineDetails.mediaKind==='AUDIO'" />
+        <div class="favorite-line-details">
           <div class="favorite-copy">
             <strong v-if="lineDetails.snapshot.learningText" :lang="lineDetails.snapshot.language">{{ lineDetails.snapshot.learningText }}</strong>
             <p v-if="lineDetails.snapshot.nativeText" :class="{muted:lineDetails.snapshot.learningText}">{{ lineDetails.snapshot.nativeText }}</p>
             <small v-if="sourceLabel(lineDetails)" class="muted">{{ sourceLabel(lineDetails) }}</small>
           </div>
         </div>
-        <div v-if="canPlayExcerpt(lineDetails) || lineDetails.videoAvailable" class="dialog-footer">
-          <UiButton v-if="canPlayExcerpt(lineDetails)" :disabled="audioLoading===lineDetails.id" @click="play(lineDetails)">
-            <Pause v-if="!readyToPlay && preview?.key===lineDetails.id" :size="16" /><Headphones v-else :size="16" />{{ !readyToPlay && preview?.key===lineDetails.id ? '停止原声' : '听原声' }}
-          </UiButton>
-          <RouterLink target="_blank" rel="noopener" v-if="lineDetails.videoAvailable && lineDetails.snapshot.videoId" class="ui-button default" :to="videoLocation(lineDetails)">打开视频 <ArrowUpRight :size="16" /></RouterLink>
-        </div>
+        <MediaExcerpt v-if="canPlayExcerpt(lineDetails) || lineDetails.videoAvailable" style="margin-top:12px"
+          :source="canPlayExcerpt(lineDetails)?lineDetails.snapshot:undefined">
+          <RouterLink target="_blank" rel="noopener" v-if="lineDetails.videoAvailable && lineDetails.snapshot.videoId" class="ui-button default" :to="videoLocation(lineDetails)">{{ lineDetails.mediaKind==='AUDIO'?'打开音频':'打开视频' }} <ArrowUpRight :size="16" /></RouterLink>
+        </MediaExcerpt>
       </template>
     </UiDialog>
     <UiDialog v-model="manualOpen" title="添加个人词条" :busy="savingWord">
@@ -425,6 +424,7 @@ async function toggleWord(item: Word) {
               <small v-else>视频不可用 · {{ timestamp(context.startMs) }}</small>
               <p>{{ context.learningText }}</p>
               <p v-if="context.nativeText" class="muted">{{ context.nativeText }}</p>
+              <ClipButton v-if="context.videoId && context.videoTitle" :source="context" :text="context.learningText" :translation="context.nativeText" />
               <FavoriteSentenceButton v-if="context.id && !cancelledWords.has(word.id)" :context-id="context.id" />
             </div>
           </article>

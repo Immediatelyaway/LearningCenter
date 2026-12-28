@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { canPlayExcerpt, useMediaExcerpt } from '../../components/useMediaExcerpt'
-import { useNotices } from '../../stores/notices'
+import ClipButton from '../../components/ClipButton.vue'
+import { canPlayExcerpt } from '../../components/useMediaExcerpt'
 import { defineAsyncComponent, computed, onBeforeUnmount, ref, watch } from 'vue'
 import UiDialog from '../../components/UiDialog.vue'
 import PracticeProgress from './PracticeProgress.vue'
@@ -41,13 +41,7 @@ const picking=computed(()=>mode.value==='choice' && options.value.length>0)
 const storageKey=computed(()=>'lingua.video-test.'+session.user?.id+'.'+video.value)
 const ShadowingDialog=defineAsyncComponent(()=>import('../study/speaking/ShadowingDialog.vue'))
 const shadow=ref<Example>()
-const {audio,preview,audioLoading,readyToPlay,stopAudio,playExcerpt,prepareAudio,startAudio,limitAudio,
-  audioError,followPlayback,clearCutoff}=useMediaExcerpt(useNotices().failed)
-function closeShadow(){stopAudio();shadow.value=undefined}
-function play(){
-  const ex=shadow.value
-  if(ex?.endMs)void playExcerpt({key:key.value,videoId:video.value,startMs:ex.startMs,endMs:ex.endMs})
-}
+function closeShadow(){shadow.value=undefined}
 let request:AbortController|undefined,refresh=false,epoch=0
 function show(item?:VideoCard) {
   closeShadow()
@@ -199,6 +193,7 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
           <div v-for="(ex,i) in card.examples" :key="i">
             <p v-if="ex.learningText!==card.prompt" lang="en">{{ ex.learningText }}</p>
             <p v-if="ex.nativeText && (revealed || response) && ex.nativeText!==card.meaning" class="muted">{{ ex.nativeText }}</p>
+            <ClipButton v-if="canPlayExcerpt(deck)" :source="{...ex,videoId:video}" :text="ex.learningText" :translation="revealed?ex.nativeText:''"/>
             <UiButton v-if="revealed && ex.learningText" size="small" variant="ghost" @click="shadow=ex"><Mic :size="15"/>{{ card.material==='LINES'?'跟读':'跟读原句' }}</UiButton>
             <RouterLink target="_blank" rel="noopener" title="在新标签页查看原句" :to="{path:'/study/'+video,query:{at:ex.startMs,track:ex.trackId}}">{{ deck.title }} · {{ timestamp(ex.startMs) }} <ArrowUpRight :size="15"/></RouterLink>
           </div>
@@ -213,11 +208,7 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
       </section>
       <PracticeLearningDialog v-if="word && wordOpen" v-model="wordOpen" :item="word" :word-id="word.id.slice(2)" details />
       <ShadowingDialog v-if="shadow" :text="shadow.learningText" :translation="shadow.nativeText || ''"
-        :duration="shadow.endMs?shadow.endMs-shadow.startMs:0" :playable="!!shadow.endMs && canPlayExcerpt(deck)"
-        :playing="!!(audioLoading || (preview && !readyToPlay))" @play="play" @stop="stopAudio" @close="closeShadow" />
-      <audio v-if="preview" :key="preview.key" ref="audio" :src="preview.url" preload="auto" hidden
-        @loadedmetadata="prepareAudio" @seeked="startAudio" @timeupdate="limitAudio" @ratechange="followPlayback"
-        @playing="followPlayback" @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
+        :source="canPlayExcerpt(deck)?{videoId:video,startMs:shadow.startMs,endMs:shadow.endMs}:undefined" @close="closeShadow" />
       <details ref="list" class="catalog">
         <summary><List :size="16"/> 题目列表 · {{ filtered.length }}</summary>
         <button v-for="c in filtered" :key="c.key" :disabled="busy || !!pending" :aria-current="key===c.key" @click="start(c)">

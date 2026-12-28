@@ -8,7 +8,7 @@ import EmptyState from '../../components/EmptyState.vue'
 import Pager from '../../components/Pager.vue'
 import UiSelect from '../../components/UiSelect.vue'
 import UiButton from '../../components/UiButton.vue'
-import { useMediaExcerpt } from '../../components/useMediaExcerpt'
+import MediaExcerpt from '../../components/MediaExcerpt.vue'
 import FavoriteSentenceButton from '../favorites/FavoriteSentenceButton.vue'
 import { useLibrary } from '../../stores/library'
 import { useNotices } from '../../stores/notices'
@@ -148,12 +148,10 @@ async function favorite(item: CorpusContext) {
   finally { saving.value.delete(id) }
 }
 
-const { audio, preview, audioLoading, readyToPlay, stopAudio, playExcerpt, prepareAudio, startAudio, limitAudio,
-  audioError, followPlayback, clearCutoff } = useMediaExcerpt(notices.failed)
-
-function play(item: CorpusContext) {
-  void playExcerpt({ key: key(item), videoId: item.videoId, startMs: sourceTime(item),
-    endMs: item.matches[0]?.wordEndMs ?? item.endMs })
+const playing=ref('')
+function stopAudio(){playing.value=''}
+function play(item:CorpusContext){
+  playing.value=playing.value===key(item)?'':key(item)
 }
 
 watch(() => route.fullPath, () => {
@@ -209,9 +207,10 @@ onBeforeUnmount(() => request?.abort())
           <p class="corpus-quote"><template v-for="(part,index) in mark(item.learningText,item.matches)" :key="index"><mark v-if="part.found">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></p>
           <p v-if="item.nativeText" class="muted corpus-translation">{{ item.nativeText }}</p>
           <div class="corpus-actions">
-            <UiButton v-if="item.playable" size="small" :aria-pressed="!readyToPlay && preview?.key === key(item)" :aria-busy="audioLoading === key(item)" @click="play(item)">
-              <Pause v-if="!readyToPlay && preview?.key === key(item)" :size="15" /><Headphones v-else :size="15" />
-              {{ preview?.key === key(item) ? readyToPlay ? '点击播放原声' : '停止原声' : audioLoading === key(item) ? '加载原声…' : '听原声' }}
+            <MediaExcerpt v-if="playing===key(item)" :source="{videoId:item.videoId,startMs:sourceTime(item),endMs:item.matches[0]?.wordEndMs ?? item.endMs}" autoplay @done="stopAudio" @failed="e=>{stopAudio();notices.show(e)}"/>
+            <UiButton v-if="item.playable" size="small" :aria-pressed="playing===key(item)" @click="play(item)">
+              <Pause v-if="playing===key(item)" :size="15" /><Headphones v-else :size="15" />
+              {{ playing===key(item)?'停止原声':'听原声' }}
             </UiButton>
             <RouterLink target="_blank" rel="noopener" v-if="item.playable" class="ui-button small ghost"
               :to="studyLink(item)">
@@ -228,8 +227,6 @@ onBeforeUnmount(() => request?.abort())
       <Pager :model-value="result.page" :total="result.total" :size="result.size" @update:model-value="update($event)" />
     </template>
     <EmptyState v-else :icon="BookOpenText" title="搜索个人视频语料" message="检索当前资料库索引轨道中的英语原文。" />
-    <audio v-if="preview" :key="preview.key" ref="audio" :src="preview.url" preload="auto" hidden
-      @loadedmetadata="prepareAudio" @seeked="startAudio" @timeupdate="limitAudio" @playing="followPlayback" @pause="clearCutoff" @waiting="clearCutoff" @ended="stopAudio" @error="audioError" />
   </div>
 </template>
 

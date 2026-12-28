@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, useSlots, watch } from 'vue'
 import { DialogRoot, DialogTrigger, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogClose, DialogDescription } from 'reka-ui'
+import { isTabEvent } from '../app/windowsDesktop'
 import { X } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -50,7 +51,7 @@ function escape(event: KeyboardEvent) {
       <div class="dialog-layer">
         <DialogOverlay class="dialog-backdrop" />
         <DialogContent :class="['dialog-card', { wide, 'stable-dialog':stable }]" :data-size="size ?? (wide ? 'lg' : 'md')" @close-auto-focus="restoreFocus"
-          @escape-key-down="escape" @interact-outside="busy && $event.preventDefault()">
+          @escape-key-down="escape" @interact-outside="(busy || isTabEvent($event)) && $event.preventDefault()">
           <div class="dialog-top">
             <header class="dialog-heading">
               <div style="margin-inline-end:auto"><DialogTitle>{{ title }}</DialogTitle><DialogDescription v-if="description">{{ description }}</DialogDescription><DialogDescription v-else class="sr-only">{{ title }}</DialogDescription></div>

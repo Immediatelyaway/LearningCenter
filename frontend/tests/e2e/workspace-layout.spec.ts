@@ -6,7 +6,9 @@ test.beforeEach(async({page})=>{
     const events=new EventTarget()
     Object.defineProperty(Reflect.get(window,'chrome')||window,'webview',{value:{
       addEventListener:events.addEventListener.bind(events),
-      postMessage({id}:{id:string}){events.dispatchEvent(new MessageEvent('message',{data:{id}}))},
+      postMessage({id,action,key}:{id:string;action:string;key:string}){
+        if(action.startsWith('tab'))sessionStorage.setItem(action,key || 'sent')
+        events.dispatchEvent(new MessageEvent('message',{data:{id}}))},
     }})
   })
   await page.route('**/api/v1/**',r=>{
@@ -75,4 +77,31 @@ test('active Windows tab stays visible on resize and its menu never remains off 
     const rect=el.closest('.page-tab')!.getBoundingClientRect()
     return rect.left>=parent.left-1 && rect.right<=parent.right+1
   })).toBe(true)
+})
+
+test('desktop tabs stay interactive above nested dialogs and keep the draft',async({page},info)=>{
+  test.skip(!desktop,'Windows bridge only')
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('lingua-tabs',{detail:{
+    type:'workspace-tabs',current:'1',active:'1',items:[{id:'1',title:'资料库'},{id:'2',title:'学习计划'}],
+  }})))
+  await page.getByRole('button',{name:'筛选',exact:true}).click()
+  await page.getByRole('button',{name:'新建标签',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'新建标签'})
+  const draft=dialog.locator('input').first()
+  await draft.fill('听力素材')
+  const tab=page.getByRole('tab',{name:'学习计划'})
+  await tab.click()
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('tabSelect'))).toBe('2')
+  await expect(draft).toHaveValue('听力素材')
+  await page.getByRole('button',{name:'新建标签页',exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('tabOpen'))).toBe('sent')
+  await tab.click({button:'right'})
+  await expect(page.locator('.tab-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.tab-menu')).toHaveCount(0)
+  await expect(draft).toHaveValue('听力素材')
+  await page.screenshot({path:info.outputPath('tabs.png'),animations:'disabled'})
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('dialog',{name:'筛选资料库'})).toBeVisible()
 })

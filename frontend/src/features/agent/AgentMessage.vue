@@ -138,7 +138,7 @@ const cues = computed(()=>{
   const data=result.value.cues ?? details.value.cues
   if (!Array.isArray(data)) return []
   return data.map(object).flatMap(cue=>typeof cue.startMs==='number'
-    ? [{startMs:Math.max(0,cue.startMs),text:text(cue.text),translation:text(cue.translation),videoTitle:text(cue.videoTitle),
+    ? [{startMs:Math.max(0,cue.startMs),endMs:number(cue.endMs),text:text(cue.text),translation:text(cue.translation),videoTitle:text(cue.videoTitle),
       videoId:id(cue.videoId)||mainVideoId.value,trackId:id(cue.trackId)||mainSource.value.trackId}] : []).slice(0,12)
 })
 const fields: Record<string,string> = {

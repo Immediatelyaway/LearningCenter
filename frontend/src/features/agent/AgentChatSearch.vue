@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ChatMenu from './ChatMenu.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { isTabEvent } from '../../app/windowsDesktop'
 import { useRouter } from 'vue-router'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { MessageSquare, Search, Star, X } from 'lucide-vue-next'
@@ -118,7 +119,7 @@ function moveResult(event: KeyboardEvent) {
     <DialogPortal v-if="open">
       <div class="dialog-layer">
         <DialogOverlay class="dialog-backdrop" />
-        <DialogContent class="dialog-card agent-search-card"
+        <DialogContent class="dialog-card agent-search-card" @interact-outside="isTabEvent($event) && $event.preventDefault()"
           @open-auto-focus.prevent @close-auto-focus="restoreFocus">
           <DialogTitle class="sr-only">搜索聊天</DialogTitle>
           <DialogDescription class="sr-only">查找聊天标题和对话内容</DialogDescription>

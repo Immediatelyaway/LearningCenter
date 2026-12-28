@@ -162,7 +162,7 @@ const dictationLoop = ref(false)
 const shadowCue = ref<StudyCue>()
 const shadowResume = ref<{ positionMs:number; completed:boolean; repeat?:string }>()
 const { listeningClip, stopListening, playListening, clearListeningTimer, checkListeningBoundary } = useListeningClip({
-  player, totalTime:()=>totalTime.value, ready:()=>loaded.value && (dictating.value || !!shadowCue.value),
+  player, totalTime:()=>totalTime.value, ready:()=>loaded.value && dictating.value,
   repeatId, setPlaybackPosition, onError:error=>notices.failed(error),
 })
 const listeningResume = ref<{ positionMs:number; completed:boolean }>()
@@ -1742,8 +1742,8 @@ function highlight(text: string) {
       </div>
     </template>
     <ShadowingDialog v-if="shadowCue" :text="shadowCue.learningText" :translation="shadowCue.nativeText || ''"
-      :duration="shadowCue.endMs-shadowCue.startMs" :playable="loaded && !!media?.url && !onlineOnly && !playbackProblem" :playing="!!listeningClip && playing"
-      @play="playListening(shadowCue,false)" @stop="stopListening" @close="closeShadow()" />
+      :source="loaded && media?.url && !onlineOnly && !playbackProblem ? {url:media.url,startMs:shadowCue.startMs,endMs:shadowCue.endMs} : undefined"
+      @close="closeShadow()" />
     <AskSubtitle v-if="lessonLine" :line="lessonLine" @close="lessonLine=undefined"/>
     <div v-if="lookupOpen" ref="lookupPanel" class="word-popover" tabindex="-1" :style="{left:lookupPoint.x+'px',top:lookupPoint.y+'px'}" role="region" aria-label="划词结果" @keydown.esc.stop="closeLookup(true)">
       <div class="word-popover-heading"><h3>{{ entry?.lemma || lookupText }}</h3><UiButton variant="icon" :title="pronunciationBusy ? '正在发音' : '发音'" :aria-label="pronunciationBusy ? '正在发音' : '发音'" :disabled="pronunciationBusy" @click="audioWord" ><Volume2 :size="17" /></UiButton><UiButton variant="icon" title="关闭查词" aria-label="关闭查词" @click="closeLookup(true)"><X :size="16" /></UiButton></div>

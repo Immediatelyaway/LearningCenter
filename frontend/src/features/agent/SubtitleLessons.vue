@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClipButton from '../../components/ClipButton.vue'
 import { computed,onMounted,ref } from 'vue'
 import { ArrowUpRight,Search,Trash2 } from 'lucide-vue-next'
 import { api,errorText } from '../../api/http'
@@ -70,6 +71,7 @@ async function remove(){
         <strong>{{ active.lesson.line.focus }}</strong>
         <p>{{ active.lesson.line.learningText }}</p>
         <p class="muted">{{ active.lesson.line.nativeText }}</p>
+        <ClipButton v-if="active.available" :source="active.lesson.line" :text="active.lesson.line.learningText" :translation="active.lesson.line.nativeText"/>
         <RouterLink target="_blank" rel="noopener" v-if="active.available" class="bare-link" :to="locationOf(active.lesson)">{{ active.lesson.title }} · {{ timestamp(active.lesson.line.startMs) }} ↗</RouterLink>
         <p v-if="active.lesson.question">{{ active.lesson.question }}</p>
         <AgentMarkdown collectible :text="active.lesson.answer"/>

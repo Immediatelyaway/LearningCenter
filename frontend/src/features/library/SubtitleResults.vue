@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClipButton from '../../components/ClipButton.vue'
 import { computed } from 'vue'
 import { Captions, ChevronRight } from 'lucide-vue-next'
 import { timestamp } from '../../app/format'
@@ -38,7 +39,8 @@ const rows=computed(()=>props.results.items.map(hit=>({
   <section v-else class="search-results" aria-label="字幕搜索结果">
     <p role="status">共 {{ numbers.format(results.total) }} 条字幕<template v-if="results.total>size"> · 第 {{ numbers.format(start+1) }}–{{ numbers.format(start+rows.length) }} 条</template></p>
     <div class="subtitle-results">
-      <RouterLink target="_blank" rel="noopener" v-for="{hit,original,translation,path} in rows" :key="hit.trackId+':'+hit.segmentId" class="subtitle-result" :to="{path:'/study/'+hit.videoId,query:{at:hit.startMs,track:hit.trackId,back:$route.fullPath}}">
+      <div v-for="{hit,original,translation,path} in rows" :key="hit.trackId+':'+hit.segmentId" class="result-row">
+      <RouterLink target="_blank" rel="noopener" class="subtitle-result" :to="{path:'/study/'+hit.videoId,query:{at:hit.startMs,track:hit.trackId,back:$route.fullPath}}">
         <span class="time-button">{{ timestamp(hit.startMs) }}</span>
         <span class="result-text">
           <small>{{ hit.title }}<template v-if="path"> · {{ path }}</template></small>
@@ -47,6 +49,8 @@ const rows=computed(()=>props.results.items.map(hit=>({
         </span>
         <ChevronRight :size="17" />
       </RouterLink>
+      <ClipButton :source="hit" :text="hit.learningText" :translation="hit.nativeText"/>
+      </div>
     </div>
   </section>
 </template>
@@ -54,9 +58,10 @@ const rows=computed(()=>props.results.items.map(hit=>({
 .search-results { min-width:0; flex:none }
 p { color:var(--muted); font-size:.87rem; margin-bottom:10px }
 .subtitle-results { border-block:1px solid var(--border) }
-.subtitle-result { display:flex; align-items:center; text-align:left; gap:13px; width:100%; padding:14px 10px; color:var(--text); background:var(--surface); border-bottom:1px solid var(--border) }
+.result-row { display:flex; gap:6px; align-items:center; border-bottom:1px solid var(--border) }
+.subtitle-result { display:flex; min-width:0; align-items:center; text-align:left; gap:13px; width:100%; padding:14px 10px; color:var(--text); background:var(--surface) }
 .subtitle-result:hover,.subtitle-result:focus-visible { background:var(--hover) }
-.subtitle-result:last-child { border-bottom:0 }
+.result-row:last-child { border-bottom:0 }
 .subtitle-result>svg { flex:none; color:var(--muted) }
 .result-text { display:grid; gap:4px; min-width:0; flex:1; overflow-wrap:anywhere; line-height:1.5 }
 .result-text span, .result-text small { color:var(--muted) }

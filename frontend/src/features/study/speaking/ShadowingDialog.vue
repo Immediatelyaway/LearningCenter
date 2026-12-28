@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Headphones, Mic, Pause, Square, Trash2, Volume2 } from 'lucide-vue-next'
+import { Mic, Square, Trash2, Volume2 } from 'lucide-vue-next'
+import MediaExcerpt from '../../../components/MediaExcerpt.vue'
+import { hasClip, type ClipSource } from '../../../components/useMediaExcerpt'
 import UiDialog from '../../../components/UiDialog.vue'
 import UiButton from '../../../components/UiButton.vue'
 import { api, errorText } from '../../../api/http'
@@ -8,9 +10,10 @@ import { speak } from '../../vocabulary/speech'
 import { compareSpeech, convertRecording } from './alignment'
 import { useRecording } from './useRecording'
 
-const props=defineProps<{text:string; translation:string; duration:number; playable:boolean; playing:boolean}>()
-const emit=defineEmits<{close:[];play:[];stop:[]}>()
+const props=defineProps<{text:string; translation:string; source?:ClipSource}>()
+const emit=defineEmits<{close:[]}>()
 const {supported,recording,take,url,unavailable,elapsed,pending,busy,record,stop,discard}=useRecording()
+const clip=ref<InstanceType<typeof MediaExcerpt>>()
 const playback=ref<HTMLAudioElement>()
 const processing=ref(false)
 const failure=ref('')
@@ -29,20 +32,15 @@ void api<{available:boolean;onDevice:boolean}>('/speaking/capabilities',{signal:
   .then(info=>caps.value=info).catch(()=>{ caps.value={available:false,onDevice:false} })
 
 function pauseSource() {
-  emit('stop')
+  clip.value?.stop()
   listen?.abort()
 }
 async function sample() {
   playback.value?.pause()
-  if (props.playable) {
-    if (props.playing) pauseSource()
-    else emit('play')
-  } else {
-    listen?.abort()
-    listen=new AbortController()
-    try { await speak(props.text,'en',undefined,'US',listen.signal) }
-    catch (e) { if (!lifetime.signal.aborted) failure.value=errorText(e) }
-  }
+  listen?.abort()
+  listen=new AbortController()
+  try { await speak(props.text,'en',undefined,'US',listen.signal) }
+  catch (e) { if (!lifetime.signal.aborted) failure.value=errorText(e) }
 }
 function begin() {
   playback.value?.pause()
@@ -79,26 +77,24 @@ onBeforeUnmount(()=>{
 </script>
 <template>
   <UiDialog :model-value="true" title="台词跟读" size="lg" @update:model-value="!$event && emit('close')">
-    <div class="shadow">
+    <div class="shadowing">
       <section class="original">
         <p lang="en">{{ text }}</p>
         <span v-if="translation">{{ translation }}</span>
-        <div class="actions">
-          <UiButton variant="ghost" :disabled="busy" @click="sample">
-            <component :is="playable ? playing ? Pause : Headphones : Volume2" :size="17" />
-            {{ playable ? playing?'停止原声':'听原声' : '朗读示范' }}
-          </UiButton>
-          <small v-if="playable && duration>0">原句 {{ (duration/1000).toFixed(1) }} 秒</small>
-        </div>
       </section>
-      <div v-if="supported" class="recorder">
-        <div class="actions">
+      <MediaExcerpt ref="clip" :source="hasClip(source)?source:undefined" :disabled="busy" @start="playback?.pause()">
+        <template #fallback>
+          <UiButton variant="ghost" :disabled="busy" @click="sample"><Volume2 :size="17" /> 朗读示范</UiButton>
+        </template>
+        <div v-if="supported" class="actions">
           <UiButton v-if="recording" variant="danger" @click="stop"><Square :size="16" /> 停止录音 · {{ Math.floor(elapsed) }} 秒</UiButton>
-          <UiButton v-else variant="primary" :disabled="busy||processing" @click="begin">
+          <UiButton v-else variant="primary" :disabled="busy||processing" title="录音最长 45 秒，关闭后清除" @click="begin">
             <Mic :size="16" /> {{ pending?'等待麦克风授权…':take?'重新录音':'开始录音' }}
           </UiButton>
-          <small>{{ recording?'录音中，45 秒后自动停止':take?'关闭后清除本次录音。':'单次最长 45 秒，关闭后清除录音。' }}</small>
+          <small v-if="recording || take">{{ recording?'最长 45 秒':'关闭后清除本次录音。' }}</small>
         </div>
+      </MediaExcerpt>
+      <div v-if="supported && (recording || take)" class="recorder">
         <progress v-if="recording" aria-label="录音时长" :value="elapsed" max="45" />
         <template v-if="take && !busy">
           <div class="recorded">
@@ -110,11 +106,10 @@ onBeforeUnmount(()=>{
             <small v-if="caps.onDevice">{{ localService?'在这台设备上识别。':'点击对照会把本次录音发送到提供映语服务的电脑上识别。' }}</small>
             <small v-else>点击对照会把本次录音发送到映语服务及其配置的 Whisper 识别服务。</small>
           </div>
-          <small v-else-if="caps">{{ !availableEnglish?'目前仅支持对照英文台词。':!convertible?'当前浏览器仅支持回放录音和示范。':'当前服务未配置语音识别，可回放录音与示范进行对比。' }}</small>
         </template>
       </div>
-      <div v-else class="muted" role="status">
-        此环境无法录音。可以先听示范并跟读。需要录音时，请使用支持麦克风的桌面端或 HTTPS 网页。
+      <div v-if="!supported" class="muted" role="status">
+        当前环境无法录音，可在桌面版或 HTTPS 网页跟读。
       </div>
       <p v-if="unavailable || failure" role="alert" class="error-text">{{ unavailable || failure }}</p>
       <section v-if="result && !busy" class="comparison" aria-live="polite">
@@ -129,17 +124,17 @@ onBeforeUnmount(()=>{
   </UiDialog>
 </template>
 <style scoped>
-.shadow,.recorder,.comparison { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; overflow-wrap:anywhere; min-width:0 }
-.shadow>* { min-width:0 }
-.original { background:var(--soft); padding:20px; border-radius:12px; display:grid; justify-items:start; gap:9px }
-.original p { font-size:1.23rem; line-height:1.55; font-weight:600 }
+.shadowing,.recorder,.comparison { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; overflow-wrap:anywhere; min-width:0 }
+.shadowing>* { min-width:0 }
+.original { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; gap:10px }
+.original p { font-size:1.16rem; line-height:1.55; font-weight:600 }
 .original span,small { color:var(--muted); line-height:1.55 }
-.original .ui-button { margin-left:-10px }
+
 .actions,.changes { display:flex; min-width:0; max-width:100%; flex-wrap:wrap; align-items:center; gap:10px }
 .recorder .actions small { flex:1 1 165px }
 .recorded { display:grid; min-width:0; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center }
 audio { min-width:0; width:100%; height:40px }
-@media(max-width:460px) { .original { padding:14px } .recorder .actions { gap:7px } .shadow,.recorder { gap:12px } }
+@media(max-width:460px) { .recorder .actions { gap:7px } .shadowing,.recorder { gap:12px } }
 progress { width:100%; height:5px; accent-color:var(--danger) }
 .comparison { gap:10px; border-top:1px solid var(--border); padding-top:16px }
 .changes span { font-size:.85rem; border-radius:6px; color:var(--danger); background:var(--danger-wash); padding:4px 8px }

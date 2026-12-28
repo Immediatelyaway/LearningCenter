@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ClipButton from '../../components/ClipButton.vue'
 import { ref } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import { api,errorText } from '../../api/http'
@@ -30,6 +31,7 @@ async function open(event:Event) {
     <template v-if="item.origin">
       <p v-if="item.origin.learningText" lang="en">{{ item.origin.learningText }}</p>
       <p v-if="item.origin.nativeText" class="muted">{{ item.origin.nativeText }}</p>
+      <ClipButton :source="item.origin" :text="item.origin.learningText" :translation="item.origin.nativeText" />
       <RouterLink target="_blank" rel="noopener" :to="{path:'/study/'+item.origin.videoId,query:{at:item.origin.startMs,track:item.origin.trackId}}">
         {{ item.origin.videoTitle }}<template v-if="item.origin.startMs!=null"> · {{ timestamp(item.origin.startMs) }}</template> <ArrowUpRight :size="14" />
       </RouterLink>
@@ -42,6 +44,7 @@ async function open(event:Event) {
       <div v-for="context in extra" :key="context.id">
         <p lang="en">{{ context.learningText }}</p>
         <p v-if="context.nativeText" class="muted">{{ context.nativeText }}</p>
+        <ClipButton :source="context" :text="context.learningText" :translation="context.nativeText" />
         <RouterLink target="_blank" rel="noopener" v-if="context.videoId" :to="{path:'/study/'+context.videoId,query:{at:context.startMs,track:context.trackId}}">
           {{ context.videoTitle }} · {{ timestamp(context.startMs) }} <ArrowUpRight :size="14" />
         </RouterLink>
