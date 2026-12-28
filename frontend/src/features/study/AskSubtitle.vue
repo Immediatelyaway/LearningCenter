@@ -100,7 +100,7 @@ async function save(){
         <AgentMarkdown collectible :text="lesson.answer"/>
       </template>
       <p v-if="error" role="alert" class="error-text">{{ error }}</p>
-      <RouterLink v-if="!loading && !models.length" to="/settings/ai" class="bare-link">前往设置启用文本模型</RouterLink>
+      <RouterLink target="_blank" rel="noopener" v-if="!loading && !models.length" to="/settings/ai" class="bare-link">前往设置启用文本模型</RouterLink>
     </div>
     <template #footer>
       <div v-if="models.length" class="lesson-controls">
@@ -114,7 +114,7 @@ async function save(){
             <option disabled value="">选择讲解模型</option>
             <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label || m.name }}</option>
           </select>
-          <RouterLink v-if="saved && !partial && !pending" class="bare-link" to="/agent/lessons">查看记录</RouterLink>
+          <RouterLink target="_blank" rel="noopener" v-if="saved && !partial && !pending" class="bare-link" to="/agent/lessons">查看记录</RouterLink>
           <UiButton v-if="lesson && !partial" variant="primary" :disabled="pending || saved || saving" @click="save">
             <component :is="saved?Check:Bookmark" :size="15"/>{{ saved?'已保存':saving?'保存中…':'保存到智能体' }}
           </UiButton>

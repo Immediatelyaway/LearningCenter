@@ -53,7 +53,7 @@ function click(id:string){
 <small v-if="message && editable" role="status">{{message}}</small>
 <div class="map-scroll" tabindex="0" aria-label="视频学习路线图"><div class="canvas" :style="{width:layout.width+'px',height:layout.height+'px'}">
 <svg aria-hidden="true" :width="layout.width" :height="layout.height"><path v-for="e in layout.paths" :key="e.from+'-'+e.to" :d="e.d"/></svg>
-<component v-for="n in layout.nodes" :key="n.id" :is="editable?'button':n.available!==false?'RouterLink':'div'" v-bind="editable?{type:'button',disabled,'aria-pressed':selected===n.id}:n.available!==false?{to:{path:'/study/'+n.id,query:{back}}}:{}" class="node" :class="{chosen:selected===n.id,done:n.completed,ready:!editable&&n.ready&&!n.completed&&n.available!==false}" :style="{left:n.x+'px',top:n.y+'px'}" :title="n.title" @click="click(n.id)">
+<component v-for="n in layout.nodes" :key="n.id" :is="editable?'button':n.available!==false?'RouterLink':'div'" v-bind="editable?{type:'button',disabled,'aria-pressed':selected===n.id}:n.available!==false?{target:'_blank',rel:'noopener',to:{path:'/study/'+n.id,query:{back}}}:{}" class="node" :class="{chosen:selected===n.id,done:n.completed,ready:!editable&&n.ready&&!n.completed&&n.available!==false}" :style="{left:n.x+'px',top:n.y+'px'}" :title="n.title" @click="click(n.id)">
 <strong>{{n.title}}</strong><small v-if="!editable">{{n.completed?'✓ 已完成':n.available===false?'资源不可用':n.ready?'下一步可学':'等待前置视频'}}</small>
 </component></div></div></section>
 </template>

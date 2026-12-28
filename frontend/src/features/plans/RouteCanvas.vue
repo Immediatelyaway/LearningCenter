@@ -476,7 +476,7 @@ onBeforeUnmount(()=>{
       </section>
       <template #footer>
         <UiButton @click="infoOpen=false">关闭</UiButton>
-        <RouterLink v-if="info?.available" :to="{path:'/study/'+info.id,query:{back}}" class="summary-link" @click="infoOpen=false">前往详情</RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-if="info?.available" :to="{path:'/study/'+info.id,query:{back}}" class="summary-link">前往详情</RouterLink>
       </template>
     </UiDialog>
   </div>

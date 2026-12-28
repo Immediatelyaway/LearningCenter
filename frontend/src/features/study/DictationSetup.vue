@@ -114,7 +114,7 @@ async function open() {
           <option v-for="item in models" :key="item.id" :value="item.id">{{ item.label || item.name }}</option>
         </UiSelect>
         <p v-else-if="modelError" role="alert" class="error-text">{{ modelError }} <UiButton size="small" @click="modelRetry++">重试</UiButton></p>
-        <RouterLink v-else-if="models" to="/settings/ai" class="bare-link">前往设置启用文本模型</RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-else-if="models" to="/settings/ai" class="bare-link">前往设置启用文本模型</RouterLink>
         <p v-else class="muted" role="status">正在读取模型…</p>
         <p class="muted">将候选词、附近字幕、词库标签和收藏状态发给所选模型，按难度挑选练习。</p>
       </template>

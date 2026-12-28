@@ -329,7 +329,7 @@ async function toggleWord(item: Word) {
                   :aria-busy="audioLoading===group[0].id" @click="play(group[0], Math.max(...group.map(line=>line.snapshot.endMs ?? 0)))">
                   <Pause v-if="!readyToPlay && preview?.key===group[0].id" :size="16" /><Headphones v-else :size="16" />
                 </UiButton>
-                <RouterLink v-if="group[0].videoAvailable && group[0].snapshot.videoId" class="ui-button icon" title="打开视频" aria-label="打开视频"
+                <RouterLink target="_blank" rel="noopener" v-if="group[0].videoAvailable && group[0].snapshot.videoId" class="ui-button icon" title="打开视频" aria-label="打开视频"
                   :to="videoLocation(group[0])">
                   <ArrowUpRight :size="17" />
                 </RouterLink>
@@ -390,7 +390,7 @@ async function toggleWord(item: Word) {
           <UiButton v-if="canPlayExcerpt(lineDetails)" :disabled="audioLoading===lineDetails.id" @click="play(lineDetails)">
             <Pause v-if="!readyToPlay && preview?.key===lineDetails.id" :size="16" /><Headphones v-else :size="16" />{{ !readyToPlay && preview?.key===lineDetails.id ? '停止原声' : '听原声' }}
           </UiButton>
-          <RouterLink v-if="lineDetails.videoAvailable && lineDetails.snapshot.videoId" class="ui-button default" :to="videoLocation(lineDetails)">打开视频 <ArrowUpRight :size="16" /></RouterLink>
+          <RouterLink target="_blank" rel="noopener" v-if="lineDetails.videoAvailable && lineDetails.snapshot.videoId" class="ui-button default" :to="videoLocation(lineDetails)">打开视频 <ArrowUpRight :size="16" /></RouterLink>
         </div>
       </template>
     </UiDialog>
@@ -421,7 +421,7 @@ async function toggleWord(item: Word) {
           <article v-for="context in word.contexts" :key="context.id" class="word-context">
             <ContextCover :url="context.coverUrl" :audio="context.mediaKind==='AUDIO'" />
             <div>
-              <RouterLink v-if="context.videoId && context.videoTitle" class="bare-link" :to="{path:'/study/'+context.videoId,query:{at:context.startMs,track:context.trackId,back:route.fullPath}}">{{ context.videoTitle }} · {{ timestamp(context.startMs) }}</RouterLink>
+              <RouterLink target="_blank" rel="noopener" v-if="context.videoId && context.videoTitle" class="bare-link" :to="{path:'/study/'+context.videoId,query:{at:context.startMs,track:context.trackId,back:route.fullPath}}">{{ context.videoTitle }} · {{ timestamp(context.startMs) }}</RouterLink>
               <small v-else>视频不可用 · {{ timestamp(context.startMs) }}</small>
               <p>{{ context.learningText }}</p>
               <p v-if="context.nativeText" class="muted">{{ context.nativeText }}</p>

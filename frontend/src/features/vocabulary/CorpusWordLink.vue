@@ -5,7 +5,7 @@ defineProps<{ term: string }>()
 
 <template>
   <div v-if="!local" class="word-corpus-action">
-    <RouterLink class="bare-link" :to="{path:'/library',query:{search:'subtitle',q:term}}">在资料库字幕中查找</RouterLink>
+    <RouterLink target="_blank" rel="noopener" class="bare-link" :to="{path:'/library',query:{search:'subtitle',q:term}}">在资料库字幕中查找</RouterLink>
   </div>
 </template>
 

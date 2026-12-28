@@ -104,7 +104,7 @@ async function change(item:Item,hide=false) {
           </template>
           <p v-if="item.response && item.outcome==='incorrect'" class="error-text">我的答案　{{item.response}}</p>
           <div class="origin">
-            <RouterLink :to="{path:'/practice',query:{round:item.roundId,question:item.number}}">{{item.title}} · 第 {{item.number}} 题<ArrowUpRight :size="14"/></RouterLink>
+            <RouterLink target="_blank" rel="noopener" :to="{path:'/practice',query:{round:item.roundId,question:item.number}}">{{item.title}} · 第 {{item.number}} 题<ArrowUpRight :size="14"/></RouterLink>
             <span class="muted">{{ dateTime(item.activityAt) }}</span>
           </div>
         </div>

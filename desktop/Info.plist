@@ -8,8 +8,8 @@
   <key>CFBundleDisplayName</key><string>映语</string>
   <key>CFBundleIconFile</key><string>Lingua</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.24.0</string>
-  <key>CFBundleVersion</key><string>39</string>
+  <key>CFBundleShortVersionString</key><string>0.24.1</string>
+  <key>CFBundleVersion</key><string>40</string>
   <key>NSMicrophoneUsageDescription</key><string>在你点击录音后录制英语跟读，供回放和对照台词。</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

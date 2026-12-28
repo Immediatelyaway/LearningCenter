@@ -175,7 +175,7 @@ defineExpose({translateSelection:()=>translate(true)})
       <progress v-if="busy==='all'" :value="processed" :max="total" aria-label="全文翻译进度" />
     </div>
     <p v-if="status" role="status" class="tools-help">{{ status }}</p>
-    <div v-if="error" role="alert" class="error-text">{{ error }} <RouterLink class="tools-link" to="/settings/ai">模型设置<ArrowUpRight :size="13" /></RouterLink></div>
+    <div v-if="error" role="alert" class="error-text">{{ error }} <RouterLink target="_blank" rel="noopener" class="tools-link" to="/settings/ai">模型设置<ArrowUpRight :size="13" /></RouterLink></div>
     <article v-for="item in recent" :key="item.selection.id">
       <header class="tools-heading"><h3>选段译文</h3>
         <button type="button" class="tools-link" @click="locate(item.selection)">查看正文译文 <ArrowUpRight :size="13" /></button>

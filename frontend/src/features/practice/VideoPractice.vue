@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { canPlayExcerpt, useMediaExcerpt } from '../../components/useMediaExcerpt'
 import { useNotices } from '../../stores/notices'
-import { Mic } from 'lucide-vue-next'
 import { defineAsyncComponent, computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, List, RefreshCw, X } from 'lucide-vue-next'
+import UiDialog from '../../components/UiDialog.vue'
+import PracticeProgress from './PracticeProgress.vue'
+import PracticeLearningDialog from './PracticeLearningDialog.vue'
+import { BookOpen, Mic, ArrowUpRight, Check, ChevronRight, List, RefreshCw, X } from 'lucide-vue-next'
 import { api, ApiError, errorText } from '../../api/http'
 import { timestamp } from '../../app/format'
 import { useFavoriteRefresh } from './useFavoriteRefresh'
@@ -12,8 +13,11 @@ import { choicesFor, materials, ordered, outcomes, type Example, type Progress, 
 import UiButton from '../../components/UiButton.vue'
 import { useSession } from '../../stores/session'
 
-const route=useRoute(),session=useSession()
-const video=computed(()=>String(route.params.videoId))
+const props=defineProps<{videoId:string}>()
+const emit=defineEmits<{close:[]}>()
+const session=useSession()
+const video=computed(()=>props.videoId)
+const wordOpen=ref(false)
 const root=computed(()=>'/practice/videos/'+video.value)
 const deck=ref<VideoDeck>()
 const filter=ref<keyof typeof materials|'ALL'>('ALL')
@@ -25,6 +29,11 @@ const list=ref<HTMLDetailsElement>()
 const practice=ref<HTMLElement>()
 const filtered=computed(()=>(deck.value?.items??[]).filter(c=>filter.value==='ALL'||c.material===filter.value))
 const card=computed(()=>filtered.value.find(c=>c.key===key.value))
+const word=computed(()=>{
+  const current=card.value
+  if(!current || current.material==='LINES')return
+  return {id:current.key,kind:'word' as const,english:current.prompt,chinese:current.meaning}
+})
 const options=ref<VideoCard[]>([])
 const answered=computed(()=>filtered.value.filter(c=>c.progress).length)
 const counts=computed(()=>filtered.value.filter(c=>c.progress && ['unknown','incorrect'].includes(c.progress.outcome)).length)
@@ -74,7 +83,7 @@ function restore() {
   } catch { return '' }
 }
 async function load(reset=false) {
-  if (busy.value || shadow.value) { refresh=true;return }
+  if (busy.value || shadow.value || wordOpen.value) { refresh=true;return }
   if (!/^\d+$/.test(video.value)) return
   request?.abort()
   const ctrl=request=new AbortController()
@@ -135,17 +144,19 @@ watch(video,()=>{
   void load(true)
 },{immediate:true})
 watch([key,mode],()=>{ if(key.value)remember() })
-watch(shadow,value=>{if (!value && refresh && !busy.value){refresh=false;void load()}})
+watch([shadow,wordOpen],([speaking,looking])=>{
+  if (!speaking && !looking && refresh && !busy.value){refresh=false;void load()}
+})
 useFavoriteRefresh(()=>load())
 onBeforeUnmount(()=>{epoch++;request?.abort()})
 </script>
 <template>
-  <div class="page video-test">
-    <header class="top">
-      <RouterLink class="ui-button icon" to="/recent" aria-label="返回最近学习" title="返回最近学习"><ArrowLeft :size="18"/></RouterLink>
-      <div><h1>本片自测</h1><RouterLink class="muted video" :to="'/study/'+video">{{ deck?.title }}</RouterLink></div>
+  <UiDialog :model-value="true" title="自测" :busy="busy" size="lg" stable @update:model-value="!$event && emit('close')">
+    <template #headingActions>
       <UiButton variant="icon" aria-label="刷新收藏" title="刷新收藏" :disabled="busy" @click="load()"><RefreshCw :size="16"/></UiButton>
-    </header>
+    </template>
+    <div class="video-test">
+    <RouterLink v-if="deck" class="muted video" :to="'/study/'+video" target="_blank" rel="noopener" title="在新标签页打开视频">{{ deck.title }} <ArrowUpRight :size="14"/></RouterLink>
     <p v-if="problem" role="alert" class="error-text">{{ problem }}
       <UiButton v-if="pending" @click="answer(pending.response)">重试本次作答</UiButton>
       <UiButton v-else @click="load()">重试</UiButton>
@@ -154,7 +165,7 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
     <div v-else-if="deck && !deck.items.length" class="empty">
       <h2>本片还没有收藏</h2>
       <p class="muted">在字幕中收藏单词、短语或台词，就会自动加入这里。</p>
-      <RouterLink class="ui-button primary" :to="'/study/'+video">打开视频</RouterLink>
+      <RouterLink target="_blank" rel="noopener" class="ui-button primary" :to="'/study/'+video">打开视频</RouterLink>
     </div>
     <template v-else-if="card && deck">
       <div class="controls">
@@ -167,10 +178,13 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
           <button :disabled="busy || !!pending" :aria-pressed="mode==='choice'" @click="mode='choice';show(card)">单选题</button>
         </div>
       </div>
-      <div class="stats muted" aria-live="polite"><span>已练 {{ answered }} / {{ filtered.length }}</span><progress aria-label="本片自测进度" :value="answered" :max="filtered.length"/><span>需巩固 {{ counts }}</span></div>
+      <PracticeProgress :done="answered" :total="filtered.length"><span>需巩固 {{ counts }}</span></PracticeProgress>
       <section ref="practice" class="question" aria-label="当前题目">
         <small class="muted">{{ materials[card.material] }}<template v-if="card.progress"> · {{ response?'本次':'上次' }}{{ outcomes[card.progress.outcome] }}</template></small>
-        <h2 lang="en">{{ card.prompt }}</h2>
+        <h2 lang="en">
+          <button v-if="word" class="word-detail" type="button" title="单词详情" :aria-label="'单词详情 · '+card.prompt" @click="wordOpen=true">{{ card.prompt }} <BookOpen :size="18" /></button>
+          <template v-else>{{ card.prompt }}</template>
+        </h2>
         <p v-if="revealed && !card.meaning" class="muted">{{ card.material==='LINES'?'这句台词还没有译文，可回看原片。':'还没有释义，可在收藏夹补充。' }}</p>
         <p v-if="mode==='choice' && !picking" class="muted">本片同类释义不足，本题使用认识判断。</p>
         <div v-if="picking" class="choices">
@@ -186,7 +200,7 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
             <p v-if="ex.learningText!==card.prompt" lang="en">{{ ex.learningText }}</p>
             <p v-if="ex.nativeText && (revealed || response) && ex.nativeText!==card.meaning" class="muted">{{ ex.nativeText }}</p>
             <UiButton v-if="revealed && ex.learningText" size="small" variant="ghost" @click="shadow=ex"><Mic :size="15"/>{{ card.material==='LINES'?'跟读':'跟读原句' }}</UiButton>
-            <RouterLink :to="{path:'/study/'+video,query:{at:ex.startMs,track:ex.trackId,back:route.path}}">{{ deck.title }} · {{ timestamp(ex.startMs) }} <ArrowUpRight :size="15"/></RouterLink>
+            <RouterLink target="_blank" rel="noopener" title="在新标签页查看原句" :to="{path:'/study/'+video,query:{at:ex.startMs,track:ex.trackId}}">{{ deck.title }} · {{ timestamp(ex.startMs) }} <ArrowUpRight :size="15"/></RouterLink>
           </div>
         </details>
         <div class="answer-actions">
@@ -197,6 +211,7 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
           <UiButton v-else-if="response" variant="primary" @click="next">{{ filtered.length>1?'下一题':'再练一次' }}<ChevronRight :size="16"/></UiButton>
         </div>
       </section>
+      <PracticeLearningDialog v-if="word && wordOpen" v-model="wordOpen" :item="word" :word-id="word.id.slice(2)" details />
       <ShadowingDialog v-if="shadow" :text="shadow.learningText" :translation="shadow.nativeText || ''"
         :duration="shadow.endMs?shadow.endMs-shadow.startMs:0" :playable="!!shadow.endMs && canPlayExcerpt(deck)"
         :playing="!!(audioLoading || (preview && !readyToPlay))" @play="play" @stop="stopAudio" @close="closeShadow" />
@@ -211,18 +226,21 @@ onBeforeUnmount(()=>{epoch++;request?.abort()})
         </button>
       </details>
     </template>
-  </div>
+    </div>
+  </UiDialog>
 </template>
 <style scoped>
-.video-test{max-width:940px;container-type:inline-size}
-.top,.controls,.filters,.stats,.answer-actions,.catalog summary,.catalog button,.choices button{display:flex;align-items:center;gap:10px}
-.top>div{flex:1;min-width:0}.video{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem}
-.controls{margin:26px 0 14px;flex-wrap:wrap;justify-content:space-between}
+.video-test{container-type:inline-size}
+.controls,.filters,.answer-actions,.catalog summary,.catalog button,.choices button{display:flex;align-items:center;gap:10px}
+.video{display:block;max-width:100%;width:fit-content;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.88rem}
+.video svg,.word-detail svg{display:inline;vertical-align:middle;color:var(--muted)}
+.video:hover,.word-detail:hover { text-decoration:underline; text-underline-offset:4px }
+.word-detail { font:inherit; overflow-wrap:anywhere; max-width:100% }
+.controls{margin:18px 0 14px;flex-wrap:wrap;justify-content:space-between}
 .filters{background:var(--soft);border-radius:9px;gap:1px;padding:3px;max-width:100%;flex-wrap:wrap}
 .filters button{padding:6px 12px;font-size:.9rem;border-radius:7px;color:var(--muted)}
 .filters button[aria-pressed=true]{color:var(--text);background:var(--surface);box-shadow:0 1px 4px #1016301c;font-weight:600}
-.stats{font-size:.85rem}.stats progress{flex:1;height:5px;min-width:0}
-.question,.empty{text-align:center;margin:32px auto;padding:28px 0;display:grid;justify-items:center;gap:18px;max-width:680px;overflow-wrap:anywhere}
+.question,.empty{text-align:center;margin:14px auto;padding:18px 0;display:grid;justify-items:center;gap:18px;max-width:680px;overflow-wrap:anywhere}
 .question{grid-template-columns:minmax(0,1fr)}.question h2{font-size:clamp(1.45rem,4cqi,2.05rem);line-height:1.45}
 .source{width:100%;text-align:left;background:var(--soft);border-radius:12px;padding:13px 17px}
 summary{cursor:pointer;font-weight:600;font-size:.92rem}
@@ -233,7 +251,7 @@ summary{cursor:pointer;font-weight:600;font-size:.92rem}
 .choices button span{color:var(--muted)}.choices button:hover:not(:disabled),.catalog button:hover,.catalog button[aria-current=true]{background:var(--soft)}
 .choices .right,.choices .wrong{opacity:1;border-color:currentColor}.choices .right{color:var(--success)}.choices .wrong{color:var(--danger)}
 .answer-actions .ui-button{min-width:min(108px,39cqi);justify-content:center}
-.catalog{border-top:1px solid var(--border);padding:12px 0}.catalog summary{padding:10px}
+.video-test .catalog{border:none;border-top:1px solid var(--border);border-radius:0;padding:6px 0 0}.video-test details[open]{display:block}.video-test .source{border:none;padding:13px 17px}.catalog summary{padding:8px}
 .catalog button{padding:12px;width:100%;text-align:left;border-radius:7px;content-visibility:auto;contain-intrinsic-size:auto 46px}
 .catalog span{flex:1;overflow-wrap:anywhere;min-width:0}
 @container(max-width:500px){.filters button{font-size:.84rem;padding:6px 8px}.question{margin:14px 0;padding-block:16px}.controls{margin-top:18px}}

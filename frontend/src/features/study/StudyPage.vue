@@ -12,7 +12,7 @@ import { rememberScene, type StudyScene } from '../agent/studyScene'
 import AgentPage from '../agent/AgentPage.vue'
 import { playbackDefaults } from '../settings/preferenceOptions'
 import { useForeground } from '../../app/useForeground'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TabsRoot, TabsList, TabsTrigger, TabsContent } from 'reka-ui'
 import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { FileInput, Captions, ChevronLeft, CircleAlert, Crosshair, Download, ImagePlus, LayoutTemplate, ListChecks, NotebookPen, Pencil, Maximize, Minimize, Mic, Pause, Play, Plus, Repeat2, RotateCcw, RotateCw, ScanLine, Search, SkipBack, SkipForward, Sparkles, Rows3, Volume2, X } from 'lucide-vue-next'
@@ -72,18 +72,23 @@ const sentenceFavorites = useSentenceFavorites()
 const videoId = computed(() => String(route.params.videoId))
 const fromLessons=computed(()=>route.query.back==='/agent/lessons')
 const fromRecent = computed(() => route.query.back === '/recent')
-const fromVideoTest = computed(() => route.query.back === '/recent/'+videoId.value+'/test')
+const VideoPractice=defineAsyncComponent(()=>import('../practice/VideoPractice.vue'))
+const testOpen=ref(false)
+watch(videoId,()=>{testOpen.value=false})
+function openPractice() {
+  player.value?.pause()
+  testOpen.value=true
+}
 const fromFavorites = computed(() => typeof route.query.back === 'string' && /^\/favorites(?:\?|$)/.test(route.query.back))
 const fromCorpus = computed(() => typeof route.query.back === 'string' && /^\/corpus(?:\?|$)/.test(route.query.back))
 const fromPlans = computed(() => typeof route.query.back === 'string' && /^\/plans(?:\?date=\d{4}-\d{2}-\d{2}(?:&plan=\d+)?|\?plan=\d+)?$/.test(route.query.back))
 const returning = computed(() => {
-  if (fromVideoTest.value) return '/recent/'+videoId.value+'/test'
   if (typeof route.query.back === 'string' && (fromLessons.value || fromRecent.value || fromFavorites.value || fromCorpus.value || fromPlans.value || /^\/library(?:\/|\?|$)/.test(route.query.back))) return route.query.back
   const folder = video.value?.folderId
   return folder && folder !== library.tree.rootId ? '/library/' + folder : '/library'
 })
 const returnLabel = computed(() => fromLessons.value ? '返回字幕讲解' : fromPlans.value ? '返回学习计划' : fromRecent.value ? '返回最近学习' : fromFavorites.value ? '返回收藏夹'
-  : fromVideoTest.value ? '返回本片自测' : route.query.back && route.query.back!=='/library' ? '返回字幕检索' : '返回资料库')
+  : route.query.back && route.query.back!=='/library' ? '返回字幕检索' : '返回资料库')
 const player = ref<HTMLMediaElement>()
 const playerFrame = ref<HTMLElement>()
 const list = ref<HTMLElement>()
@@ -316,7 +321,7 @@ async function linkSentence() {
   try {
     await api('/wordbook/'+savedWordId.value+'/contexts',{method:'POST',body:context.value})
     if (request===lookupGeneration) linkedSentence.value=true
-    notices.show(lite ? '本句已关联到收藏' : '已将这句原文关联到收藏，并加入本片自测')
+    notices.show(lite ? '本句已关联到收藏' : '本句已关联到收藏和自测')
   } catch (e) { notices.failed(e) }
   finally { savingWord.value=false }
 }
@@ -878,7 +883,7 @@ onBeforeRouteLeave(async to=>{
 })
 function keys(event: KeyboardEvent) {
   const target = event.target instanceof Element ? event.target : undefined
-  if (shadowCue.value || event.defaultPrevented || target?.closest('[role=dialog]')) return
+  if (testOpen.value || shadowCue.value || event.defaultPrevented || target?.closest('[role=dialog]')) return
   if (event.key === 'Escape' && !document.fullscreenElement) {
     if (lookupOpen.value) { event.preventDefault(); closeLookup(true); return }
     if (studyFullscreen.value) { event.preventDefault(); studyFullscreen.value = false; return }
@@ -1542,7 +1547,7 @@ function highlight(text: string) {
         </div>
       </div>
       <div class="heading-actions">
-        <RouterLink v-if="video && !lite" class="ui-button icon" title="本片自测" aria-label="本片自测" :to="'/recent/'+videoId+'/test'"><ClipboardCheck :size="17" /></RouterLink>
+        <UiButton v-if="video && !lite" variant="icon" title="自测" aria-label="自测" aria-haspopup="dialog" @click="openPractice"><ClipboardCheck :size="17" /></UiButton>
         <UiButton v-if="video && !isAudio" variant="icon" title="更改布局" aria-label="更改布局" @click="layoutOpen=true"><LayoutTemplate :size="17" /></UiButton>
         <UiButton v-if="video" variant="icon" :aria-label="studyFullscreen?'退出工作台全屏':'工作台全屏'" :title="studyFullscreen?'退出工作台全屏':'工作台全屏'"
           :aria-pressed="studyFullscreen" @click="studyFullscreen=!studyFullscreen"><component :is="studyFullscreen?Minimize:Maximize" :size="17" /></UiButton>
@@ -1585,13 +1590,13 @@ function highlight(text: string) {
                   :error="waveformError" @seek="seek" @retry="waveformAttempt++">
                   <UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton>
                 </AudioWaveform>
-                <div v-else class="audio-unavailable">音频暂不可播放 <RouterLink v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
+                <div v-else class="audio-unavailable">音频暂不可播放 <RouterLink target="_blank" rel="noopener" v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
               </template>
               <div v-else class="video-viewport">
                 <video v-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" :poster="media.coverUrl || video.coverUrl || undefined" playsinline preload="metadata" aria-label="学习视频"
                   @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true" @playing="checkListeningBoundary" @seeked="checkListeningBoundary" @ratechange="checkListeningBoundary"
                   @waiting="clearListeningTimer" @pause="paused" @ended="finished" @click="toggle" @error="playbackFailed" />
-                <div v-else class="video-unavailable">{{ locatingLocal ? localHint || '正在打开视频…' : '视频暂不可播放' }} <RouterLink v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
+                <div v-else class="video-unavailable">{{ locatingLocal ? localHint || '正在打开视频…' : '视频暂不可播放' }} <RouterLink target="_blank" rel="noopener" v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
                 <div v-if="!dictating && overlay && active && display!=='BLIND'" class="video-captions">
                   <div v-if="display!=='NATIVE' && active.learningText">{{ active.learningText }}</div><div v-if="display!=='LEARNING' && active.nativeText">{{ active.nativeText }}</div>
                 </div>
@@ -1792,6 +1797,7 @@ function highlight(text: string) {
             </div>
       </div>
     </UiDialog>
+    <VideoPractice v-if="testOpen" :video-id="videoId" @close="testOpen=false" />
     <StudyLayoutDialog v-model="layoutOpen" :layout="layout" @apply="applyStudyLayout" />
     <UiDialog v-model="wordDetailsOpen" title="单词详情" wide stable :busy="savingWord" :return-focus="lookupAnchor">
       <WordInfo v-if="entry" :entry="entry" :favorite="!!savedWordId" :favorite-disabled="savingWord || loadingWord"
@@ -1809,7 +1815,7 @@ function highlight(text: string) {
       <UiButton v-if="savedWordId && context" size="small" :disabled="savingWord || linkedSentence" @click="linkSentence">
         {{ linkedSentence?'已关联本句':'将本句关联到收藏' }}
       </UiButton>
-      <RouterLink class="bare-link word-dictionary-link" :to="{ path:'/dictionary', query:{ q:entry?.lemma || lookupText || undefined } }">
+      <RouterLink target="_blank" rel="noopener" class="bare-link word-dictionary-link" :to="{ path:'/dictionary', query:{ q:entry?.lemma || lookupText || undefined } }">
         打开词典
       </RouterLink>
     </UiDialog>
@@ -1958,7 +1964,7 @@ function highlight(text: string) {
             <template v-if="recognitionMethod==='AGENT'">
               <AgentRecognitionControls v-model:strength="agentStrength" :audio-only="speechOnly" :disabled="recognitionPending" :whisper="caps.whisperEnabled" />
               <p v-if="selectedAgent" class="muted agent-disclosure">{{ selectedAgent.name }} · {{ selectedAgent.provider }} 将接收{{ voicePass ? '转写文字和时间戳' : '抽取的画面和候选字幕' }}。<template v-if="audioAgent && agentSpeechId && agentSpeechId!=='whisper'">语音供应商将接收所选音轨。</template></p>
-              <RouterLink v-if="!agentModels.length" aria-label="配置基座模型" class="bare-link" to="/settings/ai?view=provider" @click="aiOpen=false">配置{{ voicePass ? '文本' : '视觉' }}模型</RouterLink>
+              <RouterLink v-if="!agentModels.length" aria-label="配置基座模型" class="bare-link" to="/settings/ai?view=provider" target="_blank" rel="noopener">配置{{ voicePass ? '文本' : '视觉' }}模型</RouterLink>
               <button type="button" class="bare-link agent-options" :aria-expanded="advancedRecognition" @click="advancedRecognition=!advancedRecognition">{{ advancedRecognition ? '收起选项' : onlineOnly ? '模型、语言与翻译' : '模型、语言与识别范围' }}</button>
             </template>
             <p v-else-if="video?.localFileKey" class="muted">桌面版仅提交所选时段的音轨。{{ recognitionMethod==='OPENAI_ASR' ? '映语服务会将音频发往所选供应商。' : '映语服务使用 Whisper 处理临时音频。' }}</p>
@@ -1988,7 +1994,7 @@ function highlight(text: string) {
                   <option value="" disabled>请选择带时间戳的语音模型</option>
                   <option v-for="model in asrModels" :key="model.id" :value="model.id">{{ model.provider }} · {{ model.name }}</option>
                 </UiSelect></label>
-                <RouterLink v-if="!asrModels.length" to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置语音模型</RouterLink>
+                <RouterLink v-if="!asrModels.length" to="/settings/ai?view=bindings" class="bare-link" target="_blank" rel="noopener">配置语音模型</RouterLink>
               </template>
               <label v-if="recognitionMethod==='TEST'">识别来源<UiSelect v-model="engineMode"><option v-for="mode in caps.modes" :key="mode" :value="mode">{{ {ASR:'语音（ASR）',ASR_OCR:'语音与画面融合'}[mode] || mode }}</option></UiSelect></label>
               <template v-if="recognitionMethod!=='TEST' && translateEnabled">
@@ -2007,7 +2013,7 @@ function highlight(text: string) {
                 <template v-else>
                   <p v-if="translationModelId===freeTranslation" class="muted">字幕文本会发送至 MyMemory，免费额度有限。</p>
                   <p v-else-if="translationModelId" class="muted">识别后的字幕文本会发送至所选翻译服务。</p>
-                  <RouterLink to="/settings/ai?view=bindings" class="bare-link" @click="aiOpen=false">配置翻译源及 API</RouterLink>
+                  <RouterLink to="/settings/ai?view=bindings" class="bare-link" target="_blank" rel="noopener">配置翻译源及 API</RouterLink>
                 </template>
               </template>
               <p v-if="modelLoadError && (translateEnabled || recognitionMethod==='AGENT' || recognitionMethod==='OPENAI_ASR')" class="error-text">部分模型暂时无法加载。</p>

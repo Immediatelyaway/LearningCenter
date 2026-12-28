@@ -53,7 +53,8 @@ function escape(event: KeyboardEvent) {
           @escape-key-down="escape" @interact-outside="busy && $event.preventDefault()">
           <div class="dialog-top">
             <header class="dialog-heading">
-              <div><DialogTitle>{{ title }}</DialogTitle><DialogDescription v-if="description">{{ description }}</DialogDescription><DialogDescription v-else class="sr-only">{{ title }}</DialogDescription></div>
+              <div style="margin-inline-end:auto"><DialogTitle>{{ title }}</DialogTitle><DialogDescription v-if="description">{{ description }}</DialogDescription><DialogDescription v-else class="sr-only">{{ title }}</DialogDescription></div>
+              <slot name="headingActions" />
               <DialogClose class="icon-button" title="关闭" aria-label="关闭" :disabled="busy"><X :size="17" /></DialogClose>
             </header>
             <slot name="header" />

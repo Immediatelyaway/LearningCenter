@@ -44,7 +44,7 @@ const visible=computed(()=>showFlagged.value ? flagged.value : rows.value)
         <FileText v-else :size="15" />
         <div>
           <span :title="row.name">{{ row.name }}</span>
-          <RouterLink v-if="row.videoTitle && row.videoId && /^\d+$/.test(row.videoId)" :to="'/study/'+row.videoId" :title="row.videoTitle">
+          <RouterLink target="_blank" rel="noopener" v-if="row.videoTitle && row.videoId && /^\d+$/.test(row.videoId)" :to="'/study/'+row.videoId" :title="row.videoTitle">
             <span>{{ row.videoTitle }}</span><ArrowUpRight :size="13" />
           </RouterLink>
         </div>

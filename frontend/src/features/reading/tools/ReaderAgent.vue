@@ -120,7 +120,7 @@ defineExpose({annotate:()=>send('ANNOTATE')})
         <Sparkles :size="23" aria-hidden="true" />
         <strong>一起读这份文档</strong>
         <p>可以总结全文，也可以选中一段原文提问或添加批注。</p>
-        <RouterLink v-if="!loadingModels && !models.length" class="tools-link" to="/settings/ai">配置智能体模型 <ArrowUpRight :size="14" /></RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-if="!loadingModels && !models.length" class="tools-link" to="/settings/ai">配置智能体模型 <ArrowUpRight :size="14" /></RouterLink>
       </div>
       <div v-for="(turn,index) in displayedTurns" :key="index" class="turn">
         <AgentUserMessage :text="turn.request">
@@ -138,7 +138,7 @@ defineExpose({annotate:()=>send('ANNOTATE')})
         </article>
         <AgentProgress v-else>{{ status }}</AgentProgress>
       </div>
-      <p v-if="error" role="alert" class="error-text">{{ error }} <RouterLink class="tools-link" to="/settings/ai">模型设置 <ArrowUpRight :size="13" /></RouterLink></p>
+      <p v-if="error" role="alert" class="error-text">{{ error }} <RouterLink target="_blank" rel="noopener" class="tools-link" to="/settings/ai">模型设置 <ArrowUpRight :size="13" /></RouterLink></p>
     </div>
     <div class="reading-composer">
       <div class="shortcuts">

@@ -102,7 +102,10 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
     const events=new EventTarget()
     Object.defineProperty(window,'chrome',{value:{webview:{
       addEventListener:events.addEventListener.bind(events),
-      postMessage:(req:{id:string})=>events.dispatchEvent(new MessageEvent('message',{data:{id:req.id,result:true}})),
+      postMessage:(req:{id:string;action:string;url:string})=>{
+        if(req.action==='tabOpen')sessionStorage.setItem('opened-tab',req.url)
+        events.dispatchEvent(new MessageEvent('message',{data:{id:req.id,result:true}}))
+      },
     }},configurable:true})
   })
   const chat={id:'8',title:'创建两套题',approval:'CHANGES',strength:'BALANCED',modelId:'7',busy:false}
@@ -149,11 +152,15 @@ test('desktop chat has a left inset below tabs and links both practice rounds',a
   })
   await page.getByRole('button',{name:'收藏选段'}).click()
   await expect.poll(()=>collected).toEqual(['两套自测'])
-  await expect(page.getByRole('button',{name:'收藏文档',exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'收藏文档',exact:true})).toHaveAttribute('target','_blank')
   const links=page.locator('a.agent-reference')
   await expect(links).toHaveCount(2)
   for (const [index,title] of ['第一课','第二课'].entries()) {
     await expect(links.nth(index)).toContainText(title)
+    await expect(links.nth(index)).toHaveAttribute('target','_blank')
     await expect(links.nth(index)).toHaveAttribute('href','/practice?round='+(index+1))
+    await links.nth(index).click()
+    await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('opened-tab'))).toBe(new URL('/practice?round='+(index+1),page.url()).href)
+    await expect(page).toHaveURL(/\/agent\/8$/)
   }
 })

@@ -132,18 +132,18 @@ function drop(event: DragEvent,id: string | null) {
   dragEnd()
   if (chat && (chat.groupId || null)!==id) void store.update(chat.id,{groupId:id}).catch(notices.failed)
 }
-async function openFavorites() {
+const favoritePath=ref('')
+async function prepareFavorites(retry=false) {
   try {
     const doc=await favoriteDocument()
-    await router.push('/documents/'+doc.id)
-    emit('navigate')
-  } catch(error) { notices.failed(error) }
+    favoritePath.value='/documents/'+doc.id
+  } catch(error) { if(retry) notices.failed(error) }
 }
 
 onMounted(() => {
   void load()
   // Provision once on the first agent visit, including for pre-existing accounts.
-  void favoriteDocument().catch(()=>{ /* Opening the shortcut will retry. */ })
+  void prepareFavorites()
 })
 </script>
 
@@ -157,7 +157,8 @@ onMounted(() => {
         @click="favoritesOnly=!favoritesOnly"><Star :size="15" :fill="favoritesOnly ? 'currentColor' : 'none'" /></UiButton>
       <UiButton variant="icon" aria-label="新建聊天文件夹" title="新建聊天文件夹" @click="openGroup()"><FolderPlus :size="16" /></UiButton>
     </div>
-    <button class="side-link" @click="openFavorites"><BookMarked :size="16"/>收藏文档</button>
+    <RouterLink v-if="favoritePath" class="side-link" :to="favoritePath" target="_blank" rel="noopener"><BookMarked :size="16"/>收藏文档</RouterLink>
+    <button v-else class="side-link" @click="prepareFavorites(true)"><BookMarked :size="16"/>加载收藏文档</button>
     <RouterLink class="side-link" active-class="active" to="/agent/lessons" @click="emit('navigate')"><Captions :size="16"/>字幕讲解</RouterLink>
     <p v-if="store.loading && !store.chats.length" class="agent-sidebar-empty" role="status">正在读取聊天…</p>
     <div v-else-if="error" class="agent-sidebar-empty"><p>无法读取聊天。</p><button class="bare-link" @click="load">重试</button></div>

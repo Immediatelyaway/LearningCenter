@@ -83,7 +83,7 @@ function linkEvent(e:MouseEvent) {
   if(!link || link.origin!==location.origin || link.download || !tabs.value || !titles[link.pathname.split('/')[1]]) return
   if(e.type==='contextmenu') {
     if(!link.closest('.side-tree-item') && !link.closest('[role=dialog]')) show(e,undefined,link)
-  } else if((e.type==='click' && (e.ctrlKey || e.metaKey)) || (e.type==='auxclick' && e.button===1)) {
+  } else if((e.type==='click' && (link.target==='_blank' || e.ctrlKey || e.metaKey)) || (e.type==='auxclick' && e.button===1)) {
     e.preventDefault()
     e.stopPropagation()
     create(link)
@@ -93,7 +93,7 @@ function keyboard(e:KeyboardEvent) {
   const state=tabs.value
   if(e.isComposing || !state || e.altKey) return
   if(e.key==='Escape' && menu.value) { menu.value=undefined; e.preventDefault(); return }
-  if(!e.ctrlKey || document.querySelector('[role=dialog]')) return
+  if(!e.ctrlKey || (e.key!=='Tab' && document.querySelector('[role=dialog]'))) return
   const i=state.items.findIndex(t=>t.id===state.current)
   const count=state.items.length
   switch(e.key.toLowerCase()) {

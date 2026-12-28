@@ -1,8 +1,14 @@
-import { test, expect, type Page, type TestInfo } from '@playwright/test'
+import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { parseTimecode } from '../../src/features/study/timecode'
 import { skipQuickSetup } from './quickSetup'
+
+async function openLinkedTab(page:Page,link:Locator){
+  const [opened]=await Promise.all([page.waitForEvent('popup'),link.click()])
+  await opened.waitForLoadState('domcontentloaded')
+  return opened
+}
 
 async function choose(page: Page, control: string, option: string | RegExp) {
   await page.getByRole('combobox', { name: control, exact: true }).click()
@@ -341,31 +347,49 @@ test('register, upload a video, import bilingual subtitles, seek and collect a w
   await page.getByRole('button',{name:'significant',exact:true}).click()
   await expect(savedDetail.getByLabel('备注',{exact:true})).toHaveValue('考试里经常出现')
   await expect(page.getByRole('link', { name: /learning-sample.*00:02/ })).toBeVisible()
-  await page.getByRole('dialog', { name: '收藏单词' }).getByRole('link', { name: '在资料库字幕中查找' }).click()
-  await expect(page.getByRole('textbox', { name: '资料库搜索' })).toHaveValue('significant')
-  await expect(page.getByRole('combobox',{ name:'搜索范围' })).toHaveAttribute('data-value','subtitle')
-  await page.getByRole('button', { name: /A significant challenge\./ }).click()
-  await expect(page.getByRole('link', { name: '返回字幕检索' })).toBeVisible()
-  await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1, 1)
-  await page.getByRole('link', { name: '返回字幕检索' }).click()
-  await expect(page.getByRole('textbox', { name: '资料库搜索' })).toHaveValue('significant')
+  const search=await openLinkedTab(page,savedDetail.getByRole('link',{name:'在资料库字幕中查找'}))
+  await expect(search.getByRole('textbox',{name:'资料库搜索'})).toHaveValue('significant')
+  await expect(search.getByRole('combobox',{name:'搜索范围'})).toHaveAttribute('data-value','subtitle')
+  const film=await openLinkedTab(search,search.getByRole('link',{name:/A significant challenge\./}))
+  await expect.poll(()=>film.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(2.1,1)
+  await film.close()
+  await expect(search.getByRole('textbox',{name:'资料库搜索'})).toHaveValue('significant')
+  await search.close()
+  await expect(savedDetail.getByLabel('备注',{exact:true})).toHaveValue('考试里经常出现')
   await page.goto('/recent')
-  await page.getByRole('link',{name:/本片自测/}).first().click()
+  const trigger=page.locator('.test-link').first()
+  await trigger.click()
+  const quiz=page.getByRole('dialog',{name:'自测',exact:true})
+  await expect(quiz.locator('.progress-line')).toContainText('已完成 0%')
+  await expect(page).toHaveURL(/\/recent$/)
   await page.locator('.catalog summary').click()
   await page.locator('.catalog').getByRole('button',{name:/单词 significant/}).click()
+  await page.locator('.catalog summary').click()
   await page.getByRole('button',{name:'查看答案',exact:true}).click()
   await expect(page.locator('.source')).toContainText('A significant challenge.')
   await expect(page.locator('.source')).toContainText('一个重要的挑战。')
   await expect(page.locator('.source a').first()).toContainText('00:02')
   await expect(page.locator('.source a')).toHaveCount(1)
   await page.screenshot({path:testInfo.outputPath('word-context.png'),animations:'disabled'})
+  await quiz.getByRole('button',{name:/单词详情/}).click()
+  const detail=page.getByRole('dialog',{name:'单词详情'})
+  await expect(detail).toContainText('significant')
+  await expect(detail).toContainText('考试里经常出现')
+  await page.screenshot({path:testInfo.outputPath('word-detail.png'),animations:'disabled'})
+  await page.keyboard.press('Escape')
+  await expect(detail).toHaveCount(0)
+  await expect(quiz.locator('.source')).toContainText('A significant challenge.')
   await page.getByRole('button',{name:'跟读原句'}).first().click()
   await expect(page.getByRole('dialog',{name:'台词跟读'})).toContainText('A significant challenge.')
   await page.keyboard.press('Escape')
-  await page.locator('.source a').first().click()
-  await expect.poll(() => media.evaluate(el => el.currentTime)).toBeCloseTo(2.1,1)
-  await page.getByRole('link',{name:'返回本片自测'}).click()
-  await expect(page.getByRole('heading',{name:'本片自测'})).toBeVisible()
+  const replay=await openLinkedTab(page,quiz.locator('.source a').first())
+  await expect.poll(()=>replay.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(2.1,1)
+  await replay.close()
+  await expect(quiz.locator('.source')).toContainText('A significant challenge.')
+  await page.keyboard.press('Escape')
+  await expect(quiz).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page).toHaveURL(/\/recent$/)
 })
 
 test('shadow a line with an artificial stream, review the transcript and release the microphone', async ({page},info)=>{
@@ -509,9 +533,11 @@ test('search bilingual cues, replay and shadow a favorite in a persistent video 
   await expect(page.locator('.result-text mark')).toHaveText(['Make room for','make room for'])
   await page.goto('/library?search=subtitle&q='+encodeURIComponent('新习惯'))
   await expect(page.locator('.result-text mark')).toHaveText(['新习惯'])
-  await page.locator('.subtitle-result').click()
+  const results=page
+  page=await openLinkedTab(results,results.locator('.subtitle-result'))
+  const quiz=page.getByRole('dialog',{name:'自测',exact:true})
   await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(1,1)
-  await page.getByRole('link',{name:'本片自测',exact:true}).click()
+  await page.getByRole('button',{name:'自测',exact:true}).click()
   await page.getByRole('button',{name:'查看答案',exact:true}).click()
   await expect(page.locator('.source')).toContainText('A new habit.mp4')
   await page.getByRole('button',{name:'跟读',exact:true}).click()
@@ -535,13 +561,16 @@ test('search bilingual cues, replay and shadow a favorite in a persistent video 
   await page.getByRole('button',{name:'重试本次作答'}).click()
   await expect(page.locator('.question small').first()).toContainText('本次认识')
   expect(attempts).toEqual([attempts[0],attempts[0]])
+  await expect(quiz.locator('.progress-line')).toContainText('已完成 100%')
   await page.reload()
+  await page.getByRole('button',{name:'自测',exact:true}).click()
   await expect(page.locator('.question small').first()).toContainText('上次认识')
-  await page.locator('.source summary').click()
-  await page.locator('.source a').first().click()
+  await page.keyboard.press('Escape')
+  await expect(quiz).toHaveCount(0)
+  await expect.poll(()=>page.getByLabel('学习视频',{exact:true}).evaluate((el:HTMLVideoElement)=>el.currentTime)).toBeCloseTo(1,1)
   await page.locator('.caption-row').first().getByRole('button',{name:'取消收藏台词',exact:true}).click()
   await expect(page.locator('.caption-row').first().getByRole('button',{name:'收藏台词',exact:true})).toBeVisible()
-  await page.getByRole('link',{name:'本片自测',exact:true}).click()
+  await page.getByRole('button',{name:'自测',exact:true}).click()
   await expect(page.getByText('本片还没有收藏')).toBeVisible()
 })
 
@@ -679,7 +708,7 @@ for (const mkv of [false,true]) test((mkv ? 'MKV' : 'audio')+' agent sends only 
   test.skip(!process.env.AGENT_VISION_FIXTURE_URL || !process.env.TIMED_ASR_FIXTURE_URL,'Requires isolated text and speech fixtures.')
   const key='ff56cc19-5043-4f9b-9097-a3ab9354b29f'
   const clip='10f49183-37bc-46c2-8051-bf896209f1cb'
-  await page.addInitScript(({key,clip})=>{
+  await page.context().addInitScript(({key,clip})=>{
     Object.defineProperty(window,'webkit',{value:{messageHandlers:{
       linguaLocalMedia:{postMessage: async (request:{action:string;key:string})=>
         request.action==='playback' && request.key===key ? new URL('/'+key,location.origin).href : null},
@@ -705,8 +734,8 @@ for (const mkv of [false,true]) test((mkv ? 'MKV' : 'audio')+' agent sends only 
   const audio = readFileSync(excerpt)
   const playback = info.outputPath('compatible.webm')
   if (mkv) execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','color=size=160x90:d=7', '-i',file,'-c:v','libvpx','-c:a','libopus',playback])
-  await page.route('**/'+key,route=>route.fulfill(mkv ? {contentType:'video/webm',body:readFileSync(playback)} : {contentType:'audio/wav',body:wav}))
-  await page.route('**/'+clip,route=>route.fulfill({contentType:'audio/mp4',body:audio}))
+  await page.context().route('**/'+key,route=>route.fulfill(mkv ? {contentType:'video/webm',body:readFileSync(playback)} : {contentType:'audio/wav',body:wav}))
+  await page.context().route('**/'+clip,route=>route.fulfill({contentType:'audio/mp4',body:audio}))
   const resource=await post('/library/local-files',{key,filename:mkv ? '英语访谈.mkv' : '英语访谈.wav',sizeBytes:wav.length,durationMs:mkv ? null : 7000})
   await page.reload() // Reload preferences saved through the API before opening the chat.
   await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'智能体',exact:true}).click()
@@ -714,7 +743,7 @@ for (const mkv of [false,true]) test((mkv ? 'MKV' : 'audio')+' agent sends only 
   await page.getByRole('button',{name:'发送消息',exact:true}).click()
   const link=page.getByRole('link',{name:/打开音频识别设置/})
   await expect(link).toHaveAttribute('href',new RegExp('/study/'+resource.id+'[?].*recognize=audio'))
-  await link.click()
+  page=await openLinkedTab(page,link)
   if (!mkv) await expectWaveform(page)
   await expect(selectedValue(page,'识别方式')).toHaveAttribute('data-value','AGENT')
   await page.getByRole('button',{name:'模型、语言与识别范围'}).click()
@@ -749,7 +778,8 @@ for (const mkv of [false,true]) test((mkv ? 'MKV' : 'audio')+' agent sends only 
   await expect(dialog.getByText('失败',{exact:true})).toBeVisible()
   expect((await dialog.boundingBox())!.height).toBeLessThan(510)
   await dialog.screenshot({path:info.outputPath('retry.png')})
-  await dialog.getByRole('link',{name:'重新设置识别'}).click()
+  page=await openLinkedTab(page,dialog.getByRole('link',{name:'重新设置识别'}))
+  await expect(dialog).toBeVisible()
   await expect(selectedValue(page,'识别方式')).toHaveAttribute('data-value','AGENT')
   await page.getByRole('button',{name:'模型、语言与识别范围'}).click()
   await expect(selectedValue(page,'语音转写')).toHaveAttribute('data-value','whisper')
@@ -2296,11 +2326,14 @@ test('persistent video quiz groups favorites by origin, syncs edits, handles ret
   await expect(page.locator('.question small').first()).toContainText('本次答错')
   await expect(page.locator('.source')).toContainText('沿着海岸走。')
   await expect(page.locator('.source')).not.toContainText('能看见海岸了。')
+  await expect(page.locator('.video-test .progress-line')).toContainText('已完成 50%')
   await page.screenshot({path:info.outputPath('choice.png'),animations:'disabled'})
   for(const viewport of [{width:320,height:700},{width:740,height:375},{width:850,height:1000}]){
     await page.setViewportSize(viewport)
     await expect.poll(()=>page.locator('main').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect.poll(()=>page.locator('.video-test').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('button',{name:'下一题',exact:true})).toBeEnabled()
+    if (viewport.width===320) await page.screenshot({path:info.outputPath('compact-quiz.png'),animations:'disabled'})
   }
   await page.setViewportSize({width:1360,height:820})
   const data={key:coast.key,previous:(await read()).find((i:any)=>i.key===coast.key).progress.id,attempt:'a'.repeat(32),response:'known'}
@@ -2340,7 +2373,13 @@ test('persistent video quiz groups favorites by origin, syncs edits, handles ret
   const round=(await draw.json()).data
   expect(round.questions[0].item.origin).toMatchObject({videoId:second,learningText:'We can see the coast.',nativeText:'能看见海岸了。'})
   await page.goto('/practice?round='+round.summary.id)
+  await expect(page.locator('.progress-line')).toContainText('已完成 0%')
+  await page.getByRole('button',{name:'单词详情',exact:true}).first().click()
+  await expect(page.getByRole('dialog',{name:'单词详情'})).toContainText(/coast/i)
+  await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'认识',exact:true}).first().click()
+  await expect(page.locator('.progress-line')).toContainText('已完成 100%')
+  await page.screenshot({path:info.outputPath('paper.png'),animations:'disabled'})
   const origin=page.locator('.practice-answer .contexts').first()
   await expect(origin).toContainText('能看见海岸了。')
   await origin.locator('summary').click()
@@ -2380,7 +2419,7 @@ test('recent groups are disjoint and remain usable in compact and dark layouts',
     for(const name of ['列表','卡片']){
       await root.getByRole('button',{name,exact:true}).click()
       await expect.poll(()=>root.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
-      await expect(root.locator('.test-link').last()).toHaveAttribute('href','/recent/7/test')
+      await expect(root.locator('.test-link').last()).toHaveAttribute('aria-haspopup','dialog')
     }
   }
 })

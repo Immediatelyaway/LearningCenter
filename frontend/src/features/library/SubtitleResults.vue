@@ -11,7 +11,6 @@ const props=defineProps<{
   page:number
   size:number
 }>()
-const emit=defineEmits<{open:[hit:SubtitleHit]}>()
 const start=computed(()=>(props.page-1)*props.size)
 const numbers=new Intl.NumberFormat('zh-CN')
 
@@ -39,7 +38,7 @@ const rows=computed(()=>props.results.items.map(hit=>({
   <section v-else class="search-results" aria-label="字幕搜索结果">
     <p role="status">共 {{ numbers.format(results.total) }} 条字幕<template v-if="results.total>size"> · 第 {{ numbers.format(start+1) }}–{{ numbers.format(start+rows.length) }} 条</template></p>
     <div class="subtitle-results">
-      <button v-for="{hit,original,translation,path} in rows" :key="hit.trackId+':'+hit.segmentId" class="subtitle-result" @click="emit('open',hit)">
+      <RouterLink target="_blank" rel="noopener" v-for="{hit,original,translation,path} in rows" :key="hit.trackId+':'+hit.segmentId" class="subtitle-result" :to="{path:'/study/'+hit.videoId,query:{at:hit.startMs,track:hit.trackId,back:$route.fullPath}}">
         <span class="time-button">{{ timestamp(hit.startMs) }}</span>
         <span class="result-text">
           <small>{{ hit.title }}<template v-if="path"> · {{ path }}</template></small>
@@ -47,7 +46,7 @@ const rows=computed(()=>props.results.items.map(hit=>({
           <span v-if="translation.length"><template v-for="(part,i) in translation" :key="i"><mark v-if="part.match">{{ part.value }}</mark><template v-else>{{ part.value }}</template></template></span>
         </span>
         <ChevronRight :size="17" />
-      </button>
+      </RouterLink>
     </div>
   </section>
 </template>

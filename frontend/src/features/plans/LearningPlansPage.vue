@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useForeground } from '../../app/useForeground'
+import { useForeground, useTabReturn } from '../../app/useForeground'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ChevronRight, Plus } from 'lucide-vue-next'
@@ -175,6 +175,9 @@ async function loadActivity() {
   }
 }
 useForeground(() => { void loadPlans(); void loadActivity() })
+useTabReturn(()=>{
+  if (selectedPlanId.value && detail.value && !detailLoading.value) reloadPlayback()
+})
 function reloadPlayback() {
   if (open.value || saving.value || deleteItem.value) return
   void loadPlans()

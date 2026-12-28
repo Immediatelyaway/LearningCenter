@@ -215,7 +215,7 @@ defineExpose({lookup,dismiss})
   <section class="tools-scroll reader-word-list">
     <header class="tools-heading">
       <h3>本文收藏 <small>{{ words.length }}</small></h3>
-      <RouterLink class="tools-link" to="/favorites?tab=words">全部收藏 <ArrowUpRight :size="13" /></RouterLink>
+      <RouterLink target="_blank" rel="noopener" class="tools-link" to="/favorites?tab=words">全部收藏 <ArrowUpRight :size="13" /></RouterLink>
     </header>
     <p v-if="indexError" class="error-text" role="alert">{{ indexError }} <button class="tools-link" @click="reconcile">重试</button></p>
     <p v-else-if="loadingIndex && !words.length" role="status" class="tools-help">正在匹配本文收藏…</p>

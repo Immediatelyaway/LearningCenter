@@ -33,7 +33,12 @@ createServer(async (request, response) => {
         translation:'音频转写测试',evidence:[item.id],uncertain:false}))
       return json(200,{choices:[{message:{content:JSON.stringify({cues})}}],usage:{prompt_tokens:25,completion_tokens:16,total_tokens:41}})
     }
-    const frames = parts?.filter(part => part.type==='image_url')
+    // Linked videos also ask the planner for a tool before opening the desktop audio settings.
+    if (model==='fixture-audio-text' && messages.some(m=>m.role==='user' && typeof m.content==='string' && m.content.includes('识别字幕 英语访谈'))) {
+      const content=JSON.stringify({tool:'RECOGNIZE_VIDEO',query:'英语访谈',args:{query:'英语访谈'},language:'en',strength:'FAST',finish:false})
+      return json(200,{choices:[{message:{content}}],usage:{prompt_tokens:25,completion_tokens:16,total_tokens:41}})
+    }
+    const frames = Array.isArray(parts) && parts.filter(part => part.type==='image_url')
     if (!frames?.length || frames.some(frame => !frame.image_url?.url.startsWith('data:image/jpeg;base64,'))) {
       json(422,{error:'Expected inline JPEG frame evidence'})
       return

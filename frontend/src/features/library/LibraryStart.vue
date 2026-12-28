@@ -67,7 +67,7 @@ onBeforeUnmount(()=>playback?.abort())
     <div class="badge"><Headphones :size="25" /><BookOpen :size="15" /></div>
     <h2>从一份喜欢的素材开始</h2>
     <p>{{ desktopLocalMedia ? '拖入本地文件就能开始学习，原文件留在原处。' :
-      lite ? '添加音视频，听原声、看字幕、收藏喜欢的表达。' : '添加音视频或文档，边学边收藏。视频里的收藏会自动加入本片自测。' }}</p>
+      lite ? '添加音视频，听原声、看字幕、收藏喜欢的表达。' : '添加音视频或文档，边学边收藏。视频里的收藏会自动加入该视频的自测。' }}</p>
     <div class="start-actions">
       <UiButton variant="primary" :disabled="busy" @click="desktopLocalMedia ? emit('link') : upload?.click()">
         <Upload :size="16" /> {{ desktopLocalMedia?'选择本地文件':'选择资源' }}

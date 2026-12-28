@@ -259,7 +259,7 @@ const shownFiles=computed(()=>allFiles.value ? props.message.attachments : props
               <li v-for="(item,index) in group.items" :key="index">
                 <time v-if="item.time!=null">{{ timestamp(item.time) }} </time>{{ item.value }}
                 <span v-if="item.translation" class="agent-tool-translation">{{ item.translation }}</span>
-                <RouterLink v-if="item.taskId" :to="{path:'/tasks',query:{task:item.taskId}}">查看任务</RouterLink>
+                <RouterLink target="_blank" rel="noopener" v-if="item.taskId" :to="{path:'/tasks',query:{task:item.taskId}}">查看任务</RouterLink>
               </li>
             </ul>
           </div>
@@ -280,42 +280,42 @@ const shownFiles=computed(()=>allFiles.value ? props.message.attachments : props
 
     <ul v-if="message.role!=='TOOL' && (practices.length || plan || resourceLinks.length || videos.length || folders.length || taskReferences.length)" class="agent-references" aria-label="任务引用">
       <li v-for="practice in practices" :key="practice.round">
-        <RouterLink class="agent-reference" :to="{path:'/practice',query:{round:practice.round}}">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="{path:'/practice',query:{round:practice.round}}">
           <span class="agent-reference-icon"><ClipboardCheck :size="17" aria-hidden="true" /></span>
           <div><strong>开始答题</strong><small>{{ [practice.title, practice.count == null ? '' : practice.count+' 题'].filter(Boolean).join(' · ') }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>
       <li v-if="plan">
-        <RouterLink class="agent-reference" :to="{path:'/plans',query:{plan:plan.planId,date:plan.startDate || undefined}}">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="{path:'/plans',query:{plan:plan.planId,date:plan.startDate || undefined}}">
           <span class="agent-reference-icon"><CalendarDays :size="17" aria-hidden="true" /></span>
           <div><strong>查看计划</strong><small>{{ [plan.title, [plan.startDate,plan.dueDate].filter(Boolean).join(' 至 ')].filter(Boolean).join(' · ') }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>
       <li v-for="link in resourceLinks" :key="link.key">
-        <RouterLink class="agent-reference" :to="link.to">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="link.to">
           <span class="agent-reference-icon"><component :is="link.doc ? FileText : CalendarDays" :size="17" aria-hidden="true" /></span>
           <div><strong>{{ link.title }}</strong><small>{{ link.doc ? '打开文档' : '查看计划' }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>
       <li v-for="video in visibleVideos" :key="video.id">
-        <RouterLink class="agent-reference" :to="{path:'/study/'+video.id,query:{at:video.positionMs,track:video.trackId || undefined,locate:video.locateLocal ? '1' : undefined,recognize:video.recognizeAudio ? 'audio' : undefined,...video.onlineSetup}}">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="{path:'/study/'+video.id,query:{at:video.positionMs,track:video.trackId || undefined,locate:video.locateLocal ? '1' : undefined,recognize:video.recognizeAudio ? 'audio' : undefined,...video.onlineSetup}}">
           <ContextCover class="agent-reference-cover" :url="video.coverUrl" :audio="video.audio" />
           <div><strong>{{ video.title }}</strong><small>{{ video.onlineSetup ? '打开在线识别，分享标签页声音' : video.locateLocal ? '查找或重新定位源文件' : video.recognizeAudio ? '打开音频识别设置' : (video.audio ? '音频' : '视频')+(video.durationMs ? ' · '+timestamp(video.durationMs) : '') }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>
       <li v-for="folder in folders" :key="'folder-'+folder.id">
-        <RouterLink class="agent-reference" :to="'/library/'+folder.id">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="'/library/'+folder.id">
           <span class="agent-reference-icon"><Folder :size="17" aria-hidden="true" /></span>
           <div><strong>{{ folder.name }}</strong><small>{{ folder.path || '资料库文件夹' }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />
         </RouterLink>
       </li>
       <li v-for="task in visibleTasks" :key="'task-'+task.id">
-        <RouterLink class="agent-reference" :to="{path:'/tasks',query:{task:task.id}}">
+        <RouterLink target="_blank" rel="noopener" class="agent-reference" :to="{path:'/tasks',query:{task:task.id}}">
           <span class="agent-reference-icon"><History :size="17" aria-hidden="true" /></span>
           <div><strong>{{ task.title || '查看任务进度' }}</strong><small>{{ task.title ? '查看字幕识别进度' : '任务中心' }}</small></div>
           <ArrowUpRight :size="15" aria-hidden="true" />

@@ -11,7 +11,7 @@ defineProps<{
 <template>
   <ul v-if="cues.length" class="agent-quotes" aria-label="字幕引用">
     <li v-for="(cue,index) in cues" :key="cue.startMs+'-'+index">
-      <RouterLink v-if="cue.videoId" :to="{path:'/study/'+cue.videoId,query:{at:cue.startMs,track:cue.trackId || undefined}}"
+      <RouterLink target="_blank" rel="noopener" v-if="cue.videoId" :to="{path:'/study/'+cue.videoId,query:{at:cue.startMs,track:cue.trackId || undefined}}"
         class="agent-cue-time" :aria-label="'定位到 '+timestamp(cue.startMs)">{{ timestamp(cue.startMs) }}</RouterLink>
       <span v-else class="agent-cue-time">{{ timestamp(cue.startMs) }}</span>
       <div><small v-if="cue.videoTitle">{{ cue.videoTitle }}</small><p>{{ cue.text }}</p>
@@ -22,7 +22,7 @@ defineProps<{
     <li v-for="(note,index) in notes" :key="index">
       <Quote :size="16" aria-hidden="true" />
       <div>
-        <RouterLink v-if="note.videoId" :to="{path:'/study/'+note.videoId,query:{at:note.startMs,track:note.trackId || undefined}}" class="agent-cue-time">{{ note.title }}</RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-if="note.videoId" :to="{path:'/study/'+note.videoId,query:{at:note.startMs,track:note.trackId || undefined}}" class="agent-cue-time">{{ note.title }}</RouterLink>
         <small v-else>{{ note.title }}</small>
         <p>{{ note.excerpt }}</p>
       </div>

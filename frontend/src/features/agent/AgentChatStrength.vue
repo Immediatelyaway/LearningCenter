@@ -102,7 +102,7 @@ function move(event: KeyboardEvent) {
               <Check v-if="modelId===item.id" :size="17" aria-hidden="true" />
             </button>
           </div>
-          <div v-if="!models.length" ref="modelConfig"><RouterLink class="chat-model-config" to="/settings/ai?view=provider" @click="open=false">前往设置添加模型</RouterLink></div>
+          <div v-if="!models.length" ref="modelConfig"><RouterLink target="_blank" rel="noopener" class="chat-model-config" to="/settings/ai?view=provider">前往设置添加模型</RouterLink></div>
           <button v-if="clearable && modelId" class="chat-model-clear" type="button" @click="choose('')">清除模型选择</button>
         </template>
       </PopoverContent>

@@ -328,10 +328,6 @@ async function createDocument() {
   } catch (error) { notices.failed(error) }
   finally { creatingDocument.value=false }
 }
-function openHit(hit: SubtitleHit) {
-  const back = route.path + query({ q: actualKeyword.value, search: 'subtitle' })
-  void router.push({ path: '/study/' + hit.videoId, query: { at: hit.startMs, track: hit.trackId, back } })
-}
 function clearSelection() { selected.value = []; last.value = -1 }
 function toggleSelection() {
   selecting.value = !selecting.value
@@ -539,7 +535,7 @@ function openFilePicker(event: KeyboardEvent) {
     <EmptyState v-else-if="failed" :icon="FolderOpen" title="无法读取资料库"><UiButton @click="load">重新加载</UiButton></EmptyState>
     <EmptyState v-else-if="subtitleSearch && !showHits" :icon="Captions" title="输入关键词搜索字幕" />
     <template v-else-if="showHits">
-      <SubtitleResults :results="hits" :page="page" :size="size" :folder-name="id=>folderPath(id).map(x=>x.name).join(' / ')" @open="openHit" />
+      <SubtitleResults :results="hits" :page="page" :size="size" :folder-name="id=>folderPath(id).map(x=>x.name).join(' / ')" />
       <Pager v-model="page" :total="hits.total" :size="size" />
     </template>
     <template v-else>

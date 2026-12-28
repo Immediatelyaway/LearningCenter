@@ -61,7 +61,7 @@ async function remove(){
           <span v-if="row.lesson.question">{{ row.lesson.question }}</span>
           <small class="muted">{{ row.lesson.title }} · {{ timestamp(row.lesson.line.startMs) }} · {{ dateTime(row.createdAt) }}{{ row.available?'':' · 原视频不可用' }}</small>
         </button>
-        <RouterLink v-if="row.available" class="icon-button" :to="locationOf(row.lesson)" title="回到原句" aria-label="回到原句"><ArrowUpRight :size="17"/></RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-if="row.available" class="icon-button" :to="locationOf(row.lesson)" title="回到原句" aria-label="回到原句"><ArrowUpRight :size="17"/></RouterLink>
         <UiButton variant="icon" title="删除讲解" aria-label="删除讲解" @click="removing=row.lesson"><Trash2 :size="15"/></UiButton>
       </li>
     </ul>
@@ -70,7 +70,7 @@ async function remove(){
         <strong>{{ active.lesson.line.focus }}</strong>
         <p>{{ active.lesson.line.learningText }}</p>
         <p class="muted">{{ active.lesson.line.nativeText }}</p>
-        <RouterLink v-if="active.available" class="bare-link" :to="locationOf(active.lesson)">{{ active.lesson.title }} · {{ timestamp(active.lesson.line.startMs) }} ↗</RouterLink>
+        <RouterLink target="_blank" rel="noopener" v-if="active.available" class="bare-link" :to="locationOf(active.lesson)">{{ active.lesson.title }} · {{ timestamp(active.lesson.line.startMs) }} ↗</RouterLink>
         <p v-if="active.lesson.question">{{ active.lesson.question }}</p>
         <AgentMarkdown collectible :text="active.lesson.answer"/>
       </article>

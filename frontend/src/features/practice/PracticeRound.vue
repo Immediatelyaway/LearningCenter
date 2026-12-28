@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ChartNoAxesColumn, ChevronLeft, ChevronRight, Columns2, Columns3, Eye, Maximize, Minimize, PanelsTopLeft, Rows2, Square, Star, Volume2 } from 'lucide-vue-next'
+import { BookOpen, ChartNoAxesColumn, ChevronLeft, ChevronRight, Columns2, Columns3, Eye, Maximize, Minimize, PanelsTopLeft, Rows2, Square, Star, Volume2 } from 'lucide-vue-next'
 import { useNotices } from '../../stores/notices'
 import UiButton from '../../components/UiButton.vue'
 import UiDialog from '../../components/UiDialog.vue'
@@ -14,6 +14,7 @@ import { pronunciationBusy, speak } from '../vocabulary/speech'
 import { isListeningMode, isPracticeAnswer, type PracticeQuestion } from './practiceQuestions'
 import PracticeAnswerSheet from './PracticeAnswerSheet.vue'
 import PracticeQuestionNavigator from './PracticeQuestionNavigator.vue'
+import PracticeProgress from './PracticeProgress.vue'
 import PracticeLearningDialog from './PracticeLearningDialog.vue'
 import { answerLabels, bookmark, questionLabels, saveRound, type AnswerStatus, type RoundState, type SavedRound } from './practiceRounds'
 import type { PracticeCard } from './practiceSources'
@@ -296,7 +297,10 @@ function grade(index: number, answer: string) {
   if (isListeningMode(item.mode)) stopListening()
   remember()
 }
-function openLearning(item: PracticeQuestion) {
+const details=ref(false)
+function openLearning(item: PracticeQuestion, wordDetails=false) {
+  stopListening()
+  details.value=wordDetails
   learning.value=item
   void nextTick(()=>{
     learningFocus.value=document.getElementById('practice-question-title') ?? undefined
@@ -340,11 +344,7 @@ function splitKey(event: KeyboardEvent) {
         <h1 :title="round.summary.title">{{ round.summary.title }}</h1>
       </div>
       <UiButton class="summary-trigger" variant="icon" title="自测概要" aria-label="自测概要" @click="showSummary=true"><ChartNoAxesColumn :size="19"/></UiButton>
-      <div class="progress-line">
-        <span class="muted">{{ finished ? '已完成' : '已作答' }} {{ processed }} / {{ questions.length }}</span>
-        <div class="completion-bar" role="progressbar" aria-label="答题进度" :aria-valuenow="processed"
-          aria-valuemin="0" :aria-valuemax="questions.length"><div :style="{width:(processed/questions.length*100)+'%'}"/></div>
-      </div>
+      <PracticeProgress :done="processed" :total="questions.length" />
     </header>
     <div v-if="saveError" class="exam-notice error-text" role="alert">{{ saveError }}
       <UiButton variant="ghost" size="small" @click="persist">重试保存</UiButton>
@@ -374,6 +374,8 @@ function splitKey(event: KeyboardEvent) {
                 :title="favorites.has(index+1) ? '取消收藏试题' : '收藏试题'" @click="star(index+1)">
                 <Star :size="16" :class="{gold:favorites.has(index+1)}" :fill="favorites.has(index+1)?'currentColor':'none'"/>
               </UiButton>
+              <UiButton v-if="question.item.kind==='word'" variant="icon" title="单词详情" aria-label="单词详情"
+                @click="openLearning(question,true)"><BookOpen :size="16"/></UiButton>
               <div v-if="display==='single'" class="arrows">
                 <UiButton variant="icon" aria-label="上一题" title="上一题" :disabled="position===0 || finishing" @click="goTo(position-1)"><ChevronLeft :size="18"/></UiButton>
                 <UiButton variant="icon" aria-label="下一题" title="下一题" :disabled="position===questions.length-1 || finishing" @click="goTo(position+1)"><ChevronRight :size="18"/></UiButton>
@@ -416,7 +418,7 @@ function splitKey(event: KeyboardEvent) {
               <p v-if="question.item.chinese" lang="zh-CN">{{ question.item.chinese }}</p>
               <QuestionContexts v-if="question.item.kind==='word'" :key="question.id" :item="question.item"/>
               <div class="practice-answer-actions">
-                <RouterLink v-if="question.item.kind!=='word' && question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
+                <RouterLink target="_blank" rel="noopener" v-if="question.item.kind!=='word' && question.item.origin" class="bare-link practice-origin" :to="{path:'/study/'+question.item.origin.videoId,query:{at:question.item.origin.startMs,track:question.item.origin.trackId}}">
                   {{ question.item.origin.videoTitle }}<template v-if="question.item.origin.startMs != null"> · {{ timestamp(question.item.origin.startMs) }}</template>
                 </RouterLink>
                 <UiButton v-if="statuses[question.id]==='incorrect' || statuses[question.id]==='unknown'" variant="ghost" size="small" @click="openLearning(question)">学习提升</UiButton>
@@ -484,7 +486,7 @@ function splitKey(event: KeyboardEvent) {
       <UiButton variant="primary" @click="showSummary=false">{{ finished ? '回顾答题' : '继续答题' }}</UiButton>
     </template>
   </UiDialog>
-  <PracticeLearningDialog v-if="learning" v-model="showLearning" :item="learning.item" :response="responses[learning.id]" :fallback-focus="learningFocus" />
+  <PracticeLearningDialog v-if="learning" v-model="showLearning" :details="details" :item="learning.item" :response="responses[learning.id]" :fallback-focus="learningFocus" />
 </template>
 
 <style scoped>
@@ -496,11 +498,8 @@ function splitKey(event: KeyboardEvent) {
 .summary-trigger { justify-self:end; }
 .exam-label { text-align:center; min-width:0; }
 .exam-label h1 { font-size:1.03rem; line-height:1.45; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.progress-line,.batch-nav,.question-head { font-variant-numeric:tabular-nums; font-size:.8rem; color:var(--muted); }
-.progress-line { grid-column:1/-1; display:flex; align-items:center; gap:14px; }
+.batch-nav,.question-head { font-variant-numeric:tabular-nums; font-size:.8rem; color:var(--muted); }
 .batch-nav { display:flex; justify-content:center; align-items:center; gap:12px; padding:4px; border-top:1px solid var(--border); }
-.completion-bar { flex:1; height:5px; background:var(--border); overflow:hidden; border-radius:6px; }
-.completion-bar div { height:100%; background:var(--accent-fill); transition:width .18s; }
 .exam-notice { padding:8px 16px; }
 .exam-content { container-name:exam; container-type:inline-size; --nav:180px; min-height:0; flex:1; display:flex; position:relative; }
 .question-navigator { flex:0 0 var(--nav); width:var(--nav); }

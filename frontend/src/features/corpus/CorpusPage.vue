@@ -213,7 +213,7 @@ onBeforeUnmount(() => request?.abort())
               <Pause v-if="!readyToPlay && preview?.key === key(item)" :size="15" /><Headphones v-else :size="15" />
               {{ preview?.key === key(item) ? readyToPlay ? '点击播放原声' : '停止原声' : audioLoading === key(item) ? '加载原声…' : '听原声' }}
             </UiButton>
-            <RouterLink v-if="item.playable" class="ui-button small ghost"
+            <RouterLink target="_blank" rel="noopener" v-if="item.playable" class="ui-button small ghost"
               :to="studyLink(item)">
               打开视频 <ArrowUpRight :size="14" />
             </RouterLink>

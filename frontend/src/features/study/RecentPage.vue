@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { ClipboardCheck, Clock3, LayoutGrid, List, Play } from 'lucide-vue-next'
 import { api, errorText, query } from '../../api/http'
 import { lite } from '../../app/edition'
@@ -12,6 +13,16 @@ import Pager from '../../components/Pager.vue'
 import { recentGroup, rememberView, viewPreference } from './recent'
 import { useFavoriteRefresh } from '../practice/useFavoriteRefresh'
 
+const VideoPractice=defineAsyncComponent(()=>import('../practice/VideoPractice.vue'))
+const route=useRoute(), router=useRouter()
+const testVideo=ref<string>()
+watch(()=>route.query.test,id=>{
+  testVideo.value=!lite && typeof id==='string' && /^\d+$/.test(id) ? id : undefined
+},{immediate:true})
+function closePractice(){
+  testVideo.value=undefined
+  if(route.query.test)void router.replace({path:'/recent',query:{...route.query,test:undefined}})
+}
 const key='lingua.recent.'+useSession().user?.id
 const view=ref(viewPreference(key))
 watch(view,next=>rememberView(key,next))
@@ -75,14 +86,16 @@ onUnmounted(()=>{pending?.abort();clearInterval(timer)})
             <small class="muted">{{ dateTime(item.lastStudiedAt) }}</small>
           </RouterLink>
           <div v-if="!lite || view==='list'" class="actions">
-            <RouterLink v-if="!lite" class="test-link" :to="'/recent/'+item.videoId+'/test'" :title="item.practiceCount?'从本片收藏继续自测':'查看如何加入本片收藏'">
-              <ClipboardCheck :size="16"/>本片自测<span v-if="item.practiceCount">{{ item.practiceCount }} 题</span>
-            </RouterLink>
+            <button v-if="!lite" type="button" class="test-link" aria-haspopup="dialog" @click="testVideo=item.videoId"
+              :title="item.practiceCount?'从视频收藏继续自测':'查看如何加入收藏'">
+              <ClipboardCheck :size="16"/>自测<span v-if="item.practiceCount">{{ item.practiceCount }} 题</span>
+            </button>
             <RouterLink v-if="view==='list'" class="ui-button primary" :to="target(item)"><Play :size="14"/>继续播放</RouterLink>
           </div>
         </article>
       </div>
     </section>
+    <VideoPractice v-if="testVideo" :key="testVideo" :video-id="testVideo" @close="closePractice" />
     <Pager v-model="page" :total="result.total" :size="size" />
   </div>
 </template>

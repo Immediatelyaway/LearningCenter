@@ -82,7 +82,7 @@ function toggle(id:string) {
         <input type="checkbox" :checked="video.completed" :disabled="isCancelled" :aria-disabled="busy || undefined"
           :aria-label="'完成视频：'+video.title" @click.prevent="!busy && emit('completion',video.id,!video.completed)" />
       </label>
-      <component :is="video.available ? 'RouterLink' : 'span'" v-bind="video.available ? {to:{path:'/study/'+video.id,query:{back}}} : {}"
+      <component :is="video.available ? 'RouterLink' : 'span'" v-bind="video.available ? {target:'_blank',rel:'noopener',to:{path:'/study/'+video.id,query:{back}}} : {}"
         class="plan-video-row" draggable="false" @dragstart.prevent
         @pointerdown="!busy && !isCancelled && emit('dragVideo',{event:$event,planId:plan.id,videoId:video.id})" :title="video.title">
         <MediaGlyph class="drag-grip" :audio="video.mediaKind==='AUDIO'" :size="18" />
