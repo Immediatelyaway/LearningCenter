@@ -1,10 +1,10 @@
 import { computed, shallowRef, triggerRef, watch, type Ref } from 'vue'
 import { api, csrfHeaders } from '../../api/http'
-import { trackPlaybackActivity, unrecordedPlayback, type PlaybackRange, type VideoActivity } from './playbackActivity'
+import { trackPlaybackActivity, unrecordedPlayback, type PlaybackRange, type VideoActivity, type PlaybackClock } from './playbackActivity'
 
 const refreshInterval = 60_000
 
-export function useVideoPlaybackActivity(player: Ref<HTMLMediaElement | undefined>, videoId: () => string | undefined) {
+export function useVideoPlaybackActivity(player: Ref<PlaybackClock | undefined>, videoId: () => string | undefined) {
   const observed = shallowRef<PlaybackRange[]>([])
   const saved = shallowRef<VideoActivity>()
   const totalMs = computed(() => saved.value ? saved.value.watchedMs + unrecordedPlayback(observed.value, saved.value) : null)

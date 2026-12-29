@@ -105,7 +105,7 @@ public class RecognitionService {
         int trimMs = 0;
         if (request.options().containsKey("clipTrimMs")) {
             String trim = request.options().get("clipTrimMs");
-            if (!online || !excerpt || !trim.matches("[0-9]{1,7}") || (trimMs = Integer.parseInt(trim)) >= 3_600_000)
+            if (media.get("online")==null || !excerpt || !trim.matches("[0-9]{1,7}") || (trimMs = Integer.parseInt(trim)) >= 3_600_000)
                 throw ApiException.badRequest("INVALID_RECOGNITION_RANGE", "请检查音频开头的跳过时长");
         }
         if (online && !excerpt) {

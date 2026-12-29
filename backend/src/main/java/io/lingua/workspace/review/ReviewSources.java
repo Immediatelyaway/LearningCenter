@@ -18,14 +18,16 @@ public class ReviewSources {
 
     // The owning video is already scoped to the learner and excludes the trash.
     // A local link can be opened only by a desktop client holding the corresponding grant.
+    // An online source also permits a user-initiated preview. This is separate from the
+    // stricter audio requirement for listening questions in PracticeDrawService.
     static final String PLAYBACK_COLUMNS = """
             v.id IS NOT NULL AND v.media_status='READY' AND (v.audio_channels IS NULL OR v.audio_channels>0)
                 AND v.local_file_key IS NOT NULL AS local_available,
             v.id IS NOT NULL AND v.media_status='READY' AND (v.audio_channels IS NULL OR v.audio_channels>0)
-                AND EXISTS (
+                AND (EXISTS (SELECT 1 FROM online_video o WHERE o.video_id=v.id) OR EXISTS (
                     SELECT 1 FROM media_asset m WHERE m.video_id=v.id AND m.user_id=v.user_id AND m.status='READY'
                         AND (m.asset_type='PLAYBACK' OR (m.asset_type='ORIGINAL' AND m.mime_type='video/mp4'))
-                ) AS media_available
+                )) AS media_available
             """;
 
     static boolean hasTimeRange(Snapshot s) {

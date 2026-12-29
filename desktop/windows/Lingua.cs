@@ -49,7 +49,7 @@ class Workspace : Form {
         try {
             await tab.page.EnsureCoreWebView2Async(environment);
             if(IsDisposed || Disposing) return;
-            Configure(tab.page);
+            await Configure(tab.page);
             tab.page.CoreWebView2.Navigate(url);
             tabs.Add(tab);
             Activate(tab);
@@ -293,7 +293,13 @@ class Workspace : Form {
             view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {id=r.id,result,error}));
     }
 
-    void Configure(WebView2 view) {
+    async Task Configure(WebView2 view) {
+        using(var stream=typeof(Workspace).Assembly.GetManifestResourceStream("StudyPlayer.js")) {
+            if(stream!=null) using(var reader=new StreamReader(stream)) {
+                var script=reader.ReadToEnd().Replace("__WORKSPACE_ORIGIN__",origin.GetLeftPart(UriPartial.Authority));
+                await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(script);
+            }
+        }
         view.CoreWebView2.NavigationStarting += (sender,e)=>{
             Uri url;
             e.Cancel=!Uri.TryCreate(e.Uri,UriKind.Absolute,out url) || url.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority);
@@ -344,7 +350,7 @@ class Workspace : Form {
             try {
                 Text="映语 · 正在打开资料库…";
                 await Boot();
-                Configure(active.page);
+                await Configure(active.page);
                 active.page.CoreWebView2.Navigate(new Uri(origin,"/library").AbsoluteUri);
                 if(deployed!=null) await CheckVersion(false);
             } catch(Exception ex) {

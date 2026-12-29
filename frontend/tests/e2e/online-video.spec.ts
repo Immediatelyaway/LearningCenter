@@ -99,7 +99,7 @@ test('在线资源按需加载平台，补全短链接并保留同一条学习�
   await expect.poll(()=>calls['/videos/42/study-progress']).toMatchObject({positionMs:90000})
   await button('在映语内播放').click()
   const frame = page.locator('iframe[title*="哔哩哔哩"]')
-  await expect(frame).toHaveAttribute('src',embedUrl+'&t=90')
+  await expect(frame).toHaveAttribute('src',embedUrl.replace('autoplay=0','autoplay=1')+'&t=90')
   await expect.poll(()=>loads).toBe(1)
   await button('关闭播放器').click()
   await expect(frame).toHaveCount(0)

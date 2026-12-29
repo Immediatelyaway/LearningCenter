@@ -63,18 +63,31 @@ public class LibraryController {
     }
 
     public record OnlineInput(Long folderId, @NotBlank @Size(max=4096) String link, @Size(max=200) String title,
-                              boolean expandShortLink) {}
+                              boolean expandShortLink, boolean readTitle) {}
 
     @PostMapping("/library/online-videos")
     public Map<String,Object> addOnline(Principal p, @Valid @RequestBody OnlineInput input) {
         long user = Auth.userId(p);
-        var link = OnlineVideo.parse(input.link());
-        return library.linkOnlineVideo(user,input.folderId(),input.title(),input.expandShortLink()?link.expand():link);
+        var pasted = OnlineVideo.parse(input.link());
+        var link = input.expandShortLink() ? pasted.expand(OnlineLookup::redirect) : pasted;
+        String title = input.title();
+        if (input.readTitle() && (title==null || title.isBlank())) title=OnlineLookup.title(link);
+        return library.linkOnlineVideo(user,input.folderId(),title,link,pasted);
     }
 
     @PutMapping("/videos/{id}/online-link")
     public Map<String,Object> completeLink(Principal p, @PathVariable long id, @Valid @RequestBody OnlineInput input) {
-        return library.completeLink(Auth.userId(p),id,OnlineVideo.parse(input.link()));
+        long user=Auth.userId(p);
+        var link=OnlineVideo.parse(input.link());
+        if (input.expandShortLink() && link.shortLink()) {
+            var video=library.requireVideo(user,id);
+            if (!(video.get("online") instanceof OnlineVideo saved) || !link.url().equals(saved.url()))
+                throw io.lingua.workspace.common.ApiException.conflict("LINK_CHANGED","视频链接已更改，请刷新。");
+            link=saved.expand(OnlineLookup::redirect);
+            if (link.shortLink())
+                throw io.lingua.workspace.common.ApiException.badRequest("SHORT_LINK_UNRESOLVED","暂时无法展开短链接，已保留原链接。可重试或补充完整链接。");
+        }
+        return library.completeLink(user,id,link);
     }
 
     @PutMapping("/videos/{id}/local-file")

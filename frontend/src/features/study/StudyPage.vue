@@ -48,6 +48,9 @@ import TimelineTrack from './TimelineTrack.vue'
 import AudioWaveform from './AudioWaveform.vue'
 import { useStudyMedia, type Playback } from './useStudyMedia'
 import OnlinePlayer from './OnlinePlayer.vue'
+import OnlineFrame from './OnlineFrame.vue'
+import { platformSrc } from './platformBridge'
+import { useOnlinePlayback } from './useOnlinePlayback'
 import OnlineAudioInput from './OnlineAudioInput.vue'
 import { recognitionWindow, type TabClip } from './onlineMedia'
 import ClipRangePreview from './ClipRangePreview.vue'
@@ -70,7 +73,7 @@ const VideoPractice=defineAsyncComponent(()=>import('../practice/VideoPractice.v
 const testOpen=ref(false)
 watch(videoId,()=>{testOpen.value=false})
 function openPractice() {
-  player.value?.pause()
+  pausePlayback()
   testOpen.value=true
 }
 const fromFavorites = computed(() => typeof route.query.back === 'string' && /^\/favorites(?:\?|$)/.test(route.query.back))
@@ -88,8 +91,8 @@ const playerFrame = ref<HTMLElement>()
 const list = ref<HTMLElement>()
 const video = ref<Video>()
 const isAudio = computed(() => video.value?.mediaKind==='AUDIO')
-const onlineOnly = computed(() => !!video.value?.online && !video.value.localFileKey)
-const studyTotalMs = useVideoPlaybackActivity(player, () => video.value?.id)
+const onlineFallback=ref(false)
+const onlineOnly = computed(() => !!video.value?.online && (!video.value.localFileKey || onlineFallback.value))
 const minuteFormat = new Intl.NumberFormat('zh-CN')
 const coverSaving = ref(false)
 const {
@@ -119,6 +122,23 @@ const playing = ref(false)
 const loaded = ref(false)
 const volume = ref(1)
 const rate = ref(1)
+const remote=useOnlinePlayback(video,current,duration,playing,rate,volume,()=>void saveProgress(true),checkLoop)
+const { frame:onlineFrame, synced, openedAt, failed:platformProblem }=remote
+const manualPlayback=ref(false)
+watch([remote.key,synced],()=>{manualPlayback.value=false})
+const onlineAvailable=computed(()=>!!platformSrc(video.value?.online?.embedUrl,0))
+const studyTotalMs = useVideoPlaybackActivity(computed(()=>onlineOnly.value?remote.clock.value:player.value), () => video.value?.id)
+function pausePlayback(){
+  if (onlineOnly.value) remote.pause()
+  else if (player.value) player.value.pause()
+}
+function useOnlineSource(){
+  onlineFallback.value=true
+  const at=Number(route.query.at ?? NaN)
+  if (!loaded.value) current.value=Number.isFinite(at) && at>=0 && at<=604800000?at:progress.value?.positionMs || 0
+  loaded.value=true
+  remote.start()
+}
 const playbackPreferences = computed(()=>playbackDefaults(session.preferences.preferences))
 const overlay = ref(playbackPreferences.value.videoCaptions)
 const display = ref(String(session.preferences.preferences.subtitleMode || 'BILINGUAL'))
@@ -160,7 +180,7 @@ const agentStages = [
   ['TRANSLATION', '正在生成译文'],
 ] as const
 const recognitionRunning = computed(() => recognitionStates.includes(recognitionStatus.value))
-const nativeVideo = computed(() => embedded && desktopAudioExcerpt && !!video.value?.localFileKey && !isAudio.value)
+const nativeVideo = computed(() => !onlineOnly.value && embedded && desktopAudioExcerpt && !!video.value?.localFileKey && !isAudio.value)
 const speechOnly = computed(() => onlineOnly.value || isAudio.value || (!!video.value?.localFileKey && !nativeVideo.value))
 const currentRecognitionStage = computed(() => speechOnly.value && recognitionStage.value==='AGENT_EVIDENCE'
   ? '正在分段转写音频' : speechOnly.value && recognitionStage.value==='AGENT_RECOGNITION'
@@ -240,12 +260,17 @@ const agentScene=computed<StudyScene>(() => {
   return {id:videoId.value,title:video.value?.title ?? '',time:timestamp(current.value),
     caption:[row?.learningText,row?.nativeText].filter(Boolean).join('\n'),selection:focused && row ? selectionText.value : '',
     before:index>0 ? rows.value[index-1].learningText : '',after:index>=0 ? rows.value[index+1]?.learningText : '',
-    playback:onlineOnly.value ? '平台播放器，时间为手动学习位置' : (playing.value?'播放中':'暂停')+' '+rate.value+'×'}
+    playback:onlineOnly.value && !synced.value ? '平台播放器，时间为手动学习位置' : (playing.value?'播放中':'暂停')+' '+rate.value+'×'}
 })
 function shareScene(){
   if (session.user && video.value?.id===videoId.value) rememberScene(session.user.id,agentScene.value)
 }
 function applyPlayback(action:string,value:number) {
+  if (onlineOnly.value && synced.value) {
+    if (action==='seek' && value>=0 && value<=totalTime.value) return remote.seek(value)
+    if (action==='speed' && [.5,.75,1,1.25,1.5,1.75,2].includes(value)) return !!onlineFrame.value?.rate(value)
+    return false
+  }
   const el=player.value
   if(!el || !Number.isFinite(value) || value<0)return false
   if(action==='speed' && [.5,.75,1,1.25,1.5,1.75,2].includes(value)){
@@ -260,6 +285,10 @@ function applyPlayback(action:string,value:number) {
   return false
 }
 function changeAgentRate(step:number) {
+  if (onlineOnly.value && synced.value) {
+    const target=Math.max(.5,Math.min(2,rate.value+step*.25))
+    return onlineFrame.value?.rate(target)?'已请求将播放速度调整为 '+target+'×。':''
+  }
   if(!player.value) return ''
   rate.value=Math.max(.5,Math.min(2,rate.value+step*.25))
   setRate()
@@ -267,7 +296,7 @@ function changeAgentRate(step:number) {
 }
 function askSubtitle(){
   if(!context.value)return
-  player.value?.pause()
+  pausePlayback()
   lookupOpen.value=false
   lessonLine.value={...context.value,focus:selectionText.value}
 }
@@ -336,7 +365,7 @@ const editingNative = ref('')
 const timelineOpen = ref(false)
 const timelinePlayer = ref<HTMLMediaElement>()
 function openTimeline() {
-  player.value?.pause()
+  pausePlayback()
   timelineOpen.value = true
 }
 function syncTimelinePlayer() {
@@ -448,10 +477,10 @@ const clipWindow = computed(() => tabClip.value ? recognitionWindow(tabClip.valu
 const recognitionEnd = ref('')
 const recognitionFeedback = ref('')
 const customRange = computed(() => validRange(recognitionStart.value, recognitionEnd.value || formatTimecode(totalTime.value)))
-watch(editOpen, open => { if (open) player.value?.pause() })
+watch(editOpen, open => { if (open) pausePlayback() })
 watch([aiOpen, rangeMode], ([open, mode]) => {
   if (open && mode === 'custom') {
-    player.value?.pause()
+    pausePlayback()
     if (parseTimecode(recognitionStart.value) === totalTime.value) recognitionStart.value = '00:00'
   }
 })
@@ -491,6 +520,7 @@ async function initialize() {
   segmentGeneration++
   track.value = undefined; rows.value = []; expandedCue.value = ''; cueFilter.value = 'all'; find.value = ''; pinnedTab.value = ''; reading.value = false; sideTab.value = 'captions'
   duration.value = 0; current.value = 0; playing.value = false; video.value = undefined
+  onlineFallback.value=false
   resetSource()
   mediaTaskId = ''
   void Promise.all([sentenceFavorites.ensureVideo(id),loadFavoriteTerms(request)]).catch(notices.failed)
@@ -508,6 +538,7 @@ async function initialize() {
   volume.value = saved?.lastStudiedAt ? saved.volume : playbackPreferences.value.playbackVolume / 100
   media.value = playback
   if (detail.online && !detail.localFileKey) {
+    duration.value=detail.durationMs || 0
     const resume = saved?.lastStudiedAt && playbackPreferences.value.resumePlayback
     const at = Number(route.query.at ?? NaN)
     seek(Number.isFinite(at) && at >= 0 && at <= 604800000 ? at : resume ? saved.positionMs : detail.online.startSeconds * 1000)
@@ -685,9 +716,11 @@ function seek(ms: number) {
 }
 function setPlaybackPosition(ms: number) {
   if (onlineOnly.value && Number.isFinite(ms)) {
-    current.value = Math.max(0, ms)
-    // A platform iframe emits no pause/timeupdate events. Persist explicit jumps while this page is still active.
-    if (loaded.value) void saveProgress(true)
+    current.value = Math.max(0,Math.min(ms,duration.value || 604800000))
+    if (loaded.value) {
+      if (!remote.seek(current.value)) notices.show('已记录学习位置，请在播放器内调整进度。')
+      if (!synced.value || !playing.value) void saveProgress(true)
+    }
     return
   }
   if (!player.value || !Number.isFinite(ms)) return
@@ -704,10 +737,14 @@ function tick() {
   const el = player.value
   if (!el || timelineOpen.value) return
   current.value = el.currentTime * 1000
+  checkLoop()
+}
+function checkLoop() {
   const looping = repeatId.value && rows.value.find(row => row.resourceId === repeatId.value)
   if (looping && current.value >= looping.endMs) seek(looping.startMs)
 }
 function toggle() {
+  if (onlineOnly.value) { remote.toggle();return }
   if (playbackProblem.value && player.value) {
     retryPlayback(player.value,current.value)
     return
@@ -724,10 +761,10 @@ function jumpCue(direction: -1 | 1) {
 function repeatCue() {
   if (repeatId.value) { repeatId.value = undefined; return }
   const cue = active.value ?? rows.value.find(row => row.startMs >= current.value)
-  if (cue) { repeatId.value = cue.resourceId; seek(cue.startMs); if (player.value?.paused) toggle() }
+  if (cue) { repeatId.value = cue.resourceId; seek(cue.startMs); if (player.value?.paused || (onlineOnly.value && !playing.value)) toggle() }
 }
 function startShadow(row:StudyCue) {
-  player.value?.pause()
+  pausePlayback()
   shadowResume.value = {positionMs:current.value,completed:!!progress.value?.completed || !!player.value?.ended,repeat:repeatId.value}
   repeatId.value=undefined
   shadowCue.value=row
@@ -735,9 +772,9 @@ function startShadow(row:StudyCue) {
 function closeShadow(restore=true) {
   if (!shadowCue.value) return
   const resume=shadowResume.value
-  if (restore && resume && !onlineOnly.value) {
+  if (restore && resume) {
     repeatId.value=resume.repeat
-    setPlaybackPosition(resume.positionMs)
+    if (!onlineOnly.value) setPlaybackPosition(resume.positionMs)
   }
   shadowResume.value=undefined
   shadowCue.value=undefined
@@ -754,13 +791,14 @@ async function fullscreen() {
     }
   } catch (error) { notices.failed(error) }
 }
-function setRate() { if (player.value) player.value.playbackRate = rate.value }
-function setVolume() { if (player.value) player.value.volume = volume.value }
+function setRate() { if (onlineOnly.value) onlineFrame.value?.rate(rate.value); else if (player.value) player.value.playbackRate = rate.value }
+function setVolume() { if (onlineOnly.value) onlineFrame.value?.volume(volume.value); else if (player.value) player.value.volume = volume.value }
 function saveProgress(keepalive = false) {
   if (!loaded.value || !video.value) return
   return api('/videos/' + video.value.id + '/study-progress', { method: 'PUT', keepalive, body: {
-    positionMs: Math.round(shadowResume.value?.positionMs ?? current.value), playbackRate: rate.value, volume: volume.value,
-    activeTrackId: trackId.value || null, completed: shadowResume.value?.completed ?? !!player.value?.ended,
+    positionMs: Math.round(shadowResume.value?.positionMs ?? current.value), playbackRate: Math.max(.5,Math.min(2,rate.value)), volume: volume.value,
+    ...((onlineOnly.value && synced.value && duration.value) ? {onlineDurationMs:Math.round(duration.value)} : {}),
+    activeTrackId: trackId.value || null, completed: shadowResume.value?.completed ?? (onlineOnly.value ? remote.ended.value : !!player.value?.ended),
   } }).catch(() => {})
 }
 function paused() { playing.value = false; saveProgress() }
@@ -769,7 +807,7 @@ function leave() { void saveProgress(true) }
 let savedForPlan=false
 onBeforeRouteLeave(async to=>{
   if (to.path!=='/plans' || !loaded.value) return
-  player.value?.pause()
+  pausePlayback()
   await saveProgress(true)
   savedForPlan=true
 })
@@ -1030,7 +1068,7 @@ function chooseTimelineCue(id: string) {
   }
   timelineId.value = id
   const cue = timelineDraft.value ?? timelineCue.value
-  if (cue) { player.value?.pause(); seek(cue.startMs) }
+  if (cue) { pausePlayback(); seek(cue.startMs) }
 }
 function editTimelineCue(id: string) {
   chooseTimelineCue(id)
@@ -1045,7 +1083,7 @@ function setTimelineRange(value: TimeRange) {
 function previewTimelineTrim(ms: number, handle: 'start' | 'end') {
   if (timelineSaving.value) return
   timelinePlayer.value?.pause()
-  player.value?.pause()
+  pausePlayback()
   seek(handle === 'end' ? Math.max(timelineRange.value?.startMs ?? 0, ms - 35) : ms)
 }
 async function saveTimelineRange() {
@@ -1178,7 +1216,8 @@ watch([() => route.query.recognize, loaded], ([mode,ready]) => {
   if (ready && mode==='online' && onlineOnly.value && !aiOpen.value) void openAi()
 })
 async function openAi() {
-  const linked = !!video.value?.localFileKey
+  if (onlineOnly.value) remote.pause()
+  const linked = !!video.value?.localFileKey && !onlineFallback.value
   if (recognitionRunning.value) { progressOpen.value = true; return }
   if (linked && !desktopAudioExcerpt) { notices.show('请用新版映语桌面版截取音轨并识别。'); return }
   if (linked && !nativeVideo.value && !media.value?.url) { notices.show('请先重新定位可访问的本地源文件。'); return }
@@ -1327,7 +1366,7 @@ async function recognize(confirmed?: Track) {
   const request = generation
   const account = session.user?.id
   const end = resource?.localFileKey ? limit ?? (resource.durationMs || totalTime.value) : limit
-  const directVideo = nativeVideo.value && agent
+  const directVideo = nativeVideo.value && agent && !clip
   if (resource?.localFileKey && (!end || end <= start || (!directVideo && end - start > 3_600_000))) {
     recognitionFeedback.value = '桌面音轨单次最多识别 60 分钟，请指定更短的时段。'
     return
@@ -1448,11 +1487,12 @@ function highlight(text: string) {
     <EmptyState v-if="openingError" :icon="Captions" title="无法打开资源"><UiButton @click="openStudy">重试</UiButton></EmptyState>
     <div v-else-if="!video" class="loading-label muted">正在打开资源…</div>
     <template v-else>
-      <section v-if="video.localFileKey && (!media?.url || route.query.locate==='1')" class="local-source" aria-label="本地源文件">
+      <section v-if="video.localFileKey && !onlineOnly && (!media?.url || route.query.locate==='1')" class="local-source" aria-label="本地源文件">
         <div>
           <strong>{{ locatingLocal ? (localHint || '正在查找本地文件…') : media?.url ? '已找到本地源文件' : desktopLocalMedia ? '本地链接暂不可用' : '需要关联本机源文件' }}</strong>
           <p class="muted">{{ (!locatingLocal && localHint) || (desktopLocalMedia ? video.originalFilename : '选择「'+video.originalFilename+'」在本页播放，源文件不会上传。') }}</p>
         </div>
+        <UiButton v-if="onlineAvailable && !locatingLocal && !media?.url" @click="useOnlineSource">在线播放</UiButton>
         <div v-if="desktopLocalMedia" class="heading-actions">
           <UiButton :disabled="locatingLocal" @click="resolveLocalSource('find')">查找源文件</UiButton>
           <UiButton :disabled="locatingLocal" @click="resolveLocalSource('relink')">手动重新定位</UiButton>
@@ -1462,10 +1502,11 @@ function highlight(text: string) {
       <div ref="board" class="study-board" :class="isAudio ? 'audio-board' : 'captions-'+layout.position"
         :style="{ '--player-ratio':layout.playerRatio+'%', '--caption-height':layout.sidebarHeight+'px' }">
         <div class="player-column">
-          <OnlinePlayer v-if="onlineOnly && video.online" :key="video.id" :source="video.online" :video="video"
-            :position="current" @updated="openStudy" @seek="seek" @import="importOpen=true" @recognize="openAi" />
-          <div v-else class="study-panel player-panel">
-            <div v-if="!isAudio || !media?.url" class="panel-head player-panel-actions"><UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton><UiButton v-if="!isAudio" variant="icon" title="将当前画面设为封面" aria-label="将当前画面设为封面" :disabled="!media?.url || coverSaving" @click="updateCover"><ImagePlus :size="16" /></UiButton></div>
+          <div class="study-panel player-panel">
+            <OnlinePlayer v-if="onlineOnly && video.online" :key="video.id" :source="video.online" :video="video"
+              :position="current" :synced="synced" :opened="openedAt!=null" @close="remote.close" @reload="remote.start"
+              @updated="openStudy" @seek="seek" @import="importOpen=true" @recognize="openAi" />
+            <div v-else-if="!isAudio || !media?.url" class="panel-head player-panel-actions"><UiButton size="small" variant="ghost" aria-haspopup="dialog" :disabled="!totalTime" @click="openTimeline"><Rows3 :size="15" /> 字幕时间轴</UiButton><UiButton v-if="!isAudio" variant="icon" title="将当前画面设为封面" aria-label="将当前画面设为封面" :disabled="!media?.url || coverSaving" @click="updateCover"><ImagePlus :size="16" /></UiButton></div>
             <div ref="playerFrame" class="player-frame">
               <div v-if="playbackProblem" role="alert" class="media-warning">
                 <span>{{ playbackProblem }}</span>
@@ -1483,19 +1524,35 @@ function highlight(text: string) {
                 </AudioWaveform>
                 <div v-else class="audio-unavailable">音频暂不可播放 <RouterLink target="_blank" rel="noopener" v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
               </template>
-              <div v-else class="video-viewport">
-                <video v-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" :poster="media.coverUrl || video.coverUrl || undefined" playsinline preload="metadata" aria-label="学习视频"
+              <div v-else class="video-viewport" :class="{'platform-viewport':onlineOnly}">
+                <template v-if="onlineOnly && video.online">
+                  <OnlineFrame v-if="openedAt!=null" ref="onlineFrame" :key="remote.key.value" :title="video.title"
+                    :source="video.online" :start-ms="openedAt" :initial-rate="rate" @state="remote.receive" @error="remote.error" @fallback="manualPlayback=true"/>
+                  <div v-else class="online-start">
+                    <p v-if="platformProblem" role="alert">{{ platformProblem }}</p>
+                    <button v-if="onlineAvailable" type="button" aria-label="在映语内播放" :title="'在映语内播放 · '+video.online.platform" @click="remote.start">
+                      <Play :size="24" fill="currentColor"/>{{ platformProblem?'重试播放':current?'从 '+timestamp(current)+' 继续':'播放' }}
+                    </button>
+                    <a v-if="!onlineAvailable || platformProblem" :href="video.online.url" target="_blank" rel="noopener noreferrer">前往{{ video.online.platform }}播放 ↗</a>
+                  </div>
+                </template>
+                <video v-else-if="media?.url" ref="player" :src="media.url" :crossorigin="video.localFileKey ? 'anonymous' : undefined" :poster="media.coverUrl || video.coverUrl || undefined" playsinline preload="metadata" aria-label="学习视频"
                   @loadedmetadata="metadata" @timeupdate="tick" @play="playing=true"
                   @pause="paused" @ended="paused" @click="toggle" @error="playbackFailed" />
                 <div v-else class="video-unavailable">{{ locatingLocal ? localHint || '正在打开视频…' : '视频暂不可播放' }} <RouterLink target="_blank" rel="noopener" v-if="!video.localFileKey" to="/tasks">查看任务</RouterLink></div>
-                <div v-if="overlay && active && display!=='BLIND'" class="video-captions">
+                <div v-if="(!onlineOnly || synced) && overlay && active && display!=='BLIND'" class="video-captions">
                   <div v-if="display!=='NATIVE' && active.learningText">{{ active.learningText }}</div><div v-if="display!=='LEARNING' && active.nativeText">{{ active.nativeText }}</div>
                 </div>
               </div>
-              <div class="player-controls">
+              <div v-if="onlineOnly && openedAt!=null && !synced" class="platform-manual">
+                <span>学习位置 {{ timestamp(current) }}</span>
+                <span v-if="manualPlayback">进度未同步，可手动记录或点平台名在原站播放</span>
+                <span v-else>正在连接播放器…</span>
+              </div>
+              <div v-else-if="!onlineOnly || synced" class="player-controls">
                 <input v-if="!isAudio" class="seek-slider" type="range" aria-label="播放进度" :max="duration || 1" min="0" step="100" :value="current" @input="seek(Number(($event.target as HTMLInputElement).value))" />
                 <div class="player-control-row">
-                  <UiButton variant="icon" :aria-label="playing?'暂停':'播放'" :title="playing?'暂停':'播放'" :disabled="!media?.url" @click="toggle"><component :is="playing ? Pause : Play" :size="19" /></UiButton>
+                  <UiButton variant="icon" :aria-label="playing?'暂停':'播放'" :title="playing?'暂停':'播放'" :disabled="!media?.url && !synced" @click="toggle"><component :is="playing ? Pause : Play" :size="19" /></UiButton>
                     <UiButton variant="icon" title="后退 5 秒" aria-label="后退 5 秒" @click="seek(current-5000)"><RotateCcw :size="16" /></UiButton>
                     <UiButton variant="icon" title="上一句" aria-label="上一句" @click="jumpCue(-1)"><SkipBack :size="17" /></UiButton>
                     <UiButton variant="icon" title="下一句" aria-label="下一句" @click="jumpCue(1)"><SkipForward :size="17" /></UiButton>
@@ -1507,7 +1564,7 @@ function highlight(text: string) {
                   <UiSelect v-model="rate" aria-label="播放速度" @change="setRate"><option v-for="value in [.5,.75,1,1.25,1.5,1.75,2]" :key="value" :value="value">{{ value }}×</option></UiSelect>
                   <UiButton variant="icon" size="small" class="player-repeat"
                     title="循环当前字幕" aria-label="循环当前字幕" :aria-pressed="!!repeatId"
-                    :disabled="!media?.url || !rows.length" @click="repeatCue">
+                    :disabled="(!media?.url && !synced) || !rows.length" @click="repeatCue">
                     <Repeat2 :size="17" />
                   </UiButton>
                   <UiButton v-if="!isAudio" variant="icon" title="字幕覆盖" aria-label="字幕覆盖" :aria-pressed="overlay" @click="overlay=!overlay"><Captions :size="17" /></UiButton>
@@ -1624,7 +1681,7 @@ function highlight(text: string) {
       </div>
     </template>
     <ShadowingDialog v-if="shadowCue" :text="shadowCue.learningText" :translation="shadowCue.nativeText || ''"
-      :source="loaded && media?.url && !onlineOnly && !playbackProblem ? {url:media.url,startMs:shadowCue.startMs,endMs:shadowCue.endMs} : undefined"
+      :source="loaded && media?.url && !onlineOnly && !playbackProblem ? {url:media.url,startMs:shadowCue.startMs,endMs:shadowCue.endMs} : onlineOnly && video?.online ? {videoId:video.id,online:video.online,title:video.title,startMs:shadowCue.startMs,endMs:shadowCue.endMs} : undefined"
       @close="closeShadow()" />
     <AskSubtitle v-if="lessonLine" :line="lessonLine" @close="lessonLine=undefined"/>
     <div v-if="lookupOpen" ref="lookupPanel" class="word-popover" tabindex="-1" :style="{left:lookupPoint.x+'px',top:lookupPoint.y+'px'}" role="region" aria-label="划词结果" @keydown.esc.stop="closeLookup(true)">
@@ -1953,6 +2010,13 @@ function highlight(text: string) {
 .study-title-text { min-width:0; }
 .study-time { display:flex; flex-wrap:wrap; gap:0 12px; margin-top:4px; font-size:.82rem; font-variant-numeric:tabular-nums; }
 .study-time strong { font-weight:650; }
+.platform-viewport :deep(.online-frame) {position:absolute;inset:0}
+.platform-viewport .video-captions { bottom:max(14%,54px) }
+.online-start {display:grid;justify-items:center;gap:12px;padding:8px}
+.online-start button,.online-start a {display:flex;align-items:center;gap:10px;background:#ffffff1c;color:#fff;border:1px solid #ffffff26;border-radius:28px;padding:12px 22px;font-weight:600}
+.online-start button:hover,.online-start a:hover {background:#ffffff30}
+.online-start p {margin:0;color:var(--player-empty)}
+.platform-manual {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 18px;align-items:center;padding:7px 12px;font-size:13px;color:var(--player-empty);min-height:40px}
 .player-panel-actions { justify-content:flex-end; }
 .player-repeat[aria-pressed="true"] { background:var(--player-selected); }
 .study-title > a { flex:none; }

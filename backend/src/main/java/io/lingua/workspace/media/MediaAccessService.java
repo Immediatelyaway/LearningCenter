@@ -87,6 +87,10 @@ public class MediaAccessService {
         result.put("localFileKey",row.get("localFileKey"));
         boolean ready="READY".equals(row.get("mediaStatus"));
         result.put("url",ready ? playback.map(Asset::url).orElse(null) : null);
+        if (ready && row.get("online")!=null) {
+            result.put("online",row.get("online"));
+            result.put("title",row.get("title"));
+        }
         if ("AUDIO".equals(row.get("mediaKind"))) {
             result.put("waveform",ready ? waveform(user,video) : json.createArrayNode());
             result.put("audioSampleRate",row.get("audioSampleRate"));

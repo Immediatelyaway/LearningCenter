@@ -1,31 +1,26 @@
 package io.lingua.workspace.library;
 
 import io.lingua.workspace.common.ApiException;
-import java.io.IOException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Retain canonical video links, never pasted HTML, account credentials or signed media URLs. */
 public record OnlineVideo(String platform, String url, String embedUrl, int startSeconds) {
-    private static final Pattern URL = Pattern.compile("(?i)https?://[^\\s\\p{Z}<>\"'，。；！【】《》（）]+");
+    private static final Pattern URL = Pattern.compile("(?i)https?://[^\\s\\p{Z}<>\"'，。；！【】《》（）「」“”\\u200b\\ufeff]+");
     private static final Pattern BILI = Pattern.compile("/video/(BV[A-Za-z0-9]{10}|av[1-9][0-9]{0,18})/?");
     private static final Pattern DOUYIN = Pattern.compile("/(?:share/)?video/([0-9]{10,22})/?");
     private static final Pattern YOUTUBE = Pattern.compile("/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})/?");
     private static final Pattern TIME = Pattern.compile("(?:(\\d{1,3})h)?(?:(\\d{1,4})m)?(?:(\\d{1,6})(?:\\.\\d+)?s?)?", Pattern.CASE_INSENSITIVE);
-    private static final HttpClient SHORT_LINK = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build();
 
     public static OnlineVideo parse(String input) {
         var found = URL.matcher(input);
         if (!found.find()) throw invalid();
         String url = found.group().replaceFirst("[.,;!?）)\\]]+$", "").replace("&amp;", "&");
-        if (found.find()) throw ApiException.badRequest("MULTIPLE_LINKS", "请一次添加一个视频链接。");
+        if (found.find() || URL.matcher(url).find(1)) throw ApiException.badRequest("MULTIPLE_LINKS", "请一次添加一个视频链接。");
         try {
             return parseUri(URI.create(url));
         } catch (IllegalArgumentException e) {
@@ -34,18 +29,20 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
     }
 
     private static OnlineVideo parseUri(URI uri) {
-        if (uri.getHost()==null || uri.getRawUserInfo()!=null || uri.getPort()!=-1
+        if (!("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getHost()==null || uri.getRawUserInfo()!=null || uri.getPort()!=-1
                 || !uri.getHost().equalsIgnoreCase(uri.getRawAuthority())) throw invalid();
         String host=uri.getHost().toLowerCase(Locale.ROOT);
         String path=uri.getRawPath();
         String fragment = uri.getRawFragment();
         String time = first(param(uri,"t"),param(uri,"start"));
         if (time.isEmpty() && fragment != null && fragment.startsWith("t=")) time = fragment.substring(2).split("&",2)[0];
-        int start=seconds(time);
+        int start=seconds(time.replaceAll("(?i)%3a", ":"));
         if (host.equals("b23.tv") || host.equals("v.douyin.com")) {
             if (!path.matches("/[A-Za-z0-9_-]{3,60}/?")) throw invalid();
+            String page = host.equals("b23.tv") ? page(uri) : "";
             return new OnlineVideo(host.equals("b23.tv") ? "哔哩哔哩" : "抖音",
-                    "https://"+host+path.replaceFirst("/$","")+(host.equals("b23.tv")?"":"/"),null,start);
+                    "https://"+host+path.replaceFirst("/$","")+(host.equals("b23.tv")?"":"/")+(page.isEmpty()?"":"?p="+page),null,start);
         }
         if (Set.of("www.bilibili.com","m.bilibili.com","bilibili.com","player.bilibili.com").contains(host)) {
             var series=Pattern.compile("/(bangumi|cheese)/play/(ep|ss)([1-9][0-9]{0,17})/?").matcher(path);
@@ -66,9 +63,8 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
                 id=first(param(uri,"bvid"),"av"+param(uri,"aid"));
                 if (!BILI.matcher("/video/"+id).matches()) throw invalid();
             } else throw invalid();
-            String p=param(uri,"p");
-            if (!p.isEmpty() && !p.matches("[1-9][0-9]{0,4}")) throw invalid();
-            boolean multi=!p.isEmpty() && !p.equals("1");
+            String p=page(uri);
+            boolean multi=!p.isEmpty();
             String key=id.startsWith("BV") ? "bvid="+id : "aid="+id.substring(2);
             return new OnlineVideo("哔哩哔哩","https://www.bilibili.com/video/"+id+"/"+(multi?"?p="+p:""),
                     "https://player.bilibili.com/player.html?"+key+(multi?"&p="+p:"")+"&autoplay=0&danmaku=0",start);
@@ -76,6 +72,7 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
         if (Set.of("douyin.com","www.douyin.com","m.douyin.com","www.iesdouyin.com","iesdouyin.com","open.douyin.com").contains(host)) {
             var match=DOUYIN.matcher(path);
             String id=match.matches()?match.group(1):param(uri,path.equals("/player/video")?"vid":"modal_id");
+            if (id.isEmpty() && path.equals("/share/video/")) id=param(uri,"aweme_id");
             if (id.isEmpty() && path.matches("/jingxuan/[0-9]{10,22}/?")) id=path.split("/")[2];
             if (!id.matches("[0-9]{10,22}")) throw invalid();
             return new OnlineVideo("抖音","https://www.douyin.com/video/"+id,
@@ -98,6 +95,12 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
                     "https://player.vimeo.com/video/"+id+(hash.isEmpty()?"":"?h="+hash),start);
         }
         throw invalid();
+    }
+
+    private static String page(URI uri) {
+        String p=first(param(uri,"p"),param(uri,"page"));
+        if (!p.isEmpty() && !p.matches("[1-9][0-9]{0,4}")) throw invalid();
+        return p.equals("1") ? "" : p;
     }
 
     private static String param(URI uri, String name) {
@@ -140,27 +143,39 @@ public record OnlineVideo(String platform, String url, String embedUrl, int star
         return platform + " · " + id + (page.isEmpty() ? "" : " · P" + page);
     }
 
-    // One request to a fixed shortener only. Never fetch a redirect target or forward credentials.
     boolean shortLink() {
         return url.startsWith("https://b23.tv/") || url.startsWith("https://v.douyin.com/");
     }
 
-    OnlineVideo expand() {
+    OnlineVideo expand(Function<URI,String> redirect) {
         if (!shortLink()) return this;
-        var request=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(4)).GET().build();
+        var visited=new HashSet<String>();
+        String page=param(URI.create(url),"p");
+        var current=this;
+        int start=startSeconds;
         try {
-            var response=SHORT_LINK.send(request,HttpResponse.BodyHandlers.ofInputStream());
-            try (var body=response.body()) {
-                if (response.statusCode()/100==3) {
-                    var target=parse(response.headers().firstValue("Location").orElse(""));
-                    if (!target.shortLink() && platform.equals(target.platform))
-                        return startSeconds > 0 ? stored(target.url, startSeconds) : target;
+            // Resolve at most two hops. Only canonical HTTPS short links reach the network.
+            // A final video page is parsed locally, never fetched.
+            while (visited.size()<2 && visited.add(current.url)) {
+                var from=URI.create(current.url);
+                String location=redirect.apply(from);
+                if (location==null || location.isBlank() || location.length()>8192) return this;
+                var next=from.resolve(location.replace("&amp;","&"));
+                if (!"https".equalsIgnoreCase(next.getScheme())) return this;
+                var target=parseUri(next);
+                if (!platform.equals(target.platform)) return this;
+                if (start==0) start=target.startSeconds;
+                if (!target.shortLink()) {
+                    String canonical=target.url;
+                    if (!page.isEmpty() && canonical.startsWith("https://www.bilibili.com/video/"))
+                        canonical=canonical.split("\\?",2)[0]+"?p="+page;
+                    return stored(canonical,start);
                 }
+                if (page.isEmpty()) page=param(URI.create(target.url),"p");
+                current=target;
             }
-        } catch (IOException | ApiException | IllegalArgumentException ignored) {
-            // A short link is still usable at the original site when offline or rate-limited.
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
+        } catch (ApiException | IllegalArgumentException ignored) {
+            // Keep the short link usable when a redirect cannot be safely recognized.
         }
         return this;
     }

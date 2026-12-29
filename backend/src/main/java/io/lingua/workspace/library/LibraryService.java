@@ -452,12 +452,17 @@ public class LibraryService {
     }
 
     @Transactional
-    public Map<String,Object> linkOnlineVideo(long user,Long destination,String name,OnlineVideo link) {
+    public Map<String,Object> linkOnlineVideo(long user,Long destination,String name,OnlineVideo link,OnlineVideo pasted) {
         lockUser(user);
         long folder=folderId(user,destination);
         Long previous=existingOnline(user,folder,link.url());
         if (previous!=null) return Map.of("video",requireVideo(user,previous),"created",false,
                 "openAtMs",link.startSeconds() * 1000L);
+        if (pasted.shortLink() && !link.shortLink()) {
+            Long saved=existingOnline(user,folder,pasted.url());
+            if (saved!=null) return Map.of("video",completeLink(user,saved,link),"created",false,
+                    "openAtMs",link.startSeconds()*1000L);
+        }
         String suggested=link.defaultTitle();
         String unique=availableName("video",user,folder,title(name==null || name.isBlank()?suggested:name,200));
         var holder=new GeneratedKeyHolder();

@@ -49,7 +49,9 @@ export function unrecordedPlayback(observed: PlaybackRange[], saved: VideoActivi
   return extra
 }
 
-export function trackPlaybackActivity(player: HTMLMediaElement, publish: (ranges: PlaybackRange[]) => Promise<unknown>,
+export type PlaybackClock = Pick<HTMLMediaElement,'currentTime'|'playbackRate'|'paused'|'ended'|'seeking'|'readyState'> & EventTarget
+
+export function trackPlaybackActivity(player: PlaybackClock, publish: (ranges: PlaybackRange[]) => Promise<unknown>,
                                       prepare: () => void, onRange?: (range: PlaybackRange) => void) {
   const sampler = createPlaybackSampler()
   const now = () => Math.round(performance.timeOrigin + performance.now())

@@ -96,6 +96,12 @@ with tempfile.TemporaryDirectory() as home:
         helper('/audio', origin, 409, body=audio, duration=5000)
         call(bridge + capture['id'], method='DELETE')
         call(bridge + capture['id'], status=404)
+        assert call(base + '/playback')['online']['embedUrl']==video['online']['embedUrl']
+        call(base + '/study-progress', dict(positionMs=5000,onlineDurationMs=75000), 'PUT')
+        assert call(base)['durationMs']==75000
+        call(base + '/study-progress', dict(positionMs=6400,onlineDurationMs=42000), 'PUT')
+        assert call(base)['durationMs']==75000
+        assert call('/study/recent')['items'][0]['positionMs']==6400
         call(base + '/favorite', dict(favorited=True), 'PUT')
         call(base + '/notes', dict(positionMs=2000, content='Test'))
         call(base + '/subtitle-tracks', dict(title='Test', learningLanguage='en', nativeLanguage='zh-CN'))
@@ -107,6 +113,7 @@ with tempfile.TemporaryDirectory() as home:
         call(base + '/local-file', file, 'PUT', status=409)
     with run(service, runtime, home) as call:
         saved = call(base)
+        assert saved['durationMs']==60000
         assert saved['online'] == video['online'] and saved['favorited']
         assert len(call(base + '/notes')) == len(call(base + '/subtitle-tracks')) == 1
         call(base, method='DELETE')

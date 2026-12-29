@@ -20,7 +20,11 @@ public class StudyService {
             video_id,position_ms,playback_rate,volume,active_track_id,last_studied_at,completed
             """;
 
-    public record ProgressInput(Long positionMs, Double playbackRate, Double volume, String activeTrackId, Boolean completed) {}
+    public record ProgressInput(Long positionMs, Double playbackRate, Double volume, String activeTrackId, Boolean completed, Long onlineDurationMs) {
+        public ProgressInput(Long positionMs, Double playbackRate, Double volume, String activeTrackId, Boolean completed) {
+            this(positionMs,playbackRate,volume,activeTrackId,completed,null);
+        }
+    }
     public record Progress(String videoId, long positionMs, double playbackRate, double volume, String activeTrackId,
                            Instant lastStudiedAt, boolean completed) {}
     public record Recent(String videoId, String title, Long durationMs, String mediaKind, String coverUrl,
@@ -51,6 +55,16 @@ public class StudyService {
         Video resource = video(user, video, true);
         double playbackRate = decimal(input.playbackRate(), 1, .5, 2, "采用 0.5–2 倍播放速度");
         double volume = decimal(input.volume(), 1, 0, 1, "音量数值应在 0–1 之间");
+        // Only a linked platform player can supply a missing playback duration.
+        // Do not touch imports, locally attached copies or a previously known duration.
+        Long observed=input.onlineDurationMs();
+        if (resource.durationMs()==null && observed!=null && observed>0 && observed<=604800000L
+                && (input.positionMs()==null || input.positionMs()<=observed)) {
+            jdbc.sql("""
+                UPDATE video SET duration_ms=:ms WHERE id=:id AND user_id=:user AND local_file_key IS NULL
+                  AND duration_ms IS NULL AND EXISTS(SELECT 1 FROM online_video WHERE video_id=:id)
+                """).param("ms",observed).param("id",video).param("user",user).update();
+        }
         long position = position(input.positionMs(), resource.durationMs());
         Long track = input.activeTrackId() == null || input.activeTrackId().isBlank() ? null : id(input.activeTrackId());
         if (track != null) {
